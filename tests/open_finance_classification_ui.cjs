@@ -180,7 +180,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     await dialog.getByText('2 movimentações alteráveis.').waitFor();
     assert.match(await dialog.innerText(),/Impacto direto na seleção/);
     await dialog.getByText(/^Processando/).waitFor({state:'hidden'});
+    await page.setViewportSize({width:1440,height:1080});
     await shot('fase-1-previa-do-lote');
+    await page.setViewportSize({width:1440,height:940});
     await dialog.getByRole('checkbox',{name:'Confirmo a classificação da seleção'}).check();
     await dialog.getByRole('button',{name:'Aplicar à seleção'}).click();
     await center.getByText('2 classificações salvas.').waitFor();

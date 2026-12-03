@@ -45,6 +45,7 @@ class BrowserClassification(unittest.TestCase):
         for n in range(12):
             data.tx(f'pay-{n:02}','Crédito de empregador fictício','2015.55')
         data.label('shop','EXPENSE','Mercado')
+        data.write("UPDATE of_accounts SET name='Conta sintética' WHERE external_id='account-BANK'")
         data.write("""UPDATE of_resource_records SET payload_json=json_set(payload_json,'$.name','Conta sintética')
             WHERE resource='accounts' AND external_id='account-BANK'""")
         data.write("""UPDATE of_resource_records SET payload_json=json_set(payload_json,'$.name','Itaú Personnalité The One Mastercard 4111 2222 3333 4444',
