@@ -44,6 +44,7 @@ MIGRATIONS = (
     Migration(14, "open_finance_portfolio", MIGRATIONS_DIR / "014_open_finance_portfolio.sql", "e3a1a67be487f2898686ce3d1cd9f68534ca7710aac83e32b8f15d84da9996de"),
     Migration(15, "open_finance_sync_preferences", MIGRATIONS_DIR / "015_open_finance_sync_preferences.sql", "35e3a9477f8749781ca9c840115f35ab5e198cb0fbda688faddc5fa8700e4f6b"),
     Migration(16, "open_finance_snaptrade", MIGRATIONS_DIR / "016_open_finance_snaptrade.sql", "f9a0a0d980e0f4dd4e686a00ba44b28d74c1049c9618a80d20bbd94b2686096f"),
+    Migration(17, "open_finance_classification_contract", MIGRATIONS_DIR / "017_open_finance_classification_contract.sql", "de56d12ae2881738e44c55151e52eba4fe6c47ca0d1c068fc2130d157ce920f8"),
 )
 
 

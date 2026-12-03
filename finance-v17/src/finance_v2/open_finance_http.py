@@ -68,6 +68,10 @@ OPERATIONS = (
     ('POST','classification/preview','classification_preview'),
     ('POST','classification/apply','classification_apply'),
     ('POST','classification/undo','classification_undo'),
+    ('POST','classification/batch-preview','classification_batch_preview'),
+    ('POST','classification/batch-apply','classification_batch_apply'),
+    ('POST','classification/subcategory','classification_subcategory'),
+    ('POST','classification/seed','classification_seed'),
     ('GET','portfolio','portfolio'),
     ('GET','snaptrade','snaptrade_status'), ('POST','snaptrade/discovery','snaptrade_discovery'),
     ('POST','snaptrade/sync','snaptrade_sync'), ('POST','snaptrade/preferences','snaptrade_preferences'),
@@ -489,7 +493,24 @@ def openapi_paths():
             spec['description']='Classificação analítica local. Requer sessão autenticada do proprietário.'
             if method=='POST':
                 parameters=[{'name':'X-CSRF-Token','in':'header','required':True,'schema':text}]
-                spec['requestBody']={'required':True,'content':{'application/json':{'schema':{'type':'object'}}}}
+                ident = {'type':'object','required':['connection_id','account_id','transaction_id'],
+                         'properties':{key:text for key in ('connection_id','account_id','transaction_id')}}
+                selection = {'type':'array','minItems':1,'maxItems':100,'items':{
+                    'type':'object','required':['identity','event'],
+                    'properties':{'identity':ident,'event':{'type':['integer','null']}}}}
+                batch = {'selection':selection,'decision':{'type':'object'}}
+                new_requests = {
+                    'classification_batch_preview':batch,
+                    'classification_batch_apply':{**batch,'digest':{'type':'string','pattern':'^[a-f0-9]{64}$'},
+                                                  'confirmed':{'type':'boolean','enum':[True]}},
+                    'classification_subcategory':{'category_id':integer,'name':text},
+                    'classification_seed':{'connection_id':text},
+                }
+                fields = new_requests.get(op)
+                body_schema = {'type':'object'}
+                if fields:
+                    body_schema.update(properties=fields,required=list(fields),additionalProperties=False)
+                spec['requestBody']={'required':True,'content':{'application/json':{'schema':body_schema}}}
             if op=='classification_audit':
                 parameters=[{'name':'before','in':'query','required':False,'schema':integer}]
             schema={'type':'object'}

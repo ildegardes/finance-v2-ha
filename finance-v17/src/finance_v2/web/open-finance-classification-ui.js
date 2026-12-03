@@ -9,6 +9,7 @@ export const natureNames={
   INVESTMENT_SETTLEMENT:'Liquidação de operação de investimento',OWN_TRANSFER:'Transferência entre contas próprias',
   SETTLEMENT:'Liquidação de obrigação',CARD_PAYMENT:'Pagamento de fatura',BORROWING:'Crédito recebido',
   DEBT_PRINCIPAL:'Amortização de dívida',CHARGE:'Juros e encargos',TAX:'Tributo',REVERSAL:'Estorno',
+  AUTOMATIC_APPLICATION:'Aplicação automática',AUTOMATIC_REDEMPTION:'Resgate automático',ADJUSTMENT:'Ajuste financeiro',
   INTERNAL:'Movimentação interna',UNKNOWN:'Natureza não estabelecida',
 };
 export const originNames={MANUAL:'Manual',CUSTOM:'Regra personalizada',NATIVE:'Regra nativa',PROVIDER:'Provedor',UNCLASSIFIED:'Sem classificação'};
@@ -16,7 +17,8 @@ export const reviewNames={CONFIRMED:'Confirmada',SUGGESTED:'Sugerida',CONFLICT:'
 const directionNames={incoming:'Entrada',outgoing:'Saída',unknown:'Direção não estabelecida'};
 const batchNames={apply:'Alteráveis',manual:'Decisões manuais protegidas',conflict:'Conflitos',unchanged:'Já classificadas'};
 const actionNames={MANUAL:'Classificação manual',BATCH:'Aplicação em lote',UNDO:'Reversão'};
-const matchNames={exact:'Texto normalizado igual',original:'Texto original igual',contains:'Contém expressão',prefix:'Começa com',terms:'Todos os termos'};
+const matchNames={exact:'Texto normalizado igual',original:'Texto original igual',contains:'Contém expressão',prefix:'Começa com',terms:'Todos os termos',suffix:'Termina com'};
+const participationNames={DEFAULT:'Política padrão',INCLUDE:'Incluir explicitamente',EXCLUDE:'Ignorar explicitamente'};
 export const proventNames={dividend:'Dividendos',interest_equity:'Juros sobre capital próprio',distribution:'Rendimentos',
   fund_distribution:'Rendimentos de FIIs',fixed_income:'Rendimentos de renda fixa',automatic:'Aplicação automática',other:'Outros proventos'};
 
@@ -33,14 +35,18 @@ const message=error=>({
 export function classificationDetail(row,esc){
   const value=row.classification;
   if(!value)return '';
-  const original=row.original_category;
+  const original=row.original_category,contract=row.classification_contract;
   return '<dl class="of-class-fields"><div><dt>Categoria original</dt><dd>'+esc(original?.name||'Sem categoria')+'</dd></div>'+
     '<div><dt>Natureza</dt><dd>'+esc(natureNames[value.nature])+'</dd></div>'+
     '<div><dt>Origem</dt><dd>'+esc(originNames[value.origin])+'</dd></div>'+
     '<div><dt>Revisão</dt><dd>'+esc(reviewNames[value.review])+'</dd></div>'+
     (value.rule_id?'<div><dt>Regra e condição</dt><dd>'+esc(value.rule_id)+' · revisão '+esc(value.rule_revision)+' · '+esc(value.condition||'')+'</dd></div>':'')+
     (value.conflicts?.length?'<div><dt>Regras em conflito</dt><dd>'+esc(value.conflicts.join(', '))+'</dd></div>':'')+
-    (value.note?'<div><dt>Evidência</dt><dd>'+esc(value.note)+'</dd></div>':'')+'</dl>';
+    (contract?'<div><dt>Participação</dt><dd>'+esc(contract.included?'Incluída':'Ignorada')+' · '+esc(participationNames[contract.participation])+'</dd></div>':'')+
+    (contract?.exclusion_reason?'<div><dt>Motivo da exclusão</dt><dd>'+esc(contract.exclusion_reason)+'</dd></div>':'')+
+    (value.subcategory?'<div><dt>Subcategoria</dt><dd>'+esc(value.subcategory)+'</dd></div>':'')+
+    (value.asset?'<div><dt>Ativo</dt><dd>'+esc(value.asset)+'</dd></div>':'')+
+    (value.note?'<div><dt>Observação</dt><dd>'+esc(value.note)+'</dd></div>':'')+'</dl>';
 }
 
 function financial(value,currency,esc){
@@ -53,16 +59,51 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
   const section=document.createElement('section');
   section.hidden=true;
   section.className='panel of-class-center';
-  section.innerHTML='<h3>Classificação financeira</h3><div class="actions"><button type="button" class="quiet" data-rules>Gerenciar regras</button><button type="button" class="quiet" data-audit>Auditoria e reversão</button></div><div data-class-status aria-live="polite"></div><div data-class-groups></div><div data-class-management></div>';
+  section.innerHTML='<h3>Classificação financeira</h3><div class="actions"><button type="button" class="quiet" data-rules>Gerenciar regras</button><button type="button" class="quiet" data-audit>Auditoria e reversão</button><button type="button" class="quiet" data-edit-selection disabled>Classificar selecionadas</button><button type="button" class="quiet" data-subcategories>Nova subcategoria</button></div><div data-class-status aria-live="polite"></div><div data-class-groups></div><div data-class-management></div>';
   panel.querySelector('[data-flow-result]').before(section);
   const status=section.querySelector('[data-class-status]');
   const groupPanel=section.querySelector('[data-class-groups]');
   const manager=section.querySelector('[data-class-management]');
   const queries=createQueryGeneration(navigation);
-  let catalogPromise=null,editor=null,lastCenter=null,pending=false;
+  let catalogPromise=null,editor=null,lastCenter=null,pending=false,classificationCatalog={};
+  const selected=new Map();
+  const selectionButton=section.querySelector('[data-edit-selection]');
   const opt=(value,text)=>'<option value="'+esc(value)+'">'+esc(text)+'</option>';
   const choices=(options)=>Object.entries(options).map(([key,label])=>opt(key,label)).join('');
   const post=(path,body)=>api(endpoint+path,{method:'POST',body});
+  const identity=row=>({connection_id:row.connection_id,account_id:row.account_id,transaction_id:row.external_id});
+  const selectionStatus=()=>{
+    selectionButton.disabled=!selected.size;
+    selectionButton.textContent=selected.size?'Classificar selecionadas ('+selected.size+')':'Classificar selecionadas';
+  };
+  function bindSelection(input,row){
+    const key=JSON.stringify(identity(row));
+    input.checked=selected.has(key);
+    input.onchange=()=>{
+      if(input.checked&&selected.size>=100){input.checked=false;report('Selecione no máximo 100 movimentações.',true);return;}
+      if(input.checked)selected.set(key,{identity:identity(row),event:row.classification.event??null});
+      else selected.delete(key);
+      selectionStatus();
+    };
+  }
+  function acceptCatalog(data){
+    classificationCatalog=data;
+    catalog.finance_categories=data.finance_categories||[];
+    return data;
+  }
+  const categoryOptions=()=>opt('','Categoria textual')+(classificationCatalog.categories||[])
+    .map(row=>opt(row.id,row.name+(row.active?'':' (inativa)'))).join('');
+  function impactMarkup(data){
+    return '<p>Impacto direto na seleção. Faturas e conciliação serão avaliadas na projeção financeira.</p>'+
+      '<ul class="of-category-list">'+(data?.groups||[]).map(row=>{
+        const account=catalog.accounts.find(a=>a.connection_id===row.connection_id&&a.external_id===row.account_id);
+        return '<li><div><strong>'+esc(institutionName(row.institution))+' · '+esc(account?.name||'Conta')+' · '+
+          esc(directionNames[row.direction]||row.direction)+'</strong><small>'+esc(row.currency||'Moeda indisponível')+' · '+
+          esc(row.count)+' movimentos · '+financial(row.amount,row.currency,esc)+' · inclusão antes '+
+          financial(row.included_before,row.currency,esc)+' · depois '+financial(row.included_after,row.currency,esc)+
+          (row.unavailable_amounts?' · '+esc(row.unavailable_amounts)+' valores indisponíveis':'')+'</small></div></li>';
+      }).join('')+'</ul>';
+  }
   const report=(text,error=false)=>{status.innerHTML='<p role="'+(error?'alert':'status')+'">'+esc(text)+'</p>'};
   if(catalog.snaptrade_enabled){
     const review=document.createElement('details');
@@ -124,27 +165,68 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
   }
   function outcomeFields(result={},extra=false){
     const names=[...new Set([...((catalog.finance_categories)||[]),'Pagamento de fatura','Aplicação financeira','Salário','Rendimentos de investimentos'])];
-    return '<label>Categoria Finance V17<input required maxlength="120" list="of-finance-categories" name="category" value="'+esc(result.category||'')+'"></label>'+
+    return '<label>Participação nos indicadores<select name="participation">'+choices(participationNames)+'</select></label>'+
+      '<label>Motivo da exclusão<input name="exclusion_reason" maxlength="256" value="'+esc(result.exclusion_reason||'')+'"></label>'+
+      '<label>Categoria do catálogo<select name="category_id">'+categoryOptions()+'</select></label>'+
+      '<label>Categoria Finance V17<input required maxlength="120" list="of-finance-categories" name="category" value="'+esc(result.category||'')+'"></label>'+
       '<datalist id="of-finance-categories">'+names.map(name=>opt(name,name)).join('')+'</datalist>'+
       '<label>Natureza financeira<select name="nature">'+choices(natureNames)+'</select></label>'+
       '<details class="of-class-options"><summary>Mais detalhes da classificação</summary><div class="form-grid">'+
+      '<label>Subcategoria do catálogo<select name="subcategory_id"></select></label>'+
       '<label>Subcategoria<input name="subcategory" maxlength="80" value="'+esc(result.subcategory||'')+'"></label>'+
       '<label>Produto de investimento<input name="investment" maxlength="80" value="'+esc(result.investment||'')+'"></label>'+
       '<label>Tipo de provento<select name="provent">'+opt('','Não informado')+choices(proventNames)+'</select></label>'+
       '<label>Código de ativo<input name="asset" maxlength="6" value="'+esc(result.asset||'')+'" placeholder="Ex.: ABCD3"></label>'+
       '<label>Observação<input name="note" maxlength="256" value="'+esc(result.note||'')+'"></label>'+
       '<label class="of-history-choice"><input type="checkbox" name="principal_only" '+(result.principal_only?'checked':'')+'> Confirmo que este resgate contém somente principal</label>'+
-      (extra?'<label>Revisão<select name="review">'+opt('CONFIRMED','Confirmada')+opt('SUGGESTED','Sugerida')+'</select></label>':'')+'</div></details>';
+      (extra?'<label><input type="checkbox" name="extract_asset" '+(result.extract_asset?'checked':'')+'> Extrair ticker da descrição</label>'+
+        '<label>Revisão<select name="review">'+opt('CONFIRMED','Confirmada')+opt('SUGGESTED','Sugerida')+'</select></label>':'')+'</div></details>';
   }
   function outcome(form){
     const result={category:form.elements.category.value,nature:form.elements.nature.value};
     for(const name of ['subcategory','investment','provent','asset','note','review']){
       if(form.elements[name]?.value)result[name]=form.elements[name].value;
     }
+    for(const name of ['category_id','subcategory_id']){
+      if(form.elements[name]?.value)result[name]=Number(form.elements[name].value);
+    }
+    result.participation=form.elements.participation.value;
+    if(result.participation==='EXCLUDE')result.exclusion_reason=form.elements.exclusion_reason.value;
+    if(form.elements.extract_asset?.checked){result.extract_asset=true;delete result.asset;}
     if(result.nature==='REDEMPTION'&&form.elements.principal_only.checked)result.principal_only=true;
     return result;
   }
   function setOutcome(form,result){
+    form.elements.participation.value=result?.participation||'DEFAULT';
+    form.elements.category_id.value=result?.category_id||'';
+    const refreshSubcategories=()=>{
+      const cid=Number(form.elements.category_id.value);
+      form.elements.subcategory_id.innerHTML=opt('','Subcategoria textual')+(classificationCatalog.subcategories||[])
+        .filter(row=>row.category_id===cid).map(row=>opt(row.id,row.name)).join('');
+    };
+    form.elements.category_id.onchange=()=>{
+      const category=(classificationCatalog.categories||[]).find(row=>String(row.id)===form.elements.category_id.value);
+      if(category)form.elements.category.value=category.name;
+      refreshSubcategories();
+    };
+    refreshSubcategories();
+    form.elements.subcategory_id.value=result?.subcategory_id||'';
+    form.elements.subcategory_id.onchange=()=>{
+      const subcategory=(classificationCatalog.subcategories||[]).find(row=>String(row.id)===form.elements.subcategory_id.value);
+      if(subcategory)form.elements.subcategory.value=subcategory.name;
+    };
+    const participation=()=>{
+      const excluded=form.elements.participation.value==='EXCLUDE';
+      form.elements.exclusion_reason.disabled=!excluded;
+      form.elements.exclusion_reason.required=excluded;
+    };
+    form.elements.participation.onchange=participation;
+    participation();
+    if(form.elements.extract_asset){
+      const ticker=()=>{form.elements.asset.disabled=form.elements.extract_asset.checked;};
+      form.elements.extract_asset.onchange=ticker;
+      ticker();
+    }
     form.elements.nature.value=result?.nature||'UNKNOWN';
     form.elements.provent.value=result?.provent||'';
     if(form.elements.review)form.elements.review.value=result?.review==='SUGGESTED'?'SUGGESTED':'CONFIRMED';
@@ -174,7 +256,9 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       }
     };
   }
-  function edit(row){
+  async function edit(row){
+    try{acceptCatalog(await getCatalog());}catch(error){report(message(error),true);return;}
+    if(!host.isConnected||panel.hidden)return;
     const actual=row.classification||{};
     const title='Classificar movimentação';
     const box=dialog(title,'<p><strong>'+esc(row.description_original||row.description||'Descrição indisponível')+'</strong></p>'+
@@ -186,7 +270,9 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     setOutcome(form,actual);
     form.querySelector('[data-rule-from-row]').onclick=()=>{
       if(!form.reportValidity())return;
-      ruleEditor(null,row,outcome(form));
+      const initial=outcome(form);
+      delete initial.asset;
+      ruleEditor(null,row,initial);
     };
     dialogSubmit(box,form,async()=>{
       await post('manual',{identity:{connection_id:row.connection_id,account_id:row.account_id,transaction_id:row.external_id},
@@ -207,6 +293,9 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       '<label>Moeda<input name="currency" maxlength="3" pattern="[A-Z]{3}" value="'+esc(source.currency||row?.currency||getScope().currency||'BRL')+'"></label>'+
       '<label>Correspondência<select name="match">'+choices(matchNames)+'</select></label>'+
       '<label>Descrição a comparar<input name="description" required maxlength="600" value="'+esc(source.description||row?.description_original||row?.description||'')+'"></label>'+
+      '<label>Valor mínimo<input inputmode="decimal" name="min_amount" data-money-input value="'+esc(source.min_amount||'')+'"></label>'+
+      '<label>Valor máximo<input inputmode="decimal" name="max_amount" data-money-input value="'+esc(source.max_amount||'')+'"></label>'+
+      '<label>Contraparte exata<input maxlength="256" name="counterparty" value="'+esc(source.counterparty||'')+'"></label>'+
       '<label>Prioridade<input name="priority" type="number" min="0" max="999" required value="'+esc(rule?.priority??100)+'"></label>'+
       '<details class="of-class-options"><summary>Condições adicionais</summary><div class="form-grid">'+
       '<label>Categoria original<select name="original_category">'+opt('','Todas')+opt('missing','Sem categoria')+
@@ -234,10 +323,11 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     dialogSubmit(box,form,async()=>{
       const entry=new FormData(form);
       const conditions={connection_id:entry.get('connection_id'),description:entry.get('description'),match:entry.get('match')};
-      for(const name of ['account_id','product','direction','currency','operation']){
+      for(const name of ['account_id','product','direction','currency','operation','min_amount','max_amount','counterparty']){
         if(entry.get(name))conditions[name]=entry.get(name);
       }
       if(entry.get('original_category'))conditions.category=entry.get('original_category');
+      for(const name of ['connector_id','optional_prefix'])if(source[name])conditions[name]=source[name];
       const scope=entry.get('scope'),definition={name:entry.get('name'),description:entry.get('explanation'),
         priority:Number(entry.get('priority')),enabled:form.elements.enabled.checked,prospective:scope!=='history',
         conditions,result:outcome(form)};
@@ -247,6 +337,51 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       box.close();report('Regra salva.');
       if(scope!=='future'&&definition.enabled)previewEditor({...definition,...saved});
       else if(!section.hidden)showRules();
+    });
+  }
+  async function editSelection(){
+    if(!selected.size)return;
+    acceptCatalog(await getCatalog());
+    const box=dialog('Classificar movimentações selecionadas','<p>'+esc(selected.size)+' movimentações selecionadas.</p>'+
+      '<form class="form-grid"><label>Natureza<select name="nature">'+opt('','Preservar')+choices(natureNames)+'</select></label>'+
+      '<label>Categoria do catálogo<select name="category_id">'+categoryOptions()+'</select></label>'+
+      '<label>Categoria textual<input name="category" maxlength="120"></label>'+
+      '<label>Subcategoria<input name="subcategory" maxlength="80"></label>'+
+      '<label>Participação<select name="participation">'+opt('','Preservar')+choices(participationNames)+'</select></label>'+
+      '<label>Motivo da exclusão<input name="exclusion_reason" maxlength="256"></label>'+
+      '<div class="actions"><button type="submit">Simular seleção</button><button type="button" class="quiet" data-close-editor>Cancelar</button></div>'+
+      '</form><div data-preview aria-live="polite"></div>');
+    const form=box.querySelector('form'),target=box.querySelector('[data-preview]');
+    dialogSubmit(box,form,async()=>{
+      const decision={};
+      for(const key of ['nature','category','subcategory','participation','exclusion_reason']){
+        if(form.elements[key].value)decision[key]=form.elements[key].value;
+      }
+      if(form.elements.category_id.value)decision.category_id=Number(form.elements.category_id.value);
+      const body={selection:[...selected.values()],decision};
+      const response=await post('batch-preview',body);
+      if(!box.open)return;
+      target.innerHTML='<p>'+esc(response.applicable)+' movimentações alteráveis.</p>'+impactMarkup(response.impact)+
+        '<ul class="of-category-list">'+response.items.map(item=>'<li>'+esc(item.previous.category||'Sem categoria')+' · '+
+          esc(participationNames[item.previous.participation])+' → '+esc(item.proposed.category||'Sem categoria')+' · '+
+          esc(participationNames[item.proposed.participation])+'</li>').join('')+'</ul>'+
+        '<form><label><input type="checkbox" required> Confirmo a classificação da seleção</label>'+
+        '<button type="submit" '+(!response.applicable?'disabled':'')+'>Aplicar à seleção</button></form>';
+      dialogSubmit(box,target.querySelector('form'),async()=>{
+        const result=await post('batch-apply',{...body,digest:response.digest,confirmed:true});
+        selected.clear();selectionStatus();box.close();report(result.applied+' classificações salvas.');reload();
+      });
+    });
+  }
+  async function newSubcategory(){
+    acceptCatalog(await getCatalog());
+    const box=dialog('Nova subcategoria','<form class="form-grid"><label>Categoria<select required name="category">'+
+      categoryOptions()+'</select></label><label>Nome<input required name="name" maxlength="80"></label>'+
+      '<div class="actions"><button type="submit">Salvar subcategoria</button><button type="button" class="quiet" data-close-editor>Cancelar</button></div></form>');
+    const form=box.querySelector('form');
+    dialogSubmit(box,form,async()=>{
+      await post('subcategory',{category_id:Number(form.elements.category.value),name:form.elements.name.value});
+      catalogPromise=null;box.close();report('Subcategoria salva.');
     });
   }
   function previewEditor(rule){
@@ -277,9 +412,11 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
         '<ul>'+Object.entries(batchNames).map(([name,label])=>'<li>'+label+' · '+esc(countBR.format(response.counts[name]||0))+'</li>').join('')+'</ul>'+
         '<details><summary>Categorias e naturezas atuais</summary><ul>'+Object.entries(response.categories).map(([name,count])=>'<li>'+esc(name)+' · '+esc(countBR.format(count))+'</li>').join('')+
         Object.entries(response.natures).map(([name,count])=>'<li>'+esc(natureNames[name])+' · '+esc(countBR.format(count))+'</li>').join('')+'</ul></details>'+
-        '<details><summary>Amostra de movimentações</summary><ul>'+response.sample.map(row=>'<li>'+esc(dateBR(row.date))+' · '+esc(row.description)+' · '+esc(batchNames[row.state])+'</li>').join('')+
-        '</ul></details><form><label class="of-history-choice"><input type="checkbox" required> Confirmo a classificação das movimentações alteráveis no intervalo acima</label>'+
-        '<button type="submit" '+(!response.counts.apply?'disabled':'')+'>Aplicar ao histórico</button></form>';
+        '<details><summary>Amostra de movimentações</summary><ul>'+response.sample.map(row=>'<li>'+esc(dateBR(row.date))+' · '+esc(row.description)+' · '+esc(batchNames[row.state])+' · '+
+          esc(participationNames[row.previous?.participation]||'')+' → '+esc(participationNames[row.proposed?.participation]||'')+
+          (row.proposed?.exclusion_reason?' · '+esc(row.proposed.exclusion_reason):'')+'</li>').join('')+
+        '</ul></details>'+impactMarkup(response.impact)+'<form><label class="of-history-choice"><input type="checkbox" required> Confirmo a classificação das movimentações alteráveis no intervalo acima</label>'+
+        '<button type="submit" '+(!response.counts.apply||response.can_apply===false?'disabled':'')+'>Aplicar ao histórico</button></form>';
       dialogSubmit(box,target.querySelector('form'),async()=>{
         const result=await post('apply',{...body,digest:response.digest,confirmed:true});
         box.close();report(result.replayed?'Esta operação já foi concluída.':countBR.format(result.applied)+' movimentações classificadas.');reload();
@@ -292,21 +429,37 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     try{
       const rules=await getCatalog();
       if(!query.current()||section.hidden)return;
-      Object.assign(catalog,{finance_categories:rules.finance_categories||[]});
+      acceptCatalog(rules);
       const nativeRules=rules.native.map(rule=>'<li><span>'+esc(rule.result.category)+' · '+esc(rule.bank)+'</span><button type="button" class="quiet" data-native-rule="'+esc(rule.id)+'">'+(rule.enabled?'Desativar':'Ativar')+'</button></li>').join('');
-      const customRules=rules.rules.map(rule=>'<li><div><strong>'+esc(rule.name)+'</strong><br><small>'+esc(matchNames[rule.conditions.match])+' · '+esc(rule.conditions.description)+' · prioridade '+esc(rule.priority)+' · '+(rule.enabled?'Ativa':'Inativa')+'</small></div>'+
-        '<div class="actions"><button type="button" class="quiet" data-edit-rule="'+esc(rule.id)+'">Editar</button>'+
-        (rule.enabled?'<button type="button" class="quiet" data-simulate-rule="'+esc(rule.id)+'">Simular histórico</button>':'')+'</div></li>').join('');
+      const customRules=rules.rules.map(rule=>'<li><div><strong>'+esc(rule.name)+'</strong><br><small>'+esc(matchNames[rule.conditions.match])+' · '+esc(rule.conditions.description)+' · prioridade '+esc(rule.priority)+' · '+(rule.archived?'Arquivada':rule.enabled?'Ativa':'Inativa')+'</small></div>'+
+        (rule.archived?'':'<div class="actions"><button type="button" class="quiet" data-edit-rule="'+esc(rule.id)+'">Editar</button>'+
+        '<button type="button" class="quiet" data-simulate-rule="'+esc(rule.id)+'">Simular histórico</button>'+
+        '<button type="button" class="quiet" data-archive-rule="'+esc(rule.id)+'">Arquivar</button></div>')+'</li>').join('');
       manager.innerHTML='<h4>Regras personalizadas</h4><button type="button" data-new-rule>Criar regra</button>'+
+        (rules.itau_connections?.length?'<div class="actions"><label>Conexão Itaú verificada<select data-seed-connection>'+
+          rules.itau_connections.map(cid=>opt(cid,institutionName(catalog.connections.find(c=>c.id===cid)?.institution))).join('')+
+          '</select></label><button type="button" data-seed-itau>Preparar regras Itaú desativadas</button></div>':'')+
         (customRules?'<ul class="of-category-list">'+customRules+'</ul>':'<p>Nenhuma regra personalizada.</p>')+
         '<details><summary>Regras nativas</summary><ul class="of-category-list">'+nativeRules+'</ul></details>';
       manager.onclick=async event=>{
         const button=event.target.closest('button');
         if(!button)return;
-        const custom=rules.rules.find(rule=>[button.dataset.editRule,button.dataset.simulateRule].includes(rule.id));
+        const custom=rules.rules.find(rule=>[button.dataset.editRule,button.dataset.simulateRule,button.dataset.archiveRule].includes(rule.id));
         if(button.matches('[data-new-rule]'))ruleEditor();
         if(button.dataset.editRule)ruleEditor(custom);
         if(button.dataset.simulateRule)previewEditor(custom);
+        if(button.matches('[data-seed-itau]')||button.dataset.archiveRule){
+          if(button.dataset.archiveRule&&!window.confirm('Arquivar a regra e preservar as classificações anteriores?'))return;
+          button.disabled=true;
+          try{
+            if(button.dataset.archiveRule){
+              const {name,description,priority,prospective,conditions,result}=custom;
+              await post('rule',{id:custom.id,revision:custom.revision,history:getScope().history==='1',archived:true,
+                rule:{name,description,priority,prospective,conditions,result,enabled:false}});
+            }else await post('seed',{connection_id:manager.querySelector('[data-seed-connection]').value});
+            catalogPromise=null;showRules();
+          }catch(error){report(message(error),true);button.disabled=false;}
+        }
         if(button.dataset.nativeRule){
           const rule=rules.native.find(item=>item.id===button.dataset.nativeRule);
           if(!window.confirm((rule.enabled?'Desativar':'Ativar')+' a regra '+rule.result.category+'?'))return;
@@ -325,8 +478,8 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     try{
       const data=await api(endpoint+'audit'+(before?'?before='+before:''));
       if(!query.current()||section.hidden)return;
-      const batches=data.batches.map(batch=>'<li><span>'+esc(dateBR(batch.created_at))+' · '+esc(dateBR(batch.scope.start))+' a '+esc(dateBR(batch.scope.end))+
-        ' · '+esc(batch.scope.currency)+'</span><button type="button" class="quiet" data-reverse-batch="'+esc(batch.id)+'">Reverter lote</button></li>').join('');
+      const batches=data.batches.map(batch=>'<li><span>'+esc(dateBR(batch.created_at))+' · '+(batch.manual?'Seleção manual · '+esc(batch.applied_count)+' movimentos':
+        esc(dateBR(batch.scope.start))+' a '+esc(dateBR(batch.scope.end))+' · '+esc(batch.scope.currency))+'</span><button type="button" class="quiet" data-reverse-batch="'+esc(batch.id)+'">Reverter lote</button></li>').join('');
       const events=data.events.map(event=>'<li><strong>'+esc(actionNames[event.action])+'</strong> · '+esc(dateBR(event.recorded_at))+' · '+esc(institutionName(catalog.connections.find(item=>item.id===event.connection_id)?.institution))+
         ' · Proprietário<small>'+esc(event.previous?.category||'Classificação automática / original')+' → '+esc(event.decision?.category||'Classificação automática / original')+'</small></li>').join('');
       const revisions=data.rules.map(rule=>'<li>'+esc(rule.definition.name||rule.definition.native_id)+' · revisão '+esc(rule.revision)+' · '+esc(dateBR(rule.recorded_at))+'</li>').join('');
@@ -352,6 +505,7 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     const counts=data.counts||{},total=counts.total||0,classified=counts.classified||0;
     groupPanel.innerHTML='<p class="of-class-totals">'+esc(countBR.format(total))+' movimentações · '+esc(countBR.format(classified))+' classificadas · '+
       esc(countBR.format(counts.manual||0))+' manuais · '+esc(countBR.format((counts.native||0)+(counts.custom||0)))+' por regras · '+
+      esc(countBR.format(counts.ignored||0))+' ignoradas · '+esc(countBR.format(counts.quality_contract||0))+' com lacunas · '+
       esc(countBR.format(total-classified))+' a revisar · '+esc(countBR.format(counts.conflict||0))+' em conflito</p>'+
       '<p>'+esc(countBR.format(data.group_count))+' grupos a revisar · Cobertura da classificação '+(total?esc(new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1}).format(classified/total)):'indisponível')+'</p>'+
       (data.groups.length?'<ul class="of-category-list">'+data.groups.map((group,index)=>'<li><div><strong>'+esc(group.label)+'</strong><small>'+esc(institutionName(group.institution))+
@@ -367,11 +521,13 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     if(!section.hidden){
       section.querySelector('[data-rules]').focus();
       reload();
-      getCatalog().then(rules=>Object.assign(catalog,{finance_categories:rules.finance_categories||[]})).catch(()=>{});
+      getCatalog().then(acceptCatalog).catch(()=>{});
     }else queries.cancel();
   }
   section.querySelector('[data-rules]').onclick=showRules;
   section.querySelector('[data-audit]').onclick=()=>showAudit();
   host.addEventListener('of-tab-selected',event=>{if(event.detail!=='flow'){queries.cancel();closeEditor();}});
-  return {edit,present,toggle,open:()=>!section.hidden,loading:()=>{if(!section.hidden)groupPanel.innerHTML='<p role="status">Consultando grupos…</p>';}};
+  selectionButton.onclick=()=>editSelection().catch(error=>report(message(error),true));
+  section.querySelector('[data-subcategories]').onclick=()=>newSubcategory().catch(error=>report(message(error),true));
+  return {edit,present,toggle,bindSelection,open:()=>!section.hidden,loading:()=>{if(!section.hidden)groupPanel.innerHTML='<p role="status">Consultando grupos…</p>';}};
 }

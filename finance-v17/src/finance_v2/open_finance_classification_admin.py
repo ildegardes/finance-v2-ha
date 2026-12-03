@@ -1,5 +1,6 @@
 """Owner-authorized rule management and reversible classification operations."""
-from collections import Counter
+from collections import Counter, defaultdict
+from decimal import Decimal, localcontext
 from contextlib import closing
 from hashlib import sha256
 import json
@@ -9,7 +10,7 @@ from uuid import uuid4
 from .open_finance import OpenFinanceService, SyncError
 from .open_finance_classification import (
     Classifier, Facts, NATURES, PROVENTS, custom_decision, encode, invalid, matches,
-    native_catalog, normalize, result_definition, rule_definition, string,
+    ITAU, classification_contract, connector_evidence, native_catalog, normalize, result_definition, rule_definition, string,
 )
 from .open_finance_query import civil, read_view
 from .open_finance_registry import connection_views
@@ -18,6 +19,104 @@ MAX_RULES = 120
 MAX_REVISIONS = 2500
 MAX_MATCHES = 30000
 NATIVES = {rule['id']:rule for rule in native_catalog()}
+SEEDS = (
+    ('tesouro','COR ITAUCOR COMPRA TD','outgoing','APPLICATION','Aportes','Tesouro Direto','saida'),
+    ('liquidacao','COR ITAUCOR LIQUIDACAO','outgoing','APPLICATION','Aportes','Renda variável','saida'),
+    ('b3','COR OPERACOES B3','outgoing','APPLICATION','Aportes','Renda variável','saida'),
+    ('aplicacao','APL APLIC AUT MAIS','outgoing','AUTOMATIC_APPLICATION','Aplicação automática',None,'aplicacao'),
+    ('resgate','RES APLIC AUT MAIS','incoming','AUTOMATIC_REDEMPTION','Resgate automático',None,'resgate'),
+    ('rendimentos','COR RENDIMENTO','incoming','INVESTMENT_INCOME','Proventos','Rendimentos','entrada'),
+    ('dividendos','COR DIVIDENDOS','incoming','INVESTMENT_INCOME','Proventos','Dividendos','entrada'),
+    ('jcp','COR JSCP','incoming','INVESTMENT_INCOME','Proventos','JCP','entrada'),
+)
+RESULT_INPUT = {'category','nature','review','participation','exclusion_reason','category_id','subcategory_id',
+                'subcategory','investment','note','provent','asset','principal_only'}
+
+
+def _present_movement(db,key):
+    return db.execute("""SELECT t.connection_id,t.parent_id,t.external_id,t.payload_json,t.payload_hash,t.last_run_id,
+            coalesce(s.sequence,0) AS first_sequence,json_extract(a.payload_json,'$.type') AS product
+        FROM of_resource_records t JOIN of_resource_records a
+          ON a.connection_id=t.connection_id AND a.resource='accounts' AND a.parent_id='' AND a.external_id=t.parent_id
+        LEFT JOIN of_classification_import_order s ON s.run_id=t.first_run_id
+        WHERE t.connection_id=? AND t.resource='transactions' AND t.parent_id=? AND t.external_id=? AND t.state='PRESENT'""",
+        key).fetchone()
+
+
+def _movement(record, view, classifier):
+    row = {**dict(record),'data':json.loads(record['payload_json'],parse_float=Decimal)}
+    category = _category_key(row['data'],view.id)
+    facts = Facts.from_row(row,view.institution,row['product'],category,classifier.connectors.get(view.id))
+    return facts, classifier.classify(facts,category)
+
+
+def _catalog_result(db, decision):
+    result = result_definition(decision)
+    if 'category_id' in result:
+        row = db.execute('SELECT name FROM categories WHERE id=?',(result['category_id'],)).fetchone()
+        if row is None:
+            raise SyncError('RESOURCE_NOT_FOUND',404)
+        result['category'] = row['name']
+    if 'subcategory_id' in result:
+        row = db.execute('SELECT name FROM of_finance_subcategories WHERE category_id=? AND id=?',
+                         (result['category_id'],result['subcategory_id'])).fetchone()
+        if row is None:
+            raise SyncError('RESOURCE_NOT_FOUND',404)
+        result['subcategory'] = row['name']
+    return result
+
+
+def _manual_result(db, previous, decision, partial):
+    if not isinstance(decision,dict) or decision.keys()-RESULT_INPUT:
+        invalid()
+    if partial:
+        if not decision:
+            invalid()
+        merged = {key:value for key,value in previous.items() if key in RESULT_INPUT and value is not None}
+        merged['category'] = merged.get('category') or 'Sem categoria'
+        if 'category_id' in decision or 'category' in decision:
+            for key in ('category_id','subcategory_id','subcategory'):
+                merged.pop(key,None)
+        if 'subcategory' in decision or 'subcategory_id' in decision:
+            merged.pop('subcategory_id',None)
+            merged.pop('subcategory',None)
+        if 'participation' in decision and decision['participation']!='EXCLUDE':
+            merged.pop('exclusion_reason',None)
+        if 'nature' in decision and decision['nature']!='INVESTMENT_INCOME':
+            merged.pop('provent',None)
+        if 'nature' in decision and decision['nature']!='REDEMPTION':
+            merged.pop('principal_only',None)
+        decision = {**merged,**decision}
+    if 'category_id' in decision and 'category' not in decision:
+        decision = {**decision,'category':'Sem categoria'}
+    return {**_catalog_result(db,{**decision,'review':'CONFIRMED'}),'origin':'MANUAL'}
+
+
+def _impact(rows):
+    totals = defaultdict(lambda: [0,0,Decimal(0),Decimal(0),Decimal(0)])
+    for facts, before, after, state in rows:
+        old, new = (classification_contract(dec,facts) for dec in (before,after))
+        key = (facts.key[0],facts.key[1],facts.institution,facts.direction,facts.currency or '')
+        total = totals[key]
+        total[0] += 1
+        total[1] += facts.amount is None
+        if facts.amount is not None:
+            with localcontext() as context:
+                context.prec = 90
+                amount = abs(facts.amount)
+                total[2] += amount
+                if old['included']:
+                    total[3] += amount
+                if (new if state=='apply' else old)['included']:
+                    total[4] += amount
+    return {'basis':'DIRECT_CLASSIFICATION', 'groups':[
+        {'connection_id':cid,'account_id':account,'institution':label,'direction':direction,'currency':currency or None,
+         'count':count,'unavailable_amounts':missing,
+         'amount':format(amount,'f') if count>missing else None,
+         'included_before':format(before,'f') if count>missing else None,
+         'included_after':format(after,'f') if count>missing else None}
+        for (cid,account,label,direction,currency),(count,missing,amount,before,after) in sorted(totals.items())]}
+
 
 
 def _scope(raw):
@@ -71,11 +170,16 @@ def _scope_rule(db,settings,rule,history=False):
     return view
 
 
-def _append(db,key,action,stamp,actor,decision,previous,previous_json,*,effective=None,batch=None,reverses=None):
+def _append(db,key,action,stamp,actor,decision,previous,previous_json,*,effective=None,batch=None,reverses=None,manual_batch=None):
+    if manual_batch is None:
+        return db.execute("""INSERT INTO of_classification_events
+            (connection_id,account_id,transaction_id,action,recorded_at,actor,decision_json,previous_event,previous_json,previous_effective_json,batch_id,reverses_event)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (*key,action,stamp,actor,decision,previous,previous_json,effective,batch,reverses)).lastrowid
     return db.execute("""INSERT INTO of_classification_events
-        (connection_id,account_id,transaction_id,action,recorded_at,actor,decision_json,previous_event,previous_json,previous_effective_json,batch_id,reverses_event)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (*key,action,stamp,actor,decision,previous,previous_json,effective,batch,reverses)).lastrowid
+        (connection_id,account_id,transaction_id,action,recorded_at,actor,decision_json,previous_event,previous_json,previous_effective_json,batch_id,reverses_event,manual_batch_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (*key,action,stamp,actor,decision,previous,previous_json,effective,batch,reverses,manual_batch)).lastrowid
 
 
 def _last(db,key):
@@ -96,7 +200,7 @@ class ClassificationAdmin:
     def dispatch(self, action, body, query, actor):
         if query and (action not in ('audit',) or set(query) != {'before'}):
             invalid()
-        if action in ('catalog','audit','preview'):
+        if action in ('catalog','audit','preview','batch_preview'):
             with closing(self.service._db()) as db, read_view(db):
                 if action=='catalog':
                     _required(body,())
@@ -107,7 +211,7 @@ class ClassificationAdmin:
                     if not raw.isascii() or not raw.isdecimal() or len(raw)>19 or int(raw)>2**63-1:
                         invalid()
                     return self.audit(db,int(raw))
-                return self.preview(db,body)
+                return self.batch_plan(db,body)[0] if action=='batch_preview' else self.preview(db,body)
         with closing(self.service._db()) as db, self.service._write(db):
             _, stamp = self.service._time()
             if action=='rule':
@@ -118,6 +222,12 @@ class ClassificationAdmin:
                 return self.apply(db,body,actor,stamp)
             if action=='undo':
                 return self.undo(db,body,actor,stamp)
+            if action=='batch_apply':
+                return self.batch_apply(db,body,actor,stamp)
+            if action=='seed':
+                return self.seed(db,body,actor,stamp)
+            if action=='subcategory':
+                return self.subcategory(db,body)
         raise SyncError('NOT_FOUND',404)
 
     def catalog(self,db):
@@ -126,11 +236,63 @@ class ClassificationAdmin:
         native = [{**rule,'enabled':switches.get(id,{}).get('enabled',True),
                    'switch_revision':switches.get(id,{}).get('revision',0)} for id,rule in NATIVES.items()]
         return {'natures':NATURES,'provents':PROVENTS,'native':native,
-                'rules':[rule for rule in rules if 'native_id' not in rule],
-                'finance_categories':[row[0] for row in db.execute('SELECT name FROM categories WHERE active=1 ORDER BY name LIMIT 200')]}
+                'rules':[{k:v for k,v in rule.items() if k!='binding'} for rule in rules if 'native_id' not in rule],
+                'finance_categories':[row[0] for row in db.execute('SELECT name FROM categories WHERE active=1 ORDER BY name LIMIT 200')],
+                **self.contract_catalog(db)}
 
-    def save_rule(self,db,body,actor,stamp):
-        _required(body,('revision','rule'),('id','history'))
+    def contract_catalog(self,db):
+        if db.execute('PRAGMA user_version').fetchone()[0]<17:
+            return {}
+        views = connection_views(db,self.service.settings)
+        return {'contract_version':2, 'categories':[dict(row) for row in db.execute('SELECT id,name,active FROM categories ORDER BY name')],
+                'subcategories':[dict(row) for row in db.execute('SELECT id,category_id,name,active FROM of_finance_subcategories ORDER BY name')],
+                'itau_connections':[cid for cid,(_,name,_) in connector_evidence(db,views).items()
+                                    if views[cid].enabled and ITAU.fullmatch(normalize(name))]}
+
+    def subcategory(self,db,body):
+        _required(body,('category_id','name'))
+        cid = body['category_id']
+        label = string(body['name'],80).strip()
+        if type(cid) is not int or not db.execute('SELECT 1 FROM categories WHERE id=? AND active=1',(cid,)).fetchone():
+            raise SyncError('RESOURCE_NOT_FOUND',404)
+        from .domain.catalog import normalize_name
+        normalized = normalize_name(label)
+        db.execute('INSERT INTO of_finance_subcategories(category_id,name,normalized_name) VALUES (?,?,?) '
+                   'ON CONFLICT(category_id,normalized_name) DO NOTHING',(cid,label,normalized))
+        return dict(db.execute('SELECT id,category_id,name FROM of_finance_subcategories WHERE category_id=? AND normalized_name=?',
+                               (cid,normalized)).fetchone())
+
+    def seed(self,db,body,actor,stamp):
+        _required(body,('connection_id',))
+        cid = string(body['connection_id'],64)
+        view = connection_views(db,self.service.settings).get(cid)
+        connector = connector_evidence(db,{cid}).get(cid)
+        if not view or not view.enabled or not connector or not ITAU.fullmatch(normalize(connector[1])):
+            raise SyncError('CLASSIFICATION_SCOPE_UNAVAILABLE',409)
+        created = []
+        for key,description,direction,nature,category,subcategory,prefix in SEEDS:
+            identifier = 'seed:'+sha256(encode([cid,connector[2],key]).encode()).hexdigest()
+            if _current_rule(db,identifier):
+                continue
+            result = {'category':category,'nature':nature,'participation':'INCLUDE'}
+            if subcategory:
+                result['subcategory'] = subcategory
+            if nature.startswith('AUTOMATIC_'):
+                result.update(participation='EXCLUDE',exclusion_reason='Movimentação automática de saldo')
+            if nature=='INVESTMENT_INCOME':
+                result.update(provent={'rendimentos':'distribution','dividendos':'dividend','jcp':'interest_equity'}[key],extract_asset=True)
+            if key in ('b3','liquidacao'):
+                result['review']='SUGGESTED'
+            definition = {'name':category + (' / '+subcategory if subcategory else ''),'description':description,
+                          'priority':100,'enabled':False,'prospective':False,
+                          'conditions':{'connection_id':cid,'connector_id':connector[0],'product':'BANK','currency':'BRL',
+                                        'direction':direction,'description':description,'optional_prefix':prefix,
+                                        'match':'prefix' if nature=='INVESTMENT_INCOME' else 'exact'},'result':result}
+            created.append(self.save_rule(db,{'id':identifier,'revision':0,'rule':definition},actor,stamp,seed=True))
+        return {'created':created}
+
+    def save_rule(self,db,body,actor,stamp,*,seed=False):
+        _required(body,('revision','rule'),('id','history','archived'))
         expected = _revision(body['revision'],new=True)
         id = string(body['id'],80) if 'id' in body else uuid4().hex
         if id.startswith('native:'):
@@ -143,10 +305,25 @@ class ClassificationAdmin:
             history=body.get('history',False)
             if type(history) is not bool:
                 invalid()
-            _scope_rule(db,self.service.settings,definition,history)
+            view = _scope_rule(db,self.service.settings,definition,history)
+            definition['result'] = _catalog_result(db,definition['result'])
+            connector = connector_evidence(db,{view.id}).get(view.id)
+            condition = definition['conditions']
+            if condition.get('connector_id') and (not connector or connector[0]!=condition['connector_id']):
+                raise SyncError('CLASSIFICATION_SCOPE_UNAVAILABLE',409)
+            if connector:
+                definition['binding'] = connector[2]
+            if 'archived' in body:
+                if body['archived'] is not True or definition['enabled']:
+                    invalid()
+                definition['archived'] = True
         current = _current_rule(db,id)
         actual = current['revision'] if current else 0
-        if expected!=actual or (not current and 'id' in body and not id.startswith('native:')):
+        if current and current.get('archived'):
+            raise SyncError('CLASSIFICATION_STALE',409)
+        if current and current.get('binding') and current['binding']!=definition.get('binding'):
+            raise SyncError('CLASSIFICATION_SCOPE_UNAVAILABLE',409)
+        if expected!=actual or (not seed and not current and 'id' in body and not id.startswith('native:')):
             raise SyncError('CLASSIFICATION_STALE',409)
         if (not current and db.execute("SELECT count(*) FROM of_classification_rules").fetchone()[0]>=MAX_RULES
             or db.execute("SELECT count(*) FROM of_classification_rule_revisions").fetchone()[0]>=MAX_REVISIONS):
@@ -160,29 +337,86 @@ class ClassificationAdmin:
         return {'id':id,'revision':revision}
 
     def manual(self,db,body,actor,stamp):
-        _required(body,('identity','event','decision'))
+        _required(body,('identity','event','decision'),('partial',))
         key = _identity(body['identity'])
+        if type(body.get('partial',False)) is not bool:
+            invalid()
         if body['event'] is not None and (type(body['event']) is not int or not 0<body['event']<2**63):
             invalid()
         view = connection_views(db,self.service.settings).get(key[0])
-        record = db.execute("""SELECT t.connection_id,t.parent_id,t.external_id,t.payload_json,
-                coalesce(s.sequence,0) AS first_sequence,json_extract(a.payload_json,'$.type') AS product
-            FROM of_resource_records t JOIN of_resource_records a
-                ON a.connection_id=t.connection_id AND a.resource='accounts' AND a.parent_id='' AND a.external_id=t.parent_id
-            LEFT JOIN of_classification_import_order s ON s.run_id=t.first_run_id
-            WHERE t.connection_id=? AND t.resource='transactions' AND t.parent_id=? AND t.external_id=? AND t.state='PRESENT'""",key).fetchone()
+        record = _present_movement(db,key)
         if view is None or record is None:
             raise SyncError('RESOURCE_NOT_FOUND',404)
         previous, raw = _last(db,key)
         if previous!=body['event']:
             raise SyncError('CLASSIFICATION_STALE',409)
-        decision = encode({**result_definition(body['decision']),'origin':'MANUAL','review':'CONFIRMED'})
+        _, estimate = _movement(record,view,Classifier(db,{view.id}))
+        decision = encode(_manual_result(db,estimate,body['decision'],body.get('partial',False)))
         if decision==raw:
             return {'event':previous}
-        row = {**dict(record),'data':json.loads(record['payload_json'])}
-        category = _category_key(row['data'],key[0])
-        estimate = Classifier(db,{key[0]}).classify(Facts.from_row(row,view.institution,row['product'],category),category)
         return {'event':_append(db,key,'MANUAL',stamp,actor,decision,previous,raw,effective=encode(estimate))}
+
+    def batch_plan(self,db,body):
+        _required(body,('selection','decision'))
+        selection = body['selection']
+        if not isinstance(selection,list) or not 1<=len(selection)<=100:
+            invalid()
+        selected = {}
+        for item in selection:
+            if not isinstance(item,dict):
+                invalid()
+            _required(item,('identity','event'))
+            key = _identity(item['identity'])
+            if key in selected or item['event'] is not None and (type(item['event']) is not int or not 0<item['event']<2**63):
+                invalid()
+            selected[key] = item['event']
+        classifier = Classifier(db,{key[0] for key in selected})
+        views = connection_views(db,self.service.settings)
+        signature = sha256(encode(body).encode())
+        plan, impact, items = [], [], []
+        for key,event in sorted(selected.items()):
+            record, view = _present_movement(db,key), views.get(key[0])
+            if record is None or view is None:
+                raise SyncError('RESOURCE_NOT_FOUND',404)
+            previous, raw = classifier.overrides.get(key,(None,None))
+            if event!=previous:
+                raise SyncError('CLASSIFICATION_STALE',409)
+            facts, before = _movement(record,view,classifier)
+            after = _manual_result(db,before,body['decision'],True)
+            signature.update(encode([key,record['payload_hash'],previous,before,after]).encode())
+            state = 'unchanged' if raw==encode(after) else 'apply'
+            if state=='apply':
+                plan.append((key,previous,raw,encode(before),encode(after)))
+            impact.append((facts,before,after,state))
+            items.append({'identity':dict(zip(('connection_id','account_id','transaction_id'),key)),
+                          'date':facts.date,'previous':classification_contract(before,facts),
+                          'proposed':classification_contract(after,facts),'state':state})
+        dates = [item['date'] for item in items if item['date']]
+        return {'digest':signature.hexdigest(),'count':len(items),'applicable':len(plan),
+                'start':min(dates,default=None),'end':max(dates,default=None),
+                'items':items,'impact':_impact(impact)},plan
+
+    def batch_apply(self,db,body,actor,stamp):
+        _required(body,('selection','decision','confirmed','digest'))
+        if body['confirmed'] is not True:
+            invalid('CLASSIFICATION_CONFIRMATION_REQUIRED')
+        digest = string(body['digest'],64)
+        request = {key:body[key] for key in ('selection','decision')}
+        encoded = encode(request)
+        existing = db.execute('SELECT * FROM of_classification_manual_batches WHERE preview_digest=?',(digest,)).fetchone()
+        if existing:
+            if existing['request_json']!=encoded:
+                raise SyncError('CLASSIFICATION_STALE',409)
+            return {'id':existing['id'],'applied':existing['applied_count'],'replayed':True}
+        preview, plan = self.batch_plan(db,request)
+        if preview['digest']!=digest:
+            raise SyncError('CLASSIFICATION_STALE',409)
+        batch = uuid4().hex
+        db.execute('INSERT INTO of_classification_manual_batches VALUES (?,?,?,?,?,?)',
+                   (batch,digest,encoded,len(plan),stamp,actor))
+        for key,previous,raw,before,after in plan:
+            _append(db,key,'MANUAL',stamp,actor,after,previous,raw,effective=before,manual_batch=batch)
+        return {'id':batch,'applied':len(plan),'replayed':False}
 
     def _plan(self,db,body):
         _required(body,('id','revision','scope'))
@@ -190,28 +424,28 @@ class ClassificationAdmin:
         revision = _revision(body['revision'])
         scope = _scope(body['scope'])
         rule = _current_rule(db,id)
-        if not rule or 'native_id' in rule or not rule['enabled'] or revision!=rule['revision']:
+        if not rule or 'native_id' in rule or rule.get('archived') or revision!=rule['revision']:
             raise SyncError('CLASSIFICATION_STALE',409)
         view = _scope_rule(db,self.service.settings,rule,scope['history'])
         cid = view.id
         condition = rule['conditions']
-        if condition.get('currency') and condition['currency']!=scope['currency']:
+        if condition.get('currency') and scope['currency'] not in ('ALL',condition['currency']):
             invalid()
         classifier = Classifier(db,{cid})
         latest = [_current_rule(db,row['id']) for row in db.execute(
             "SELECT id FROM of_classification_rules WHERE id<>? AND id NOT LIKE 'native:%' ORDER BY id",(id,))]
         competitors = [(r,normalize(r['conditions']['description'])) for r in latest if r['enabled'] and
                        r['conditions']['connection_id']==cid and r['priority']>=rule['priority']]
-        query = """SELECT t.connection_id,t.parent_id,t.external_id,t.payload_json,t.payload_hash,
+        query = """SELECT t.connection_id,t.parent_id,t.external_id,t.payload_json,t.payload_hash,t.last_run_id,
                     coalesce(s.sequence,0) AS first_sequence,json_extract(a.payload_json,'$.type') AS product
             FROM of_resource_records t JOIN of_resource_records a
                 ON a.connection_id=t.connection_id AND a.resource='accounts' AND a.parent_id='' AND a.external_id=t.parent_id
             LEFT JOIN of_classification_import_order s ON s.run_id=t.first_run_id
             WHERE t.connection_id=? AND t.resource='transactions' AND t.state='PRESENT'
-              AND json_extract(t.payload_json,'$.currencyCode')=?
+              AND (?='ALL' OR json_extract(t.payload_json,'$.currencyCode')=?)
               AND substr(json_extract(t.payload_json,'$.date'),1,10) BETWEEN ? AND ?
             ORDER BY t.parent_id,t.external_id LIMIT ?"""
-        snapshots = db.execute(query,(cid,scope['currency'],scope['start'],scope['end'],MAX_MATCHES+1)).fetchall()
+        snapshots = db.execute(query,(cid,scope['currency'],scope['currency'],scope['start'],scope['end'],MAX_MATCHES+1)).fetchall()
         if len(snapshots)>MAX_MATCHES:
             raise SyncError('CLASSIFICATION_LIMIT',409)
         signature = sha256(encode([id,revision,scope,latest]).encode())
@@ -221,24 +455,29 @@ class ClassificationAdmin:
         natures = Counter()
         samples = {state:[] for state in ('apply','manual','conflict','unchanged')}
         target = custom_decision(id,revision,rule)
-        encoded_target = encode(target)
+        impact = []
+        connector = classifier.connectors.get(cid)
+        if rule.get('binding') and (not connector or connector[2]!=rule['binding']):
+            raise SyncError('CLASSIFICATION_SCOPE_UNAVAILABLE',409)
         normalized = normalize(condition['description'])
         for snapshot in snapshots:
-            row = {**dict(snapshot),'data':json.loads(snapshot['payload_json'])}
+            row = {**dict(snapshot),'data':json.loads(snapshot['payload_json'],parse_float=Decimal)}
             data = row['data']
             day = civil(data.get('date'))
             if day is None:
                 continue
             category = _category_key(data,cid)
-            facts = Facts.from_row(row,view.institution,row['product'],category)
+            facts = Facts.from_row(row,view.institution,row['product'],category,connector)
             if not matches(condition,facts,normalized):
                 continue
+            proposal = custom_decision(id,revision,rule,facts)
+            encoded_target = encode(proposal)
             classification = classifier.classify(facts,category)
             previous, raw = classifier.overrides.get(facts.key,(None,None))
             counts['matched']+=1
             categories[classification['category'] or data.get('category') or 'Sem categoria']+=1
             natures[classification['nature']]+=1
-            proposed = [r for r,term in competitors if matches(r['conditions'],facts,term)
+            proposed = [r for r,term in competitors if (not r.get('binding') or r['binding']==facts.binding) and matches(r['conditions'],facts,term)
                         and (r['priority']>rule['priority'] or r['result']!=rule['result'])]
             if classification['origin']=='MANUAL':
                 state = 'manual'
@@ -248,18 +487,21 @@ class ClassificationAdmin:
                 state = 'unchanged'
             else:
                 state = 'apply'
-                plan.append((facts.key,previous,raw,encode(classification)))
+                plan.append((facts.key,previous,raw,encode(classification),encoded_target))
             counts[state]+=1
-            signature.update(encode([facts.key,snapshot['payload_hash'],previous,state,classification]).encode())
+            impact.append((facts,classification,proposal,state))
+            signature.update(encode([facts.key,snapshot['payload_hash'],previous,state,classification,proposal,connector]).encode())
             if len(samples[state])<4:
                 samples[state].append({'description':facts.description,'date':day,'category':classification['category'] or data.get('category'),
-                               'nature':classification['nature'],'state':state})
+                               'nature':classification['nature'],'state':state, 'previous':classification_contract(classification,facts),
+                                'proposed':classification_contract(proposal,facts)})
         preview = {'digest':signature.hexdigest(),'counts':dict(counts),'categories':dict(categories),
-                   'natures':dict(natures),'sample':[row for rows in samples.values() for row in rows],'target':target,'institution':view.institution,'scope':scope}
-        return preview,plan,encoded_target
+                   'natures':dict(natures),'sample':[row for rows in samples.values() for row in rows],'target':target,'institution':view.institution,'scope':scope,'can_apply':rule['enabled'],
+                   'impact':_impact(impact)}
+        return preview,plan
 
     def preview(self,db,body):
-        preview,_,_ = self._plan(db,body)
+        preview,_ = self._plan(db,body)
         return preview
 
     def apply(self,db,body,actor,stamp):
@@ -275,13 +517,16 @@ class ClassificationAdmin:
             ):
                 raise SyncError('CLASSIFICATION_STALE',409)
             return {'id':already['id'],'replayed':True}
-        preview,plan,decision = self._plan(db,request)
+        rule = _current_rule(db,string(request['id'],80))
+        if not rule or not rule['enabled']:
+            raise SyncError('CLASSIFICATION_STALE',409)
+        preview,plan = self._plan(db,request)
         if preview['digest']!=digest:
             raise SyncError('CLASSIFICATION_STALE',409)
         batch = uuid4().hex
         db.execute("""INSERT INTO of_classification_batches(id,preview_digest,rule_id,rule_revision,created_at,actor,scope_json)
             VALUES (?,?,?,?,?,?,?)""",(batch,digest,request['id'],request['revision'],stamp,actor,encode(request['scope'])))
-        for key,previous,previous_json,effective in plan:
+        for key,previous,previous_json,effective,decision in plan:
             _append(db,key,'BATCH',stamp,actor,decision,previous,previous_json,effective=effective,batch=batch)
         return {'id':batch,'applied':len(plan),'replayed':False}
 
@@ -290,15 +535,19 @@ class ClassificationAdmin:
         id = string(body['id'],40)
         if body['confirmed'] is not True:
             invalid('CLASSIFICATION_CONFIRMATION_REQUIRED')
-        if not db.execute("SELECT 1 FROM of_classification_batches WHERE id=?",(id,)).fetchone():
+        manual = db.execute('PRAGMA user_version').fetchone()[0]>=17 and db.execute(
+            'SELECT 1 FROM of_classification_manual_batches WHERE id=?',(id,)).fetchone()
+        if not manual and not db.execute("SELECT 1 FROM of_classification_batches WHERE id=?",(id,)).fetchone():
             raise SyncError('RESOURCE_NOT_FOUND',404)
         counts = Counter()
-        events = db.execute("""SELECT * FROM of_classification_events WHERE batch_id=? AND action='BATCH' ORDER BY id""",(id,)).fetchall()
+        query = ("SELECT * FROM of_classification_events WHERE manual_batch_id=? AND action='MANUAL' ORDER BY id" if manual
+                 else "SELECT * FROM of_classification_events WHERE batch_id=? AND action='BATCH' ORDER BY id")
+        events = db.execute(query,(id,)).fetchall()
         for event in events:
             key = tuple(event[field] for field in ('connection_id','account_id','transaction_id'))
             current, raw = _last(db,key)
             if current==event['id']:
-                _append(db,key,'UNDO',stamp,actor,event['previous_json'],current,raw,batch=id,reverses=current)
+                _append(db,key,'UNDO',stamp,actor,event['previous_json'],current,raw,batch=None if manual else id,reverses=current,manual_batch=id if manual else None)
                 counts['restored']+=1
             elif db.execute("SELECT 1 FROM of_classification_events WHERE reverses_event=?",(event['id'],)).fetchone():
                 counts['already_restored']+=1
@@ -322,6 +571,11 @@ class ClassificationAdmin:
         for row in batches+rules:
             row.pop('scope_json',None)
             row.pop('definition_json',None)
+            if 'definition' in row:
+                row['definition'].pop('binding',None)
+        if db.execute('PRAGMA user_version').fetchone()[0]>=17:
+            batches.extend({**dict(row),'manual':True,'scope':{}}
+                           for row in db.execute('SELECT id,recorded_at AS created_at,actor,applied_count FROM of_classification_manual_batches ORDER BY rowid DESC LIMIT 50'))
         return {'events':events,'batches':batches,'rules':rules,'before':events[-1]['id'] if len(events)==50 else None}
 
 

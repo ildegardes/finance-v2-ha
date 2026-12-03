@@ -81,7 +81,12 @@ def classification_center(items, group_by='pattern', order='count'):
         tx = row['classification']
         counters[tx['origin'].lower()]+=1
         counters[tx['review'].lower()]+=1
-        if tx['review']=='CONFIRMED' and tx['nature']!='UNKNOWN':
+        contract = row.get('classification_contract')
+        if contract:
+            counters[contract['state'].lower()+'_contract']+=1
+            if not contract['included']:
+                counters['ignored']+=1
+        if (contract and contract['state']=='CLASSIFIED' or not contract and tx['review']=='CONFIRMED' and tx['nature']!='UNKNOWN'):
             counters['classified']+=1
             continue
         description = row.get('description_original') or row['description']
@@ -96,9 +101,10 @@ def classification_center(items, group_by='pattern', order='count'):
         group['count']+=1
         if row['amount'] is not None:
             group['_magnitude']+=abs(Decimal(row['amount']))
-        group['start']=min(group['start'],row['date'])
-        group['end']=max(group['end'],row['date'])
-    ranking = {'count':lambda row:-row['count'], 'date':lambda row:-int(row['end'].replace('-','')),
+        if row['date']:
+            group['start']=min(group['start'] or row['date'],row['date'])
+            group['end']=max(group['end'] or row['date'],row['date'])
+    ranking = {'count':lambda row:-row['count'], 'date':lambda row:-int((row['end'] or '0').replace('-','')),
                'magnitude':lambda row:-row['_magnitude']}[order]
     ordered = sorted(groups.values(),key=lambda row:(ranking(row),row['label'],row['institution']))
     return {'counts':dict(counters),'groups':[{k:v for k,v in row.items() if k!='_magnitude'}

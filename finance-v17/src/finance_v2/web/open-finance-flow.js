@@ -41,10 +41,13 @@ export function mountAnalyticsFlow({host,api,esc,catalog,navigation,state,onRefr
     <label>Instituição<select name="connection_id">${opt('','Todas as ativas')}${active.map(c=>opt(c.id,connectionLabel(c,active))).join('')}</select></label>
     <label>Moeda<input name="currency" pattern="[A-Z]{3}" maxlength="3" required></label>
     <label>Origem<select name="product">${opt('BANK','Contas')}${opt('CREDIT','Cartões')}</select></label>
+    <label>Classificação<select name="classification_state">${opt('','Todas')}${opt('PENDING','A classificar')}${opt('CLASSIFIED','Classificadas')}${opt('QUALITY','Qualidade de dados')}</select></label>
+    <label>Participação<select name="participation">${opt('','Todas')}${opt('IGNORED','Ignoradas')}${opt('INCLUDED','Incluídas')}</select></label>
     <label>Categoria efetiva<input name="effective_category" maxlength="120"></label><label>Direção<select name="direction">${opt('all','Todas')}${opt('incoming','Entradas')}${opt('outgoing','Saídas')}${opt('unknown','Não estabelecida')}</select></label><label>Busca<input type="search" name="search" maxlength="256"></label><div data-bill-filter hidden>Fatura selecionada <button type="button" class="quiet" data-clear-bill>Remover filtro de fatura</button></div><details class="of-advanced"><summary>Mais filtros<span data-advanced-count></span></summary><div class="of-overview-filters"><label>Categoria original<select name="category">${opt('','Todas')}${opt('missing','Sem categoria')}${unique.map(c=>opt(c.key,c.name)).join('')}</select></label>
     <label><input type="checkbox" name="history"> Incluir conexões históricas</label><label>Conta<select name="account_id"></select></label><label>Situação<select name="status">${opt('POSTED','Efetivadas')}${opt('PENDING','Pendentes')}${opt('ALL','Todas')}</select></label><label>Natureza financeira<select name="nature">${opt('','Todas')}${named(natureNames)}</select></label>
       <label>Origem da classificação<select name="origin">${opt('','Todas')}${named(originNames)}</select></label>
       <label>Revisão<select name="review">${opt('','Todas')}${named(reviewNames)}</select></label>
+      <label>Subcategoria<input name="subcategory" maxlength="80"></label><label>Ticker<input name="ticker" maxlength="6"></label>
       <label>Regra aplicada<input name="rule" maxlength="80"></label><label>Componente do fluxo<select name="bucket">${opt('','Todos')}${named({operating:'Receitas e despesas identificadas',capital:'Capital',internal:'Movimentações internas',settlement:'Liquidações',pending:'A revisar'})}</select></label>
       <label>Agrupar pendências por<select name="group_by">${named({pattern:'Descrição normalizada',recurring:'Padrão recorrente',institution:'Instituição',account:'Conta',direction:'Direção',category:'Categoria original'})}</select></label>
       <label>Ordenar grupos<select name="group_order">${named({count:'Ocorrências',date:'Data mais recente',magnitude:'Magnitude financeira'})}</select></label>
@@ -55,7 +58,7 @@ export function mountAnalyticsFlow({host,api,esc,catalog,navigation,state,onRefr
       <label>Agrupamento<select data-movement-group>${named(groups)}</select></label><small data-group-note></small>
     </div><div data-flow-result aria-live="polite"></div>`;
   const form=panel.querySelector('form'),result=panel.querySelector('[data-flow-result]');
-  const classificationKeys=['nature','effective_category','origin','review','rule','bucket'];
+  const classificationKeys=['nature','effective_category','origin','review','rule','bucket','classification_state','participation','subcategory','ticker'];
   const drilldownKeys=['effective_key','provent','investment','flow_component','card_economic'];
   const names=['start','end','connection_id','account_id','currency','product','status','direction','category','search',...classificationKeys];
   const classification=mountClassification({host,panel,api,esc,catalog,navigation,getScope:()=>state,reload:load});
@@ -110,6 +113,15 @@ export function mountAnalyticsFlow({host,api,esc,catalog,navigation,state,onRefr
       if(!article?.matches('article.of-flow-item'))throw new Error('MOVEMENTS_RENDER_FAILED');
       const edit=article.querySelector('[data-edit-transaction]');
       if(edit)edit.onclick=()=>classification.edit(tx);
+      if(edit&&classification.open()){
+        const label=document.createElement('label');
+        const input=document.createElement('input');
+        input.type='checkbox';
+        input.setAttribute('aria-label','Selecionar '+(tx.description_original||tx.description||'movimentação'));
+        label.append(input,' Selecionar');
+        edit.before(label);
+        classification.bindSelection(input,tx);
+      }
       grouped.get(key).append(article);
     }
     container.replaceChildren(rows);

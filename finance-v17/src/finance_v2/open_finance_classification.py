@@ -2,6 +2,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
+from decimal import Decimal, InvalidOperation
 import json
 import re
 import unicodedata
@@ -17,6 +18,8 @@ NATURES = {
     'CARD_PAYMENT': 'Pagamento de fatura', 'BORROWING': 'Crédito recebido',
     'DEBT_PRINCIPAL': 'Amortização de dívida', 'CHARGE': 'Juros e encargos',
     'TAX': 'Tributo', 'REVERSAL': 'Estorno', 'INTERNAL': 'Movimentação interna',
+    'AUTOMATIC_APPLICATION': 'Aplicação automática', 'AUTOMATIC_REDEMPTION': 'Resgate automático',
+    'ADJUSTMENT': 'Ajuste financeiro',
     'UNKNOWN': 'Natureza não estabelecida',
 }
 REVIEW = {'CONFIRMED', 'SUGGESTED'}
@@ -25,9 +28,9 @@ PROVENTS = {'dividend':'Dividendos', 'interest_equity':'Juros sobre capital pró
             'distribution':'Rendimentos','fund_distribution':'Rendimentos de FIIs', 'fixed_income':'Rendimentos de renda fixa',
             'automatic':'Rendimentos de aplicação automática', 'other':'Outros proventos'}
 AUTOMATIC = 'Aplic Aut Mais'
-RESULT_FIELDS = {'category', 'nature', 'subcategory', 'investment', 'provent', 'asset', 'review', 'note', 'principal_only'}
-CONDITION_FIELDS = {'connection_id', 'account_id', 'product', 'direction', 'category', 'operation', 'currency', 'match', 'description'}
-MATCH_MODES = {'exact', 'original', 'contains', 'prefix', 'terms'}
+RESULT_FIELDS = {'category', 'nature', 'subcategory', 'investment', 'provent', 'asset', 'review', 'note', 'principal_only', 'participation', 'exclusion_reason', 'category_id', 'subcategory_id', 'extract_asset'}
+CONDITION_FIELDS = {'connection_id', 'account_id', 'product', 'direction', 'category', 'operation', 'currency', 'match', 'description', 'connector_id', 'min_amount', 'max_amount', 'counterparty', 'optional_prefix'}
+MATCH_MODES = {'exact', 'original', 'contains', 'prefix', 'terms', 'suffix'}
 
 
 def encode(value):
@@ -52,10 +55,84 @@ def normalize(value):
     return ' '.join(re.findall(r'[^\W_]+', plain, re.UNICODE))
 
 
+def money(value):
+    try:
+        if not isinstance(value, (str, int, Decimal)) or isinstance(value, bool) or len(str(value)) > 80:
+            return None
+        number = Decimal(value)
+        if number.is_finite() and len(number.as_tuple().digits) <= 40 and abs(number.as_tuple().exponent) <= 20:
+            return number
+    except (ValueError, InvalidOperation):
+        pass
+    return None
+
+
+def object_field(value):
+    return value if isinstance(value, dict) else {}
+
+
+def connector_evidence(db, connection_ids):
+    """Use unique scoped Item observations, never the owner's display label."""
+    candidates = defaultdict(list)
+    for row in db.execute("""SELECT r.connection_id,r.payload_json,r.external_id,c.binding_hash
+        FROM of_resource_records r JOIN of_connections c ON c.id=r.connection_id
+        WHERE r.resource='item' AND r.parent_id='' AND r.state='PRESENT'
+          AND r.connection_id IN (SELECT value FROM json_each(?))""", (encode(sorted(connection_ids)),)):
+        candidates[row['connection_id']].append(row)
+    result = {}
+    for cid, rows in candidates.items():
+        if len(rows) != 1:
+            continue
+        row = rows[0]
+        data = json.loads(row['payload_json'])
+        connector = object_field(data.get('connector'))
+        identifier, name = connector.get('id'), connector.get('name')
+        if data.get('id') == row['external_id'] and type(identifier) is int and identifier > 0 and isinstance(name, str):
+            result[cid] = (str(identifier), name, row['binding_hash'])
+    return result
+
+
+ITAU = re.compile(r'itau(?: (?:unibanco|itau|personnalite|banco itau|unibanco s a))?')
+TICKER = re.compile(r'(?<![A-Z0-9])[A-Z]{4}[0-9]{1,2}(?![A-Z0-9])')
+
+
+def participation(decision):
+    mode = decision.get('participation', 'DEFAULT')
+    native_auto = decision.get('investment') == AUTOMATIC and decision['nature'] in ('APPLICATION','REDEMPTION')
+    default_excluded = native_auto or decision['nature'] in ('OWN_TRANSFER','AUTOMATIC_APPLICATION','AUTOMATIC_REDEMPTION')
+    return mode, mode == 'EXCLUDE' or mode == 'DEFAULT' and default_excluded
+
+
+def classification_contract(decision, facts):
+    nature = decision['nature']
+    if decision.get('investment') == AUTOMATIC:
+        nature = {'APPLICATION':'AUTOMATIC_APPLICATION','REDEMPTION':'AUTOMATIC_REDEMPTION'}.get(nature,nature)
+    mode, excluded = participation(decision)
+    quality = facts.direction == 'unknown' or facts.amount is None or not isinstance(facts.currency,str) or not re.fullmatch(r'[A-Z]{3}',facts.currency) or not facts.date or facts.status not in ('POSTED','PENDING')
+    pending = decision['review'] != 'CONFIRMED' or nature == 'UNKNOWN'
+    verified = bool(facts.connector_id and ITAU.fullmatch(normalize(facts.connector_name or '')))
+    if decision['origin'] == 'NATIVE' and not verified:
+        pending = True
+        if mode == 'DEFAULT':
+            excluded = False
+    reason = decision.get('exclusion_reason') or ('Política padrão da natureza financeira' if excluded else None)
+    cid, account, transaction = facts.key
+    return {**decision, 'version':2, 'nature':nature, 'legacy_nature':decision['nature'],
+            'identity':{'connection_id':cid,'account_id':account,'transaction_id':transaction,'resource':'transactions'},
+            'institution':facts.institution,'connector_id':facts.connector_id,'product':facts.product,
+            'source':{'provider':'PLUGGY','observation_run':facts.observation,'category_key':facts.category},
+            'direction':facts.direction,'date':facts.date,'status':facts.status,'currency':facts.currency,
+            'amount':format(facts.amount,'f') if facts.amount is not None else None,
+            'participation':mode,'included':not excluded,'exclusion_reason':reason,
+            'state':'QUALITY' if quality else 'PENDING' if pending else 'CLASSIFIED',
+            'evidence':decision.get('condition') or decision['origin'],
+            'eligible_event':not quality and facts.status == 'POSTED'}
+
+
 def result_definition(raw):
-    if not isinstance(raw, dict) or not {'category','nature'} <= raw.keys() or raw.keys() - RESULT_FIELDS:
+    if not isinstance(raw, dict) or 'nature' not in raw or not raw.keys() & {'category','category_id'} or raw.keys() - RESULT_FIELDS:
         invalid()
-    result = {'category': string(raw['category'], 120).strip(), 'nature': string(raw['nature'], 48),
+    result = {'category': string(raw.get('category','Sem categoria'), 120).strip(), 'nature': string(raw['nature'], 48),
               'review': string(raw.get('review','CONFIRMED'), 24)}
     if result['nature'] not in NATURES or result['review'] not in REVIEW:
         invalid()
@@ -70,6 +147,27 @@ def result_definition(raw):
         result['asset'] = result['asset'].upper()
         if not re.fullmatch(r'[A-Z]{4}[0-9]{1,2}', result['asset']):
             invalid()
+    if 'participation' in raw:
+        if raw['participation'] not in ('DEFAULT','INCLUDE','EXCLUDE'):
+            invalid()
+        result['participation'] = raw['participation']
+    if 'exclusion_reason' in raw:
+        if result.get('participation') != 'EXCLUDE':
+            invalid()
+        result['exclusion_reason'] = string(raw['exclusion_reason'],256).strip()
+    if result.get('participation') == 'EXCLUDE' and 'exclusion_reason' not in result:
+        invalid()
+    for field in ('category_id','subcategory_id'):
+        if field in raw:
+            if type(raw[field]) is not int or not 0 < raw[field] < 2**63:
+                invalid()
+            result[field] = raw[field]
+    if 'subcategory_id' in result and 'category_id' not in result:
+        invalid()
+    if 'extract_asset' in raw:
+        if raw['extract_asset'] is not True or 'asset' in result:
+            invalid()
+        result['extract_asset'] = True
     if 'principal_only' in raw:
         if type(raw['principal_only']) is not bool or result['nature'] != 'REDEMPTION':
             invalid()
@@ -86,9 +184,20 @@ def rule_definition(raw):
     if not isinstance(conditions, dict) or not {'connection_id','match','description'} <= conditions.keys() or conditions.keys()-CONDITION_FIELDS:
         invalid('CLASSIFICATION_SCOPE_REQUIRED')
     conditions = {key:string(value, 600 if key=='description' else 256) for key,value in conditions.items()}
+    if any(conditions[key] not in ('entrada','saida','aplicacao','resgate') for key in conditions.keys() & {'optional_prefix'}):
+        invalid()
+    if 'connector_id' in conditions and not re.fullmatch(r'[1-9][0-9]{0,9}', conditions['connector_id']):
+        invalid()
+    minimum, maximum = (money(conditions[key]) if key in conditions else None for key in ('min_amount','max_amount'))
+    if ('min_amount' in conditions and (minimum is None or minimum < 0)
+        or 'max_amount' in conditions and (maximum is None or maximum < 0)
+        or minimum is not None and maximum is not None and minimum > maximum
+        or (minimum is not None or maximum is not None) and 'currency' not in conditions):
+        invalid()
     conditions = {key:value if key=='description' and conditions['match']=='original' else value.strip()
                   for key,value in conditions.items()}
-    if conditions['match'] not in MATCH_MODES or not normalize(conditions['description']):
+    if (conditions['match'] not in MATCH_MODES or not normalize(conditions['description'])
+        or 'counterparty' in conditions and not normalize(conditions['counterparty'])):
         invalid()
     if conditions.get('direction','incoming') not in ('incoming','outgoing','unknown'):
         invalid()
@@ -112,33 +221,59 @@ class Facts:
     operation: str
     currency: str
     sequence: int
+    amount: Decimal | None = None
+    counterparty: str | None = None
+    date: str | None = None
+    status: str | None = None
+    connector_id: str | None = None
+    connector_name: str | None = None
+    binding: str | None = None
+    observation: str | None = None
 
     @classmethod
-    def from_row(cls, row, institution, product, category):
+    def from_row(cls, row, institution, product, category, connector=None):
         data = row['data']
         description = data.get('descriptionRaw') or data.get('description') or ''
         direction = {'CREDIT':'incoming','DEBIT':'outgoing'}.get(data.get('type'),'unknown')
+        from .open_finance_query import civil
+        payment = object_field(data.get('paymentData'))
+        party = object_field(payment.get('payer' if direction=='incoming' else 'receiver'))
+        party_name = party.get('name')
         return cls((row['connection_id'],row['parent_id'],row['external_id']), institution, product,
                    direction, description, normalize(description), category, data.get('operationType'),
-                   data.get('currencyCode'), row.get('first_sequence', 0))
+                   data.get('currencyCode'), row.get('first_sequence', 0), money(data.get('amount')),
+                    normalize(party_name) if isinstance(party_name,str) and party_name.strip() and direction!='unknown' else None,
+                    civil(data.get('date')), data.get('status'), *(connector or (None,None,None)), row.get('last_run_id'))
 
 
 def matches(conditions, facts, normalized=None):
     context = dict(connection_id=facts.key[0], account_id=facts.key[1], product=facts.product,
-                   direction=facts.direction, category=facts.category, operation=facts.operation,currency=facts.currency)
+                   direction=facts.direction, category=facts.category, operation=facts.operation,currency=facts.currency, connector_id=facts.connector_id)
     if any(context[key] != value for key,value in conditions.items() if key in context):
         return False
+    if conditions.get('counterparty') and normalize(conditions['counterparty']) != facts.counterparty:
+        return False
+    if 'min_amount' in conditions and (facts.amount is None or abs(facts.amount) < Decimal(conditions['min_amount'])):
+        return False
+    if 'max_amount' in conditions and (facts.amount is None or abs(facts.amount) > Decimal(conditions['max_amount'])):
+        return False
     source, mode = conditions['description'], conditions['match']
+    text = facts.normalized
+    prefix = conditions.get('optional_prefix','') + ' '
+    if conditions.get('optional_prefix') and text.startswith(prefix):
+        text = text[len(prefix):]
     if mode == 'original':
         return facts.description == source
     expected = normalized if normalized is not None else normalize(source)
     if mode == 'exact':
-        return facts.normalized == expected
+        return text == expected
     if mode == 'prefix':
-        return facts.normalized == expected or facts.normalized.startswith(expected+' ')
+        return text == expected or text.startswith(expected+' ')
+    if mode == 'suffix':
+        return text == expected or text.endswith(' '+expected)
     if mode == 'contains':
-        return ' '+expected+' ' in ' '+facts.normalized+' '
-    return set(expected.split()) <= set(facts.normalized.split())
+        return ' '+expected+' ' in ' '+text+' '
+    return set(expected.split()) <= set(text.split())
 
 
 def _native(id, name, nature, direction, pattern, *, review='CONFIRMED', **extra):
@@ -186,10 +321,9 @@ def native_catalog():
 
 
 def native(facts):
-    name = normalize(facts.institution)
-    if facts.product != 'BANK' or facts.currency != 'BRL' or not re.fullmatch(
-        r'itau(?: (?:unibanco|itau|personnalite|banco itau|unibanco s a))?', name
-    ):
+    provider_name = normalize(facts.connector_name or '')
+    name = provider_name if ITAU.fullmatch(provider_name) else normalize(facts.institution)
+    if facts.product != 'BANK' or facts.currency != 'BRL' or not ITAU.fullmatch(name):
         return None
     for id,direction,pattern,result in NATIVE_RULES:
         match = pattern.fullmatch(facts.normalized) if direction == facts.direction else None
@@ -207,6 +341,7 @@ class Classifier:
                           (row['id'], json.loads(row['decision_json']) if row['decision_json'] else None)
                           for row in db.execute("""SELECT connection_id,account_id,transaction_id,id,decision_json
                             FROM of_classification_current WHERE connection_id IN (SELECT value FROM json_each(?))""",(scope,))}
+        self.connectors = connector_evidence(db, connection_ids)
         self.rules = defaultdict(lambda: defaultdict(list))
         self.disabled_natives = set()
         for row in db.execute("""SELECT rule_id,revision,after_run,definition_json FROM of_classification_rule_revisions
@@ -234,7 +369,9 @@ class Classifier:
             version = next((v for v in history if facts.sequence > v[0]),None)
             if version:
                 _, revision, rule, normalized = version
-                if rule['enabled'] and rule.get('prospective',True) and matches(rule['conditions'],facts,normalized):
+                if (rule['enabled'] and rule.get('prospective',True) and
+                    (not rule.get('binding') or rule['binding']==facts.binding) and
+                    matches(rule['conditions'],facts,normalized)):
                     candidates.append((rule['priority'],id,revision,rule))
         inferred = None
         if candidates:
@@ -245,7 +382,7 @@ class Classifier:
                 inferred = {'category':None,'nature':'UNKNOWN','origin':'CUSTOM','review':'CONFLICT',
                             'conflicts':[candidate[1] for candidate in tied]}
             else:
-                inferred = custom_decision(id,revision,winner)
+                inferred = custom_decision(id,revision,winner,facts)
         else:
             item = native(facts)
             if item and item['rule_id'] not in self.disabled_natives:
@@ -255,7 +392,12 @@ class Classifier:
                                'review':'UNCLASSIFIED'}), 'event':event}
 
 
-def custom_decision(id, revision, rule):
-    return {**rule['result'],'origin':'CUSTOM','rule_id':id,'rule_revision':revision,
+def custom_decision(id, revision, rule, facts=None):
+    result = dict(rule['result'])
+    if result.get('extract_asset') and facts:
+        assets = set(TICKER.findall(facts.description.upper()))
+        if len(assets)==1:
+            result['asset'] = assets.pop()
+    return {**result,'origin':'CUSTOM','rule_id':id,'rule_revision':revision,
             'condition':rule['conditions']['description'],
             'priority':rule['priority']}
