@@ -1,0 +1,96 @@
+{
+  "master": "3d8f847390c15cb13158d42d74d90b0399dade4c",
+  "latest": "v0.1.45-open-finance.1",
+  "candidate": {
+    "id": 468358128,
+    "tag": "v0.1.46-open-finance.1",
+    "commit": "a92aff2d56bd08f672380f41641255e46734b1f3",
+    "schema": 19,
+    "prerelease": true,
+    "image_ids": {
+      "amd64": "sha256:e3d9888d6f4cb6a2470187dffaadc766f0148c10d05a2a56a00c281acc948025",
+      "arm64": "sha256:13f0d0dc1b5c6153aa1804fb462d83293302dc6402aefae26c40c527b52bcef7"
+    },
+    "assets": [
+      {
+        "id": 829071528,
+        "name": "finance-v17-0.1.46-arm64.tar.gz",
+        "bytes": 57465036,
+        "sha256": "70533d8b2c1a0da0a26bca4db640f98d268c3923daa0fa194eb4ff0bf2027b41"
+      },
+      {
+        "id": 829072136,
+        "name": "finance-v17-0.1.46-base-sintetica.zip",
+        "bytes": 36643,
+        "sha256": "8e01f8b59906ec4c5ddbb2726d2781d3cc24a0a0f56ed4ddb378e728293c9501"
+      },
+      {
+        "id": 829072177,
+        "name": "finance-v17-0.1.46-benchmark-e-evidencias.zip",
+        "bytes": 5082,
+        "sha256": "2192eea2ca9098a55a2547b231df1a205ee787ec53c52d9d77793440a19681a5"
+      },
+      {
+        "id": 829071856,
+        "name": "finance-v17-0.1.46-source.zip",
+        "bytes": 25664950,
+        "sha256": "4deef3fc16e32dea3ff5a0c93c9adec726ed233131ff65040430d7a27a14a254"
+      },
+      {
+        "id": 829072228,
+        "name": "RELEASE_MANIFEST.json",
+        "bytes": 1594,
+        "sha256": "d19cb5f877175723250806686e42b8fe2c5b415c023f90c3ead3437404b5b466"
+      },
+      {
+        "id": 829072277,
+        "name": "SHA256SUMS",
+        "bytes": 498,
+        "sha256": "5a5a56a9e61bd0a8ed3b38f44e3a598a1ea10f2b74c05af5636ba5cfe2c90ace"
+      }
+    ]
+  },
+  "prior": {
+    "id": 468170854,
+    "tag": "v0.1.45-open-finance.1",
+    "commit": "f54f1b75548e6328daba1d8b58daafe626738710",
+    "schema": 18,
+    "prerelease": false,
+    "image_ids": {
+      "amd64": "sha256:5b64745aabdfcead6c833e8a362a6b2266ed61f71075729a9e6fc5c0817053db",
+      "arm64": "sha256:fae180f68c2479c1ae19015e53b242b73fb52723aab9784af5e2d49cad0306cd"
+    },
+    "assets": [
+      {
+        "id": 828476527,
+        "name": "finance-v17-0.1.45-arm64.tar.gz",
+        "bytes": 57730740,
+        "sha256": "62959c8ba1c183bc3bad88b08f41e2c658ce8893361872005d6fce2f7540d571"
+      },
+      {
+        "id": 828476972,
+        "name": "finance-v17-0.1.45-benchmark-home-assistant.zip",
+        "bytes": 846648,
+        "sha256": "aeb8ad2fe7283a7e280c62c823d8baf6d14eab6550ea9b3039641bfeb691e664"
+      },
+      {
+        "id": 828476849,
+        "name": "finance-v17-0.1.45-source.zip",
+        "bytes": 25555663,
+        "sha256": "7343f44dd510aba7fe7f340736100284ee940a10a5882e5c5cc6a6d6e8edfd8e"
+      },
+      {
+        "id": 828477012,
+        "name": "RELEASE_MANIFEST.json",
+        "bytes": 1270,
+        "sha256": "6b248ed413206f576ae48215cf4100586aa4fef2dee95c3432be11e1c4e2dcfd"
+      },
+      {
+        "id": 828477055,
+        "name": "SHA256SUMS",
+        "bytes": 396,
+        "sha256": "cd1950d1278e7e0e35740a6ac91e130a6ff997b24ce7ffe7427d6054cb44426e"
+      }
+    ]
+  }
+}
