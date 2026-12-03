@@ -342,6 +342,7 @@ class Classifier:
                           for row in db.execute("""SELECT connection_id,account_id,transaction_id,id,decision_json
                             FROM of_classification_current WHERE connection_id IN (SELECT value FROM json_each(?))""",(scope,))}
         self.connectors = connector_evidence(db, connection_ids)
+        self.bindings = dict(db.execute("SELECT id,binding_hash FROM of_connections WHERE id IN (SELECT value FROM json_each(?))",(scope,)))
         self.rules = defaultdict(lambda: defaultdict(list))
         self.disabled_natives = set()
         for row in db.execute("""SELECT rule_id,revision,after_run,definition_json FROM of_classification_rule_revisions
@@ -359,6 +360,9 @@ class Classifier:
             switch = json.loads(definition)
             if not switch['enabled']:
                 self.disabled_natives.add(switch['native_id'])
+
+    def scope(self, connection_id):
+        return self.connectors.get(connection_id,(None,None,self.bindings.get(connection_id)))
 
     def classify(self, facts, provider_category):
         event, override = self.overrides.get(facts.key,(None,None))

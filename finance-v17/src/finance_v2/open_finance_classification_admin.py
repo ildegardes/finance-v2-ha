@@ -46,7 +46,7 @@ def _present_movement(db,key):
 def _movement(record, view, classifier):
     row = {**dict(record),'data':json.loads(record['payload_json'],parse_float=Decimal)}
     category = _category_key(row['data'],view.id)
-    facts = Facts.from_row(row,view.institution,row['product'],category,classifier.connectors.get(view.id))
+    facts = Facts.from_row(row,view.institution,row['product'],category,classifier.scope(view.id))
     return facts, classifier.classify(facts,category)
 
 
@@ -311,8 +311,9 @@ class ClassificationAdmin:
             condition = definition['conditions']
             if condition.get('connector_id') and (not connector or connector[0]!=condition['connector_id']):
                 raise SyncError('CLASSIFICATION_SCOPE_UNAVAILABLE',409)
-            if connector:
-                definition['binding'] = connector[2]
+            binding = db.execute('SELECT binding_hash FROM of_connections WHERE id=?',(view.id,)).fetchone()
+            if binding:
+                definition['binding'] = binding[0]
             if 'archived' in body:
                 if body['archived'] is not True or definition['enabled']:
                     invalid()
@@ -456,8 +457,8 @@ class ClassificationAdmin:
         samples = {state:[] for state in ('apply','manual','conflict','unchanged')}
         target = custom_decision(id,revision,rule)
         impact = []
-        connector = classifier.connectors.get(cid)
-        if rule.get('binding') and (not connector or connector[2]!=rule['binding']):
+        connector = classifier.scope(cid)
+        if rule.get('binding') and connector[2]!=rule['binding']:
             raise SyncError('CLASSIFICATION_SCOPE_UNAVAILABLE',409)
         normalized = normalize(condition['description'])
         for snapshot in snapshots:

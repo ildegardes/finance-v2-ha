@@ -50,7 +50,7 @@ export function classificationDetail(row,esc){
 }
 
 function financial(value,currency,esc){
-  if(value==null)return 'Indisponível';
+  if(value==null||!/^[A-Z]{3}$/.test(currency||''))return 'Indisponível';
   if(privacyMode()!=='visible')return '<span aria-label="Valor oculto">••••••</span>';
   return '<span data-private-financial data-private-mask="neutral">'+esc(bankMoney(value,currency))+'</span>';
 }
@@ -98,7 +98,7 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       '<ul class="of-category-list">'+(data?.groups||[]).map(row=>{
         const account=catalog.accounts.find(a=>a.connection_id===row.connection_id&&a.external_id===row.account_id);
         return '<li><div><strong>'+esc(institutionName(row.institution))+' · '+esc(account?.name||'Conta')+' · '+
-          esc(directionNames[row.direction]||row.direction)+'</strong><small>'+esc(row.currency||'Moeda indisponível')+' · '+
+          esc(directionNames[row.direction]||row.direction)+'</strong><br><small>'+esc(row.currency||'Moeda indisponível')+' · '+
           esc(row.count)+' movimentos · '+financial(row.amount,row.currency,esc)+' · inclusão antes '+
           financial(row.included_before,row.currency,esc)+' · depois '+financial(row.included_after,row.currency,esc)+
           (row.unavailable_amounts?' · '+esc(row.unavailable_amounts)+' valores indisponíveis':'')+'</small></div></li>';
@@ -247,7 +247,7 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       if(button)button.disabled=true;
       const progress=box.querySelector('[data-editor-message]');
       progress.textContent='Processando…';
-      try {await handler();}
+      try {await handler();progress.textContent='';}
       catch(error){
         progress.innerHTML='<p role="alert">'+esc(message(error))+'</p>';
       } finally {
@@ -346,26 +346,38 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       '<form class="form-grid"><label>Natureza<select name="nature">'+opt('','Preservar')+choices(natureNames)+'</select></label>'+
       '<label>Categoria do catálogo<select name="category_id">'+categoryOptions()+'</select></label>'+
       '<label>Categoria textual<input name="category" maxlength="120"></label>'+
+      '<label>Subcategoria do catálogo<select name="subcategory_id"></select></label>'+
       '<label>Subcategoria<input name="subcategory" maxlength="80"></label>'+
       '<label>Participação<select name="participation">'+opt('','Preservar')+choices(participationNames)+'</select></label>'+
       '<label>Motivo da exclusão<input name="exclusion_reason" maxlength="256"></label>'+
       '<div class="actions"><button type="submit">Simular seleção</button><button type="button" class="quiet" data-close-editor>Cancelar</button></div>'+
       '</form><div data-preview aria-live="polite"></div>');
     const form=box.querySelector('form'),target=box.querySelector('[data-preview]');
+    const updateSubcategories=()=>{
+      const cid=Number(form.elements.category_id.value);
+      form.elements.subcategory_id.innerHTML=opt('','Preservar ou informar texto')+(classificationCatalog.subcategories||[])
+        .filter(row=>row.category_id===cid).map(row=>opt(row.id,row.name)).join('');
+    };
+    form.elements.category_id.onchange=updateSubcategories;
+    updateSubcategories();
     dialogSubmit(box,form,async()=>{
       const decision={};
       for(const key of ['nature','category','subcategory','participation','exclusion_reason']){
         if(form.elements[key].value)decision[key]=form.elements[key].value;
       }
-      if(form.elements.category_id.value)decision.category_id=Number(form.elements.category_id.value);
+      for(const key of ['category_id','subcategory_id']){
+        if(form.elements[key].value)decision[key]=Number(form.elements[key].value);
+      }
       const body={selection:[...selected.values()],decision};
       const response=await post('batch-preview',body);
       if(!box.open)return;
-      target.innerHTML='<p>'+esc(response.applicable)+' movimentações alteráveis.</p>'+impactMarkup(response.impact)+
-        '<ul class="of-category-list">'+response.items.map(item=>'<li>'+esc(item.previous.category||'Sem categoria')+' · '+
-          esc(participationNames[item.previous.participation])+' → '+esc(item.proposed.category||'Sem categoria')+' · '+
-          esc(participationNames[item.proposed.participation])+'</li>').join('')+'</ul>'+
-        '<form><label><input type="checkbox" required> Confirmo a classificação da seleção</label>'+
+      const describe=decision=>esc(decision.category||'Sem categoria')+' · '+esc(natureNames[decision.nature]||decision.nature)+
+        ' · '+esc(participationNames[decision.participation])+(decision.exclusion_reason?' · '+esc(decision.exclusion_reason):'');
+      target.innerHTML='<p>'+esc(response.applicable)+' movimentações alteráveis.</p>'+
+        (response.start?'<p>Período da seleção '+esc(dateBR(response.start))+' a '+esc(dateBR(response.end))+'</p>':'')+
+        impactMarkup(response.impact)+'<ul class="of-category-list">'+response.items.map(item=>
+          '<li>'+describe(item.previous)+' → '+describe(item.proposed)+'</li>').join('')+'</ul>'+
+        '<form><label class="of-history-choice"><input type="checkbox" required> Confirmo a classificação da seleção</label>'+
         '<button type="submit" '+(!response.applicable?'disabled':'')+'>Aplicar à seleção</button></form>';
       dialogSubmit(box,target.querySelector('form'),async()=>{
         const result=await post('batch-apply',{...body,digest:response.digest,confirmed:true});

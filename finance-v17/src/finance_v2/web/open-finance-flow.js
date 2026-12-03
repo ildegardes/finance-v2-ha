@@ -91,7 +91,7 @@ export function mountAnalyticsFlow({host,api,esc,catalog,navigation,state,onRefr
   form.elements.history.onchange=()=>{connections();state.account_id='';accounts()};
   form.elements.connection_id.onchange=()=>{state.account_id='';accounts()};
   function privateValue(value,currency=state.currency){
-    if(value==null)return '<strong>Indisponível</strong>';
+    if(value==null||!/^[A-Z]{3}$/.test(currency||''))return '<strong>Indisponível</strong>';
     return `<strong data-private-financial ${currency==='BRL'?'':'data-private-mask="neutral"'}>${esc(bankMoney(value,currency))}</strong>`;
   }
   function renderRows(container,items,group){

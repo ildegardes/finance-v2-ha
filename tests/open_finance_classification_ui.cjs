@@ -179,6 +179,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     await dialog.getByRole('button',{name:'Simular seleção'}).click();
     await dialog.getByText('2 movimentações alteráveis.').waitFor();
     assert.match(await dialog.innerText(),/Impacto direto na seleção/);
+    await dialog.getByText(/^Processando/).waitFor({state:'hidden'});
     await shot('fase-1-previa-do-lote');
     await dialog.getByRole('checkbox',{name:'Confirmo a classificação da seleção'}).check();
     await dialog.getByRole('button',{name:'Aplicar à seleção'}).click();

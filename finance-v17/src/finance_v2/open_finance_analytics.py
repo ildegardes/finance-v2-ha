@@ -310,7 +310,7 @@ def analytics(c, settings, query, today=None):
             relation = {'state': link['state'], 'target_parent_id': link['target_parent_id'], 'target_external_id': link['target_external_id']} if link else {'state': 'NOT_ESTABLISHED'}
             if q.get('bill_id') and (not link or link['state'] != 'MATCHED' or link['target_external_id'] != q['bill_id'] or link['target_parent_id'] != r['parent_id']):
                 continue
-            facts = Facts.from_row(r,views[r['connection_id']].institution,product,original_category['key'],classifier.connectors.get(r['connection_id']))
+            facts = Facts.from_row(r,views[r['connection_id']].institution,product,original_category['key'],classifier.scope(r['connection_id']))
             decision = classifier.classify(facts,original_category['key'])
             recognition = economic_evidence(decision,facts,original_category.get('name'),translation,status,amount)
             bucket = recognition['bucket']
@@ -477,7 +477,7 @@ def analytics(c, settings, query, today=None):
             for row,day,direction,amount in observations:
                 cid=row['connection_id']
                 category=_category(row['data'],cid)
-                facts=Facts.from_row(row,views[cid].institution,'BANK',category['key'],classifier.connectors.get(cid))
+                facts=Facts.from_row(row,views[cid].institution,'BANK',category['key'],classifier.scope(cid))
                 decision=classifier.classify(facts,category['key'])
                 recognition=economic_evidence(decision,facts,category['name'],
                     translations.get((cid,row['data'].get('categoryId'))),row['data'].get('status'),amount)
