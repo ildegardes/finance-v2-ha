@@ -35,6 +35,8 @@ def _classification_schema(version):
     with closing(sqlite3.connect(':memory:')) as model:
         model.execute('CREATE TABLE of_sync_runs(id TEXT PRIMARY KEY)')
         for migration in additions:
+            if migration.name == 'mcp_management_scopes':
+                continue  # This migration verifies its hash but alters only OAuth tables.
             model.executescript(migration.path.read_text(encoding='utf8'))
         return {tuple(row) for row in model.execute(
             "SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name LIKE 'of_classification_%' OR name LIKE 'of_portfolio_%' OR name IN ('of_sync_preferences','of_sync_preference_events','of_finance_subcategories')"
@@ -43,7 +45,7 @@ def _classification_schema(version):
 
 def schema_check(c,expected,*,registry=False):
     version=c.execute('PRAGMA user_version').fetchone()[0]
-    require(version in ((12,13,14,15,16,17,18) if registry else (11,)),
+    require(version in ((12,13,14,15,16,17,18,19) if registry else (11,)),
             'UNSUPPORTED_REGISTRY_SCHEMA' if registry else 'SCHEMA_NOT_11')
     all_tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     of_tables={n for n in all_tables if n.startswith('of_')}

@@ -8,6 +8,8 @@ import sqlite3
 import time
 from uuid import uuid4
 
+from .domain.support import audit_event
+from .idempotency import IdempotencyStore, canonical_payload_hash
 from .open_finance import OpenFinanceService, SyncError
 from .open_finance_classification import (
     Classifier, Facts, NATURES, PROVENTS, custom_decision, encode, invalid, matches,
@@ -198,7 +200,7 @@ class ClassificationAdmin:
     def __init__(self, service):
         self.service = service
 
-    def dispatch(self, action, body, query, actor):
+    def dispatch(self, action, body, query, actor, *, scoped_replay=False):
         if query and (action not in ('audit',) or set(query) != {'before'}):
             invalid()
         if action in ('catalog','audit','preview','batch_preview','financial_preview'):
@@ -237,15 +239,15 @@ class ClassificationAdmin:
             if action=='manual':
                 return self.manual(db,body,actor,stamp)
             if action=='apply':
-                return self.apply(db,body,actor,stamp)
+                return self.apply(db,body,actor,stamp,scoped_replay=scoped_replay)
             if action=='undo':
                 return self.undo(db,body,actor,stamp)
             if action=='batch_apply':
-                return self.batch_apply(db,body,actor,stamp)
+                return self.batch_apply(db,body,actor,stamp,scoped_replay=scoped_replay)
             if action=='seed':
                 return self.seed(db,body,actor,stamp)
             if action=='subcategory':
-                return self.subcategory(db,body)
+                return self.subcategory(db,body,actor,'api-classification-subcategory')
         raise SyncError('NOT_FOUND',404)
 
     def catalog(self,db):
@@ -267,7 +269,7 @@ class ClassificationAdmin:
                 'itau_connections':[cid for cid,(_,name,_) in connector_evidence(db,views).items()
                                     if views[cid].enabled and ITAU.fullmatch(normalize(name))]}
 
-    def subcategory(self,db,body):
+    def subcategory(self,db,body,actor,correlation_id):
         _required(body,('category_id','name'))
         cid = body['category_id']
         label = string(body['name'],80).strip()
@@ -275,10 +277,19 @@ class ClassificationAdmin:
             raise SyncError('RESOURCE_NOT_FOUND',404)
         from .domain.catalog import normalize_name
         normalized = normalize_name(label)
-        db.execute('INSERT INTO of_finance_subcategories(category_id,name,normalized_name) VALUES (?,?,?) '
-                   'ON CONFLICT(category_id,normalized_name) DO NOTHING',(cid,label,normalized))
-        return dict(db.execute('SELECT id,category_id,name FROM of_finance_subcategories WHERE category_id=? AND normalized_name=?',
-                               (cid,normalized)).fetchone())
+        created = db.execute('INSERT INTO of_finance_subcategories(category_id,name,normalized_name) VALUES (?,?,?) '
+                             'ON CONFLICT(category_id,normalized_name) DO NOTHING',(cid,label,normalized))
+        subcategory = dict(db.execute(
+            'SELECT id,category_id,name FROM of_finance_subcategories WHERE category_id=? AND normalized_name=?',
+            (cid,normalized)).fetchone())
+        if created.rowcount:
+            audit_event(db,'SUBCATEGORY',subcategory['id'],'CREATED',actor,correlation_id,self.service.clock,
+                        {'category_id':cid,'name':label})
+        return subcategory
+
+    def create_subcategory(self, body, actor, correlation_id):
+        with closing(self.service._db()) as db, self.service._write(db):
+            return self.subcategory(db,body,actor,correlation_id)
 
     def seed(self,db,body,actor,stamp):
         _required(body,('connection_id',))
@@ -309,10 +320,24 @@ class ClassificationAdmin:
             created.append(self.save_rule(db,{'id':identifier,'revision':0,'rule':definition},actor,stamp,seed=True))
         return {'created':created}
 
-    def save_rule(self,db,body,actor,stamp,*,seed=False):
+    def save_rule_idempotent(self, body, actor, key, correlation_id):
+        identifier = body.get('id') or canonical_payload_hash(['finance-mcp-rule/1', actor, key])[:32]
+        revision = body['revision'] + 1
+        with closing(self.service._db()) as db, self.service._write(db):
+            registry = IdempotencyStore(db)
+            fresh = registry.reserve_permanent_operation(
+                actor, 'save_classification_rule', key, body, 'CLASSIFICATION_RULE_REVISION',
+                revision, correlation_id,
+            )
+            if fresh:
+                _, stamp = self.service._time()
+                self.save_rule(db, body, actor, stamp, generated_id=identifier)
+        return {'id':identifier,'revision':revision,'replayed':not fresh}
+
+    def save_rule(self,db,body,actor,stamp,*,seed=False,generated_id=None):
         _required(body,('revision','rule'),('id','history','archived'))
         expected = _revision(body['revision'],new=True)
-        id = string(body['id'],80) if 'id' in body else uuid4().hex
+        id = string(body['id'],80) if 'id' in body else (generated_id or uuid4().hex)
         if id.startswith('native:'):
             native_id = id.split(':',1)[1]
             if native_id not in NATIVES or not isinstance(body['rule'],dict) or set(body['rule']) != {'enabled'} or type(body['rule']['enabled']) is not bool:
@@ -426,7 +451,7 @@ class ClassificationAdmin:
                  'currency':filters.conditions['currency']}
         return self._adjusted(db,{'scope':scope},plan,projection,deadline,token_only=token_only)
 
-    def batch_apply(self,db,body,actor,stamp):
+    def batch_apply(self,db,body,actor,stamp,*,scoped_replay=False):
         _required(body,('selection','decision','confirmed','digest'),('projection','financial_digest','replace'))
         if ('projection' in body)!=('financial_digest' in body):
             invalid()
@@ -440,7 +465,7 @@ class ClassificationAdmin:
         encoded = encode(stored)
         existing = db.execute('SELECT * FROM of_classification_manual_batches WHERE preview_digest=?',(digest,)).fetchone()
         if existing:
-            if existing['request_json']!=encoded:
+            if existing['request_json']!=encoded or scoped_replay and existing['actor']!=actor:
                 raise SyncError('CLASSIFICATION_STALE',409)
             return {'id':existing['id'],'applied':existing['applied_count'],'replayed':True}
         preview, plan = self.batch_plan(db,request)
@@ -565,7 +590,7 @@ class ClassificationAdmin:
     def _financial_digest(digest,adjusted):
         return sha256(encode([digest,adjusted['snapshot'],adjusted['filters']]).encode()).hexdigest()
 
-    def apply(self,db,body,actor,stamp):
+    def apply(self,db,body,actor,stamp,*,scoped_replay=False):
         _required(body,('id','revision','scope','digest','confirmed'),('financial_digest','projection'))
         if 'projection' in body and 'financial_digest' not in body:
             invalid()
@@ -580,6 +605,8 @@ class ClassificationAdmin:
         request = {key:body[key] for key in ('id','revision','scope')}
         already = db.execute("SELECT * FROM of_classification_batches WHERE preview_digest=?",(digest,)).fetchone()
         if already:
+            if scoped_replay and already['actor']!=actor:
+                raise SyncError('CLASSIFICATION_STALE',409)
             if (already['rule_id'],already['rule_revision'],already['scope_json']) != (
                 request['id'],request['revision'],encode(stored_scope)
             ):
@@ -602,19 +629,54 @@ class ClassificationAdmin:
             _append(db,key,'BATCH',stamp,actor,decision,previous,previous_json,effective=effective,batch=batch)
         return {'id':batch,'applied':len(plan),'replayed':False}
 
+    def _undo_events(self, db, id):
+        manual = db.execute('PRAGMA user_version').fetchone()[0]>=17 and db.execute(
+            'SELECT 1 FROM of_classification_manual_batches WHERE id=?',(id,)).fetchone()
+        if not manual and not db.execute("SELECT 1 FROM of_classification_batches WHERE id=?",(id,)).fetchone():
+            raise SyncError('RESOURCE_NOT_FOUND',404)
+        query = ("SELECT * FROM of_classification_events WHERE manual_batch_id=? AND action='MANUAL' ORDER BY id" if manual
+                 else "SELECT * FROM of_classification_events WHERE batch_id=? AND action='BATCH' ORDER BY id")
+        return bool(manual), db.execute(query,(id,)).fetchall()
+
+    def _undo_preview(self, db, id):
+        _, events = self._undo_events(db, id)
+        revisions, sample = [], []
+        for event in events:
+            key = tuple(event[field] for field in ('connection_id','account_id','transaction_id'))
+            current, _ = _last(db,key)
+            revisions.append([event['id'],current])
+            if len(sample) < 50:
+                sample.append({'identity':dict(zip(('connection_id','account_id','transaction_id'),key)),
+                               'current_event':current,'batch_event':event['id'],
+                               'eligible':current==event['id']})
+        eligible = sum(previous==current for previous,current in revisions)
+        return {'id':id,'digest':canonical_payload_hash([id,revisions]),'affected':len(revisions),
+                'eligible':eligible,'protected_or_changed':len(revisions)-eligible,'sample':sample}
+
+    def preview_undo(self, id):
+        with closing(self.service._db()) as db, read_view(db):
+            return self._undo_preview(db, id)
+
+    def undo_confirmed(self, id, digest, actor, key, correlation_id):
+        with closing(self.service._db()) as db, self.service._write(db):
+            registry = IdempotencyStore(db)
+            fresh = registry.reserve_permanent_operation(
+                actor, 'undo_classification_batch', key, {'id':id,'digest':digest},
+                'CLASSIFICATION_BATCH', 0, correlation_id)
+            if not fresh:
+                return {'id':id,'replayed':True}
+            if self._undo_preview(db,id)['digest']!=digest:
+                raise SyncError('CLASSIFICATION_STALE',409)
+            _, stamp = self.service._time()
+            return {'id':id,'replayed':False,**self.undo(db,{'id':id,'confirmed':True},actor,stamp)}
+
     def undo(self,db,body,actor,stamp):
         _required(body,('id','confirmed'))
         id = string(body['id'],40)
         if body['confirmed'] is not True:
             invalid('CLASSIFICATION_CONFIRMATION_REQUIRED')
-        manual = db.execute('PRAGMA user_version').fetchone()[0]>=17 and db.execute(
-            'SELECT 1 FROM of_classification_manual_batches WHERE id=?',(id,)).fetchone()
-        if not manual and not db.execute("SELECT 1 FROM of_classification_batches WHERE id=?",(id,)).fetchone():
-            raise SyncError('RESOURCE_NOT_FOUND',404)
+        manual, events = self._undo_events(db,id)
         counts = Counter()
-        query = ("SELECT * FROM of_classification_events WHERE manual_batch_id=? AND action='MANUAL' ORDER BY id" if manual
-                 else "SELECT * FROM of_classification_events WHERE batch_id=? AND action='BATCH' ORDER BY id")
-        events = db.execute(query,(id,)).fetchall()
         for event in events:
             key = tuple(event[field] for field in ('connection_id','account_id','transaction_id'))
             current, raw = _last(db,key)

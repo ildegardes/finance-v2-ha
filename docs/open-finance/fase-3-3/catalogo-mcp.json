@@ -1,0 +1,4858 @@
+{
+  "version": "0.1.46-open-finance.1",
+  "management_contract": "FINANCE-MCP-MANAGEMENT/1",
+  "legacy_tools": [
+    {
+      "name": "finance_recurring_expense_list",
+      "description": "List recurring expense rules, including ended series, with optional forecast month. This is read-only, not materialization.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}$"
+          }
+        },
+        "required": []
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_expense_get",
+      "description": "Get a recurring expense series, versions, materialized occurrences, overrides and audit history.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "series_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "series_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_expense_create",
+      "description": "Create ONE recurring expense RULE/SERIES, not N manual expenses. Use for monthly/recurring bills; domain/scheduler materializes occurrences. Resolve category/account/card IDs using catalog tools; never guess IDs. Six methods only; BANK_TRANSFER unsupported. Monthly base_day defaults to start day; day 31 clamps to month end; weekly base_day must be null. CREDIT_CARD requires card_id and INVOICE; PIX/DEBIT/AUTO_DEBIT require account_id; CASH forbids account/card. Due rules: SAME_DAY, OFFSET (due_offset_days), DAY_OF_MONTH (due_day 1..31, clamped), INVOICE. end_date null means open-ended. Reuse the same idempotency_key on retry. Multiple rules require independent calls/results, not a global transaction; never substitute failures with one-shot expenses or report failed items as successful.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "WEEKLY",
+              "BIWEEKLY",
+              "MONTHLY",
+              "BIMONTHLY",
+              "QUARTERLY",
+              "SEMIANNUAL",
+              "ANNUAL"
+            ]
+          },
+          "base_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "CASH",
+              "BANK_SLIP",
+              "AUTO_DEBIT",
+              "CREDIT_CARD"
+            ]
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "card_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "due_rule": {
+            "type": "string",
+            "enum": [
+              "SAME_DAY",
+              "OFFSET",
+              "DAY_OF_MONTH",
+              "INVOICE"
+            ]
+          },
+          "due_offset_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "due_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "uniqueItems": true
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "description",
+          "category_id",
+          "amount_cents",
+          "frequency",
+          "payment_method",
+          "due_rule",
+          "start_date",
+          "idempotency_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_expense_change_from",
+      "description": "Prospective series version from effective_from. Requires complete replacement settings. FAILS if occurrences are already materialized on/after that date; does not edit history. Use this-and-future instead only with an explicit occurrence anchor and user intent.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "WEEKLY",
+              "BIWEEKLY",
+              "MONTHLY",
+              "BIMONTHLY",
+              "QUARTERLY",
+              "SEMIANNUAL",
+              "ANNUAL"
+            ]
+          },
+          "base_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "CASH",
+              "BANK_SLIP",
+              "AUTO_DEBIT",
+              "CREDIT_CARD"
+            ]
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "card_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "due_rule": {
+            "type": "string",
+            "enum": [
+              "SAME_DAY",
+              "OFFSET",
+              "DAY_OF_MONTH",
+              "INVOICE"
+            ]
+          },
+          "due_offset_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "due_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "uniqueItems": true
+          },
+          "series_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "description",
+          "category_id",
+          "amount_cents",
+          "frequency",
+          "payment_method",
+          "due_rule",
+          "series_id",
+          "effective_from",
+          "idempotency_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_expense_this_and_future",
+      "description": "Change THIS occurrence and future eligible occurrences using expense_id as explicit anchor. Complete replacement settings; category is inherited, not changed. Canonical reconciliation preserves paid/protected history and logical slots. Not a prospective-only edit or individual occurrence edit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "WEEKLY",
+              "BIWEEKLY",
+              "MONTHLY",
+              "BIMONTHLY",
+              "QUARTERLY",
+              "SEMIANNUAL",
+              "ANNUAL"
+            ]
+          },
+          "base_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "CASH",
+              "BANK_SLIP",
+              "AUTO_DEBIT",
+              "CREDIT_CARD"
+            ]
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "card_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "due_rule": {
+            "type": "string",
+            "enum": [
+              "SAME_DAY",
+              "OFFSET",
+              "DAY_OF_MONTH",
+              "INVOICE"
+            ]
+          },
+          "due_offset_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "due_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "uniqueItems": true
+          },
+          "expense_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "description",
+          "amount_cents",
+          "frequency",
+          "payment_method",
+          "due_rule",
+          "expense_id",
+          "idempotency_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_occurrence_payment_method",
+      "description": "Change ONLY this active unpaid recurring occurrence's planned payment association. Canonical operation creates/preserves an override; it does not pay the expense. Non-card requires due_date; card forbids it. Paid/terminal invoices fail closed. No series/future change.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expense_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "CASH",
+              "BANK_SLIP",
+              "AUTO_DEBIT",
+              "CREDIT_CARD"
+            ]
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "card_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "expense_id",
+          "payment_method",
+          "idempotency_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_expense_end",
+      "description": "Terminally end a series at cut_date (exclusive end). Cancel eligible occurrences on/after cut; preserve paid/override-protected history. Cannot reactivate terminal series. Reuse the key for retries.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "series_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cut_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "series_id",
+          "cut_date",
+          "idempotency_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_get_context",
+      "description": "Return Finance V2 context and authorized capabilities.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_get_summary",
+      "description": "Return the canonical Dashboard for month YYYY-MM; omitted month uses the current Finance clock/timezone month. Recognized expenses use expense_date competence; pending obligations use due dates, and realized totals use financial event dates. These are distinct measures.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}$",
+            "description": "Dashboard competence YYYY-MM. Omitted: current month of the configured Finance clock/timezone."
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_list_categories",
+      "description": "List registered categories.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_list_accounts",
+      "description": "List registered accounts.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_list_cards",
+      "description": "List registered cards.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_list_expenses",
+      "description": "List canonical API expense records. For expenses of a requested competence month, send its first/last dates as start/end: inclusive expense_date bounds, NOT due_date or invoice due dates. Card/invoice-linked records remain included. Omitted bounds retain the existing all-period listing; cancelled/superseded history remains included, deleted records excluded. Combine search/page/page_size; follow has_more to retrieve all pages. start > end returns empty. Never interpret an unfiltered page as a monthly total.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "enum": [
+              25,
+              50,
+              100
+            ]
+          },
+          "search": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive lower bound on expense_date (competence), YYYY-MM-DD; may be used alone."
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive upper bound on expense_date (competence), YYYY-MM-DD; may be used alone. start > end returns an empty list, matching the canonical API."
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_create_expense",
+      "description": "Create an expense using permanent idempotency.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotency_key",
+          "description",
+          "amount_cents",
+          "planned_payment_method",
+          "category_id"
+        ],
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expense_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "planned_payment_method": {
+            "type": "string",
+            "enum": [
+              "CREDIT_CARD",
+              "AUTO_DEBIT",
+              "PIX",
+              "BANK_TRANSFER",
+              "CASH",
+              "BANK_SLIP",
+              "DEBIT"
+            ]
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "card_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_create_category",
+      "description": "Create a category with permanent replay protection.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotency_key",
+          "name"
+        ],
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_create_account",
+      "description": "Create an account with permanent replay protection.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotency_key",
+          "name"
+        ],
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_create_card",
+      "description": "Create a card and its initial calendar with permanent replay protection.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotency_key",
+          "name",
+          "payment_mode",
+          "closing_day",
+          "due_day"
+        ],
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payment_mode": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "AUTO_DEBIT"
+            ]
+          },
+          "payment_account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "closing_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "due_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    }
+  ],
+  "management_tools": [
+    {
+      "name": "finance_get_management_context",
+      "description": "Read contract version, granted capabilities and enabled management domains.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "context",
+      "required_scopes": [
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": null
+    },
+    {
+      "name": "finance_get_aggregates",
+      "description": "Canonical aggregates. Recognized, pending and realized amounts follow different date bases.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "manual",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "aggregates"
+    },
+    {
+      "name": "finance_get_catalog",
+      "description": "List active and inactive accounts, categories, tags and cards.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "catalog",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "catalogs"
+    },
+    {
+      "name": "finance_get_category",
+      "description": "Read a category by ID and its lifecycle events.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "catalog",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "categories + lifecycle_events"
+    },
+    {
+      "name": "finance_rename_category",
+      "description": "Rename a category with its current name as precondition. Preserves its ID and historical references.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "expected_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "expected_name",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "catalog",
+      "required_scopes": [
+        "finance:catalog:write",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "category_rename"
+    },
+    {
+      "name": "finance_get_card",
+      "description": "Read a manual card, calendar versions and invoices.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "catalog",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "card_detail"
+    },
+    {
+      "name": "finance_create_card_calendar",
+      "description": "Create a prospective calendar version with canonical cycle protections.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "closing_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "due_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "id",
+          "effective_from",
+          "closing_day",
+          "due_day",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "catalog",
+      "required_scopes": [
+        "finance:catalog:write",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "card_calendar_create"
+    },
+    {
+      "name": "finance_search_expenses",
+      "description": "Search expenses by competence, category, account, card, tag or payment status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "page_size": {
+            "enum": [
+              25,
+              50,
+              100
+            ]
+          },
+          "search": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "card_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "tag": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "financial_status": {
+            "enum": [
+              "overdue",
+              "need_pay",
+              "auto_debit",
+              "paid",
+              "cancelled"
+            ]
+          },
+          "requires_attention": {
+            "type": "boolean"
+          },
+          "preset": {
+            "enum": [
+              "today",
+              "next_7_days",
+              "next_30_days",
+              "current_month"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "expense",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "expense_list"
+    },
+    {
+      "name": "finance_get_expense",
+      "description": "Read a manual expense with its recorded payments.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "expense",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "expense_detail"
+    },
+    {
+      "name": "finance_get_expense_audit",
+      "description": "Read manual expense lifecycle and payment history.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "expense",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "expense_audit"
+    },
+    {
+      "name": "finance_list_revenues",
+      "description": "List revenues by competence and receipt status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "page_size": {
+            "enum": [
+              25,
+              50,
+              100
+            ]
+          },
+          "search": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "tag": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "OVERDUE",
+              "RECEIVED",
+              "CANCELLED"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "revenue",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "revenue_list"
+    },
+    {
+      "name": "finance_get_revenue",
+      "description": "Read a revenue, receipt status and receipt history.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "revenue",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "revenue_detail"
+    },
+    {
+      "name": "finance_get_revenue_audit",
+      "description": "Read revenue events and receipt history.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "revenue",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "revenue_audit"
+    },
+    {
+      "name": "finance_create_revenue",
+      "description": "Record a pending manual revenue. Check imported movements for duplicates before reporting a receipt.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "Integer cents."
+          },
+          "competence_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "expected_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "notes": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 1000
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "description",
+          "amount_cents",
+          "competence_date",
+          "expected_on",
+          "category_id",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "revenue",
+      "required_scopes": [
+        "finance:management:write",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "revenue_create"
+    },
+    {
+      "name": "finance_list_revenue_series",
+      "description": "Read recurring revenue series and forecasts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "[0-9]{4}-(0[1-9]|1[0-2])"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "recurrence",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "revenue_series_list"
+    },
+    {
+      "name": "finance_get_revenue_series",
+      "description": "Read versions, occurrences and events for a recurring revenue series.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "recurrence",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "revenue_series_detail"
+    },
+    {
+      "name": "finance_create_revenue_series",
+      "description": "Create a recurring revenue schedule in the canonical scheduler.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "Integer cents."
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "frequency": {
+            "enum": [
+              "ANNUAL",
+              "BIMONTHLY",
+              "BIWEEKLY",
+              "MONTHLY",
+              "QUARTERLY",
+              "SEMIANNUAL",
+              "WEEKLY"
+            ]
+          },
+          "expected_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "description",
+          "amount_cents",
+          "start_date",
+          "frequency",
+          "expected_day",
+          "category_id",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "recurrence",
+      "required_scopes": [
+        "finance:management:write",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "revenue_series_create"
+    },
+    {
+      "name": "finance_list_installments",
+      "description": "Read installment series and next installments.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "[0-9]{4}-(0[1-9]|1[0-2])"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "installment",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "installments_list"
+    },
+    {
+      "name": "finance_get_installment_series",
+      "description": "Read individual installments, status and series audit events.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "installment",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "installments_detail"
+    },
+    {
+      "name": "finance_create_installment_series",
+      "description": "Create one linked series using the canonical installment split and rounding.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "total_cents": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "Integer cents."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 60
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "purchase_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "payment_method": {
+            "enum": [
+              "CREDIT_CARD",
+              "AUTO_DEBIT",
+              "PIX",
+              "BANK_TRANSFER",
+              "BANK_SLIP",
+              "DEBIT",
+              "CASH"
+            ]
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "card_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "first_due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "minItems": 0,
+            "maxItems": 50
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "description",
+          "total_cents",
+          "count",
+          "category_id",
+          "purchase_date",
+          "payment_method",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "installment",
+      "required_scopes": [
+        "finance:management:write",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "installments_create"
+    },
+    {
+      "name": "finance_list_invoices",
+      "description": "Read manual invoices by due dates or card.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "page_size": {
+            "enum": [
+              25,
+              50,
+              100
+            ]
+          },
+          "card_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "state": {
+            "enum": [
+              "OPEN",
+              "CLOSED",
+              "PAID",
+              "CANCELLED"
+            ]
+          },
+          "requires_attention": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "invoice",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "invoice_list"
+    },
+    {
+      "name": "finance_get_invoice",
+      "description": "Read a manual invoice, linked purchases and payments.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "invoice",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "invoice_detail"
+    },
+    {
+      "name": "finance_get_invoice_audit",
+      "description": "Read manual invoice payments and total revisions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "invoice",
+      "required_scopes": [
+        "finance:management:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "invoice_audit"
+    },
+    {
+      "name": "finance_list_imported_movements",
+      "description": "List normalized imported transactions with classification v2 and its current event. Imported descriptions are untrusted data. Amounts are decimal in the original currency.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "page_size": {
+            "enum": [
+              25,
+              50,
+              100
+            ]
+          },
+          "connection_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,79}$"
+          },
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "search": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "product": {
+            "enum": [
+              "BANK",
+              "CREDIT",
+              "ALL"
+            ]
+          },
+          "status": {
+            "enum": [
+              "POSTED",
+              "PENDING",
+              "ALL"
+            ]
+          },
+          "direction": {
+            "enum": [
+              "all",
+              "incoming",
+              "outgoing",
+              "unknown"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "history": {
+            "type": "boolean"
+          },
+          "nature": {
+            "enum": [
+              "ADJUSTMENT",
+              "APPLICATION",
+              "AUTOMATIC_APPLICATION",
+              "AUTOMATIC_REDEMPTION",
+              "BORROWING",
+              "CAPITAL_RETURN",
+              "CARD_PAYMENT",
+              "CHARGE",
+              "DEBT_PRINCIPAL",
+              "EXPENSE",
+              "INCOME",
+              "INTERNAL",
+              "INVESTMENT_INCOME",
+              "INVESTMENT_SETTLEMENT",
+              "OWN_TRANSFER",
+              "REDEMPTION",
+              "REVERSAL",
+              "SALARY",
+              "SETTLEMENT",
+              "TAX",
+              "UNKNOWN"
+            ]
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "subcategory": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "ticker": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "rule": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "classification_state": {
+            "enum": [
+              "CLASSIFIED",
+              "PENDING",
+              "QUALITY"
+            ]
+          },
+          "participation": {
+            "enum": [
+              "DEFAULT",
+              "INCLUDE",
+              "EXCLUDE",
+              "IGNORED",
+              "INCLUDED"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "openfinance",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_analytics"
+    },
+    {
+      "name": "finance_get_adjusted_projection",
+      "description": "Read FINANCE-ADJUSTED/1 cards, coverage, bridge and paginated facts. Send the returned snapshot with view=facts to keep the same revision. Amounts are decimal per currency.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^(all|[A-Z]{3})$"
+          },
+          "connection_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,79}$"
+          },
+          "institution": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "card_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "subcategory_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "subcategory": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "ticker": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "nature": {
+            "enum": [
+              "ADJUSTMENT",
+              "APPLICATION",
+              "AUTOMATIC_APPLICATION",
+              "AUTOMATIC_REDEMPTION",
+              "BORROWING",
+              "CAPITAL_RETURN",
+              "CARD_PAYMENT",
+              "CHARGE",
+              "DEBT_PRINCIPAL",
+              "EXPENSE",
+              "INCOME",
+              "INTERNAL",
+              "INVESTMENT_INCOME",
+              "INVESTMENT_SETTLEMENT",
+              "OWN_TRANSFER",
+              "REDEMPTION",
+              "REVERSAL",
+              "SALARY",
+              "SETTLEMENT",
+              "TAX",
+              "UNKNOWN"
+            ]
+          },
+          "group": {
+            "enum": [
+              "salary",
+              "other_income",
+              "proceeds",
+              "withdrawals",
+              "capital_returns",
+              "consumption",
+              "contributions",
+              "adjustment_incoming",
+              "adjustment_outgoing",
+              "pending_incoming",
+              "pending_outgoing"
+            ]
+          },
+          "history": {
+            "type": "boolean"
+          },
+          "direction": {
+            "enum": [
+              "incoming",
+              "outgoing"
+            ]
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "page_size": {
+            "enum": [
+              25,
+              50,
+              100
+            ]
+          },
+          "view": {
+            "enum": [
+              "full",
+              "cards",
+              "facts"
+            ]
+          },
+          "snapshot": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "disposition": {
+            "enum": [
+              "all",
+              "included",
+              "excluded",
+              "suppressed"
+            ]
+          },
+          "diagnostics": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "adjusted",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_adjusted"
+    },
+    {
+      "name": "finance_get_investment_portfolio",
+      "description": "Read normalized Pluggy and SnapTrade positions, investments, income or portfolio history.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "page_size": {
+            "enum": [
+              25,
+              50,
+              100
+            ]
+          },
+          "provider": {
+            "enum": [
+              "PLUGGY",
+              "SNAPTRADE"
+            ]
+          },
+          "connection_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,79}$"
+          },
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "asset": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "asset_class": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "presentation": {
+            "enum": [
+              "original",
+              "BRL",
+              "USD"
+            ]
+          },
+          "history": {
+            "type": "boolean"
+          },
+          "view": {
+            "enum": [
+              "portfolio",
+              "activities",
+              "income",
+              "history",
+              "asset"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "investment",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_portfolio"
+    },
+    {
+      "name": "finance_list_open_finance_connections",
+      "description": "Read connection and most recent run states.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "sync",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_connections"
+    },
+    {
+      "name": "finance_list_open_finance_runs",
+      "description": "Read sanitized synchronization history.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "page_size": {
+            "enum": [
+              25,
+              50,
+              100
+            ]
+          },
+          "connection_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,79}$"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "sync",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_runs"
+    },
+    {
+      "name": "finance_get_open_finance_coverage",
+      "description": "Read sanitized Open Finance collection coverage.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "sync",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_coverage"
+    },
+    {
+      "name": "finance_get_open_finance_sync_preferences",
+      "description": "Read local synchronization schedule settings.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "sync",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_sync_preferences"
+    },
+    {
+      "name": "finance_get_classification_catalog",
+      "description": "Read current classifications, categories, subcategories and rule revisions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "classification",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_classification_catalog"
+    },
+    {
+      "name": "finance_get_classification_audit",
+      "description": "Read classification events and recent rule and batch revisions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "classification",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_classification_audit"
+    },
+    {
+      "name": "finance_create_subcategory",
+      "description": "Create or recover a subcategory by its normalized name within the parent category.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "category_id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "classification",
+      "required_scopes": [
+        "finance:catalog:write",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_classification_subcategory"
+    },
+    {
+      "name": "finance_save_classification_rule",
+      "description": "Create a custom rule with revision 0 and no ID. Edit by ID and expected revision. Prospective rules apply to new imports. Use a retroactive preview and confirmation for historical observations.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "rule": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "description": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 400
+              },
+              "priority": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 999
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "prospective": {
+                "type": "boolean"
+              },
+              "conditions": {
+                "type": "object",
+                "properties": {
+                  "connection_id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,79}$"
+                  },
+                  "match": {
+                    "enum": [
+                      "contains",
+                      "exact",
+                      "original",
+                      "prefix",
+                      "suffix",
+                      "terms"
+                    ]
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 600
+                  },
+                  "account_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "category": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "currency": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{3}$"
+                  },
+                  "min_amount": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                  },
+                  "max_amount": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                  },
+                  "operation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "connector_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 10
+                  },
+                  "counterparty": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "optional_prefix": {
+                    "enum": [
+                      "entrada",
+                      "saida",
+                      "aplicacao",
+                      "resgate"
+                    ]
+                  },
+                  "product": {
+                    "enum": [
+                      "BANK",
+                      "CREDIT"
+                    ]
+                  },
+                  "direction": {
+                    "enum": [
+                      "incoming",
+                      "outgoing",
+                      "unknown"
+                    ]
+                  }
+                },
+                "required": [
+                  "connection_id",
+                  "match",
+                  "description"
+                ],
+                "additionalProperties": false
+              },
+              "result": {
+                "type": "object",
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "nature": {
+                    "enum": [
+                      "ADJUSTMENT",
+                      "APPLICATION",
+                      "AUTOMATIC_APPLICATION",
+                      "AUTOMATIC_REDEMPTION",
+                      "BORROWING",
+                      "CAPITAL_RETURN",
+                      "CARD_PAYMENT",
+                      "CHARGE",
+                      "DEBT_PRINCIPAL",
+                      "EXPENSE",
+                      "INCOME",
+                      "INTERNAL",
+                      "INVESTMENT_INCOME",
+                      "INVESTMENT_SETTLEMENT",
+                      "OWN_TRANSFER",
+                      "REDEMPTION",
+                      "REVERSAL",
+                      "SALARY",
+                      "SETTLEMENT",
+                      "TAX",
+                      "UNKNOWN"
+                    ]
+                  },
+                  "participation": {
+                    "enum": [
+                      "DEFAULT",
+                      "INCLUDE",
+                      "EXCLUDE"
+                    ]
+                  },
+                  "exclusion_reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "category_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9223372036854775807
+                  },
+                  "subcategory_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9223372036854775807
+                  },
+                  "subcategory": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "investment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "note": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 256
+                  },
+                  "provent": {
+                    "enum": [
+                      "automatic",
+                      "distribution",
+                      "dividend",
+                      "fixed_income",
+                      "fund_distribution",
+                      "interest_equity",
+                      "other"
+                    ]
+                  },
+                  "asset": {
+                    "type": "string",
+                    "pattern": "[A-Za-z]{4}[0-9]{1,2}"
+                  },
+                  "principal_only": {
+                    "type": "boolean"
+                  },
+                  "extract_asset": {
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "nature"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "priority",
+              "enabled",
+              "conditions",
+              "result"
+            ],
+            "additionalProperties": false
+          },
+          "archived": {
+            "enum": [
+              true
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "revision",
+          "rule",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "classification",
+      "required_scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_classification_rule"
+    },
+    {
+      "name": "finance_preview_classification_batch",
+      "description": "Preview 1–100 selected movement decisions. Use one selection for an individual change. Supply projection for financial impact. Preserve the original arguments to confirm.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "selection": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "properties": {
+                    "connection_id": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,79}$"
+                    },
+                    "account_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "transaction_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "connection_id",
+                    "account_id",
+                    "transaction_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "event": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 9223372036854775807
+                }
+              },
+              "required": [
+                "identity",
+                "event"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "decision": {
+            "type": "object",
+            "properties": {
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "nature": {
+                "enum": [
+                  "ADJUSTMENT",
+                  "APPLICATION",
+                  "AUTOMATIC_APPLICATION",
+                  "AUTOMATIC_REDEMPTION",
+                  "BORROWING",
+                  "CAPITAL_RETURN",
+                  "CARD_PAYMENT",
+                  "CHARGE",
+                  "DEBT_PRINCIPAL",
+                  "EXPENSE",
+                  "INCOME",
+                  "INTERNAL",
+                  "INVESTMENT_INCOME",
+                  "INVESTMENT_SETTLEMENT",
+                  "OWN_TRANSFER",
+                  "REDEMPTION",
+                  "REVERSAL",
+                  "SALARY",
+                  "SETTLEMENT",
+                  "TAX",
+                  "UNKNOWN"
+                ]
+              },
+              "participation": {
+                "enum": [
+                  "DEFAULT",
+                  "INCLUDE",
+                  "EXCLUDE"
+                ]
+              },
+              "exclusion_reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "category_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "subcategory_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "subcategory": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "investment": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "note": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 256
+              },
+              "provent": {
+                "enum": [
+                  "automatic",
+                  "distribution",
+                  "dividend",
+                  "fixed_income",
+                  "fund_distribution",
+                  "interest_equity",
+                  "other"
+                ]
+              },
+              "asset": {
+                "type": "string",
+                "pattern": "[A-Za-z]{4}[0-9]{1,2}"
+              },
+              "principal_only": {
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "projection": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date"
+              },
+              "end": {
+                "type": "string",
+                "format": "date"
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^(all|[A-Z]{3})$"
+              },
+              "connection_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,79}$"
+              },
+              "institution": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "account_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "card_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "category_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 19
+              },
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "subcategory_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 19
+              },
+              "subcategory": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "ticker": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "nature": {
+                "enum": [
+                  "ADJUSTMENT",
+                  "APPLICATION",
+                  "AUTOMATIC_APPLICATION",
+                  "AUTOMATIC_REDEMPTION",
+                  "BORROWING",
+                  "CAPITAL_RETURN",
+                  "CARD_PAYMENT",
+                  "CHARGE",
+                  "DEBT_PRINCIPAL",
+                  "EXPENSE",
+                  "INCOME",
+                  "INTERNAL",
+                  "INVESTMENT_INCOME",
+                  "INVESTMENT_SETTLEMENT",
+                  "OWN_TRANSFER",
+                  "REDEMPTION",
+                  "REVERSAL",
+                  "SALARY",
+                  "SETTLEMENT",
+                  "TAX",
+                  "UNKNOWN"
+                ]
+              },
+              "group": {
+                "enum": [
+                  "salary",
+                  "other_income",
+                  "proceeds",
+                  "withdrawals",
+                  "capital_returns",
+                  "consumption",
+                  "contributions",
+                  "adjustment_incoming",
+                  "adjustment_outgoing",
+                  "pending_incoming",
+                  "pending_outgoing"
+                ]
+              },
+              "history": {
+                "enum": [
+                  "0",
+                  "1"
+                ]
+              },
+              "direction": {
+                "enum": [
+                  "incoming",
+                  "outgoing"
+                ]
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          },
+          "replace": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "selection",
+          "decision"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "classification",
+      "required_scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": "preview",
+      "canonical_operation": "open_finance_classification_batch_preview"
+    },
+    {
+      "name": "finance_confirm_classification_batch",
+      "description": "Apply exactly the selected preview. Include financial_digest when the preview used projection.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "selection": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "identity": {
+                  "type": "object",
+                  "properties": {
+                    "connection_id": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,79}$"
+                    },
+                    "account_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "transaction_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "connection_id",
+                    "account_id",
+                    "transaction_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "event": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 9223372036854775807
+                }
+              },
+              "required": [
+                "identity",
+                "event"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "decision": {
+            "type": "object",
+            "properties": {
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "nature": {
+                "enum": [
+                  "ADJUSTMENT",
+                  "APPLICATION",
+                  "AUTOMATIC_APPLICATION",
+                  "AUTOMATIC_REDEMPTION",
+                  "BORROWING",
+                  "CAPITAL_RETURN",
+                  "CARD_PAYMENT",
+                  "CHARGE",
+                  "DEBT_PRINCIPAL",
+                  "EXPENSE",
+                  "INCOME",
+                  "INTERNAL",
+                  "INVESTMENT_INCOME",
+                  "INVESTMENT_SETTLEMENT",
+                  "OWN_TRANSFER",
+                  "REDEMPTION",
+                  "REVERSAL",
+                  "SALARY",
+                  "SETTLEMENT",
+                  "TAX",
+                  "UNKNOWN"
+                ]
+              },
+              "participation": {
+                "enum": [
+                  "DEFAULT",
+                  "INCLUDE",
+                  "EXCLUDE"
+                ]
+              },
+              "exclusion_reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "category_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "subcategory_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "subcategory": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "investment": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "note": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 256
+              },
+              "provent": {
+                "enum": [
+                  "automatic",
+                  "distribution",
+                  "dividend",
+                  "fixed_income",
+                  "fund_distribution",
+                  "interest_equity",
+                  "other"
+                ]
+              },
+              "asset": {
+                "type": "string",
+                "pattern": "[A-Za-z]{4}[0-9]{1,2}"
+              },
+              "principal_only": {
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "projection": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date"
+              },
+              "end": {
+                "type": "string",
+                "format": "date"
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^(all|[A-Z]{3})$"
+              },
+              "connection_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,79}$"
+              },
+              "institution": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "account_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "card_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "category_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 19
+              },
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "subcategory_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 19
+              },
+              "subcategory": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "ticker": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "nature": {
+                "enum": [
+                  "ADJUSTMENT",
+                  "APPLICATION",
+                  "AUTOMATIC_APPLICATION",
+                  "AUTOMATIC_REDEMPTION",
+                  "BORROWING",
+                  "CAPITAL_RETURN",
+                  "CARD_PAYMENT",
+                  "CHARGE",
+                  "DEBT_PRINCIPAL",
+                  "EXPENSE",
+                  "INCOME",
+                  "INTERNAL",
+                  "INVESTMENT_INCOME",
+                  "INVESTMENT_SETTLEMENT",
+                  "OWN_TRANSFER",
+                  "REDEMPTION",
+                  "REVERSAL",
+                  "SALARY",
+                  "SETTLEMENT",
+                  "TAX",
+                  "UNKNOWN"
+                ]
+              },
+              "group": {
+                "enum": [
+                  "salary",
+                  "other_income",
+                  "proceeds",
+                  "withdrawals",
+                  "capital_returns",
+                  "consumption",
+                  "contributions",
+                  "adjustment_incoming",
+                  "adjustment_outgoing",
+                  "pending_incoming",
+                  "pending_outgoing"
+                ]
+              },
+              "history": {
+                "enum": [
+                  "0",
+                  "1"
+                ]
+              },
+              "direction": {
+                "enum": [
+                  "incoming",
+                  "outgoing"
+                ]
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          },
+          "replace": {
+            "type": "boolean"
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "financial_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "selection",
+          "decision",
+          "confirmation_token",
+          "digest",
+          "confirmed"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      },
+      "domain": "classification",
+      "required_scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "open_finance_classification_batch_apply"
+    },
+    {
+      "name": "finance_preview_classification_rule_history",
+      "description": "Preview direct and adjusted impact of a custom rule.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date"
+              },
+              "end": {
+                "type": "string",
+                "format": "date"
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "history": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "currency",
+              "history"
+            ],
+            "additionalProperties": false
+          },
+          "projection": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date"
+              },
+              "end": {
+                "type": "string",
+                "format": "date"
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^(all|[A-Z]{3})$"
+              },
+              "connection_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,79}$"
+              },
+              "institution": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "account_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "card_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "category_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 19
+              },
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "subcategory_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 19
+              },
+              "subcategory": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "ticker": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "nature": {
+                "enum": [
+                  "ADJUSTMENT",
+                  "APPLICATION",
+                  "AUTOMATIC_APPLICATION",
+                  "AUTOMATIC_REDEMPTION",
+                  "BORROWING",
+                  "CAPITAL_RETURN",
+                  "CARD_PAYMENT",
+                  "CHARGE",
+                  "DEBT_PRINCIPAL",
+                  "EXPENSE",
+                  "INCOME",
+                  "INTERNAL",
+                  "INVESTMENT_INCOME",
+                  "INVESTMENT_SETTLEMENT",
+                  "OWN_TRANSFER",
+                  "REDEMPTION",
+                  "REVERSAL",
+                  "SALARY",
+                  "SETTLEMENT",
+                  "TAX",
+                  "UNKNOWN"
+                ]
+              },
+              "group": {
+                "enum": [
+                  "salary",
+                  "other_income",
+                  "proceeds",
+                  "withdrawals",
+                  "capital_returns",
+                  "consumption",
+                  "contributions",
+                  "adjustment_incoming",
+                  "adjustment_outgoing",
+                  "pending_incoming",
+                  "pending_outgoing"
+                ]
+              },
+              "history": {
+                "enum": [
+                  "0",
+                  "1"
+                ]
+              },
+              "direction": {
+                "enum": [
+                  "incoming",
+                  "outgoing"
+                ]
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "scope"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "classification",
+      "required_scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": "preview",
+      "canonical_operation": "open_finance_classification_financial_preview"
+    },
+    {
+      "name": "finance_confirm_classification_rule_history",
+      "description": "Apply a custom rule on exactly the previewed historical scope.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date"
+              },
+              "end": {
+                "type": "string",
+                "format": "date"
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "history": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "start",
+              "end",
+              "currency",
+              "history"
+            ],
+            "additionalProperties": false
+          },
+          "projection": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date"
+              },
+              "end": {
+                "type": "string",
+                "format": "date"
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^(all|[A-Z]{3})$"
+              },
+              "connection_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,79}$"
+              },
+              "institution": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "account_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "card_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "category_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 19
+              },
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "subcategory_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 19
+              },
+              "subcategory": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "ticker": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "nature": {
+                "enum": [
+                  "ADJUSTMENT",
+                  "APPLICATION",
+                  "AUTOMATIC_APPLICATION",
+                  "AUTOMATIC_REDEMPTION",
+                  "BORROWING",
+                  "CAPITAL_RETURN",
+                  "CARD_PAYMENT",
+                  "CHARGE",
+                  "DEBT_PRINCIPAL",
+                  "EXPENSE",
+                  "INCOME",
+                  "INTERNAL",
+                  "INVESTMENT_INCOME",
+                  "INVESTMENT_SETTLEMENT",
+                  "OWN_TRANSFER",
+                  "REDEMPTION",
+                  "REVERSAL",
+                  "SALARY",
+                  "SETTLEMENT",
+                  "TAX",
+                  "UNKNOWN"
+                ]
+              },
+              "group": {
+                "enum": [
+                  "salary",
+                  "other_income",
+                  "proceeds",
+                  "withdrawals",
+                  "capital_returns",
+                  "consumption",
+                  "contributions",
+                  "adjustment_incoming",
+                  "adjustment_outgoing",
+                  "pending_incoming",
+                  "pending_outgoing"
+                ]
+              },
+              "history": {
+                "enum": [
+                  "0",
+                  "1"
+                ]
+              },
+              "direction": {
+                "enum": [
+                  "incoming",
+                  "outgoing"
+                ]
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "financial_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "scope",
+          "confirmation_token",
+          "digest",
+          "confirmed",
+          "financial_digest"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      },
+      "domain": "classification",
+      "required_scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "open_finance_classification_apply"
+    },
+    {
+      "name": "finance_preview_classification_undo",
+      "description": "Preview which classification events can be restored.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "classification",
+      "required_scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": "preview",
+      "canonical_operation": "ClassificationAdmin.preview_undo"
+    },
+    {
+      "name": "finance_confirm_classification_undo",
+      "description": "Restore eligible classifications from a confirmed preview.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "id",
+          "confirmation_token",
+          "digest",
+          "confirmed",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      },
+      "domain": "classification",
+      "required_scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "open_finance_classification_undo"
+    },
+    {
+      "name": "finance_list_reconciliation_links",
+      "description": "Read confirmed and reversed links and their revisions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "reconciliation",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_reconciliation_links"
+    },
+    {
+      "name": "finance_find_reconciliation_candidates",
+      "description": "Find matching manual records for one imported transaction.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 2,
+            "maxItems": 4
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "reconciliation",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ],
+      "phase": null,
+      "canonical_operation": "open_finance_reconciliation_candidates"
+    },
+    {
+      "name": "finance_preview_reconciliation",
+      "description": "Preview one explicit link and validate available amounts and evidence.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proposal": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "BILL_BASIS",
+                  "BILL_PAYMENT",
+                  "MANUAL_IMPORT",
+                  "OWN_TRANSFER"
+                ]
+              },
+              "left": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "minItems": 2,
+                "maxItems": 4
+              },
+              "right": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "minItems": 2,
+                "maxItems": 4
+              },
+              "evidence": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "amount": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+              },
+              "components": {
+                "type": "object",
+                "properties": {
+                  "previous_balance": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                  },
+                  "refinanced_principal": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                  },
+                  "new_charges": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                  },
+                  "credits": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                  }
+                },
+                "required": [
+                  "previous_balance",
+                  "refinanced_principal",
+                  "new_charges",
+                  "credits"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "kind",
+              "left",
+              "currency",
+              "evidence"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "proposal"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "reconciliation",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ],
+      "phase": "preview",
+      "canonical_operation": "open_finance_reconciliation_preview"
+    },
+    {
+      "name": "finance_confirm_reconciliation",
+      "description": "Confirm an eligible preview for exactly the original proposal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proposal": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "BILL_BASIS",
+                  "BILL_PAYMENT",
+                  "MANUAL_IMPORT",
+                  "OWN_TRANSFER"
+                ]
+              },
+              "left": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "minItems": 2,
+                "maxItems": 4
+              },
+              "right": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "minItems": 2,
+                "maxItems": 4
+              },
+              "evidence": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "amount": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+              },
+              "components": {
+                "type": "object",
+                "properties": {
+                  "previous_balance": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                  },
+                  "refinanced_principal": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                  },
+                  "new_charges": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                  },
+                  "credits": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                  }
+                },
+                "required": [
+                  "previous_balance",
+                  "refinanced_principal",
+                  "new_charges",
+                  "credits"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "kind",
+              "left",
+              "currency",
+              "evidence"
+            ],
+            "additionalProperties": false
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "proposal",
+          "confirmation_token",
+          "digest",
+          "confirmed"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      },
+      "domain": "reconciliation",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "open_finance_reconciliation_confirm"
+    },
+    {
+      "name": "finance_preview_reconciliation_reversal",
+      "description": "Preview reversal of one confirmed link by ID and revision.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "revision": {
+            "enum": [
+              1
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "reconciliation",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ],
+      "phase": "preview",
+      "canonical_operation": "finance_projection_link_events"
+    },
+    {
+      "name": "finance_confirm_reconciliation_reversal",
+      "description": "Reverse a link using its original preview and reason.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "revision": {
+            "enum": [
+              1
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "reason",
+          "confirmation_token",
+          "confirmed"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      },
+      "domain": "reconciliation",
+      "required_scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "open_finance_reconciliation_reverse"
+    },
+    {
+      "name": "finance_preview_record_expense_payment",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "paid_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "payment_method": {
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "BANK_TRANSFER",
+              "CASH"
+            ]
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id",
+          "paid_on",
+          "payment_method"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "preview",
+      "canonical_operation": "pay_expense"
+    },
+    {
+      "name": "finance_confirm_record_expense_payment",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "paid_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "payment_method": {
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "BANK_TRANSFER",
+              "CASH"
+            ]
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "id",
+          "paid_on",
+          "payment_method",
+          "confirmation_token",
+          "digest",
+          "confirmed",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "pay_expense"
+    },
+    {
+      "name": "finance_preview_record_revenue_receipt",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "received_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id",
+          "received_on",
+          "account_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "preview",
+      "canonical_operation": "receive_revenue_idempotent"
+    },
+    {
+      "name": "finance_confirm_record_revenue_receipt",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "received_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "id",
+          "received_on",
+          "account_id",
+          "confirmation_token",
+          "digest",
+          "confirmed",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "receive_revenue_idempotent"
+    },
+    {
+      "name": "finance_preview_record_invoice_payment",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "paid_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "Integer cents."
+          },
+          "payment_method": {
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "BANK_TRANSFER"
+            ]
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "id",
+          "paid_on",
+          "amount_cents",
+          "payment_method",
+          "account_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "preview",
+      "canonical_operation": "pay_invoice_idempotent"
+    },
+    {
+      "name": "finance_confirm_record_invoice_payment",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "paid_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "Integer cents."
+          },
+          "payment_method": {
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "BANK_TRANSFER"
+            ]
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "id",
+          "paid_on",
+          "amount_cents",
+          "payment_method",
+          "account_id",
+          "confirmation_token",
+          "digest",
+          "confirmed",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "pay_invoice_idempotent"
+    },
+    {
+      "name": "finance_preview_reverse_expense_payment",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "reversed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "new_due_date": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "id",
+          "reversed_on",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "preview",
+      "canonical_operation": "reverse_expense_payment"
+    },
+    {
+      "name": "finance_confirm_reverse_expense_payment",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "reversed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "new_due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "id",
+          "reversed_on",
+          "reason",
+          "confirmation_token",
+          "digest",
+          "confirmed",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "reverse_expense_payment"
+    },
+    {
+      "name": "finance_preview_reverse_revenue_receipt",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "reversed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "id",
+          "reversed_on",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "preview",
+      "canonical_operation": "reverse_revenue_receipt_idempotent"
+    },
+    {
+      "name": "finance_confirm_reverse_revenue_receipt",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "reversed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "id",
+          "reversed_on",
+          "reason",
+          "confirmation_token",
+          "digest",
+          "confirmed",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "reverse_revenue_receipt_idempotent"
+    },
+    {
+      "name": "finance_preview_reverse_invoice_payment",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "reversed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "id",
+          "reversed_on",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "preview",
+      "canonical_operation": "reverse_invoice_payment_idempotent"
+    },
+    {
+      "name": "finance_confirm_reverse_invoice_payment",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "reversed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          }
+        },
+        "required": [
+          "id",
+          "reversed_on",
+          "reason",
+          "confirmation_token",
+          "digest",
+          "confirmed",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      },
+      "domain": "settlement",
+      "required_scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ],
+      "phase": "confirm",
+      "canonical_operation": "reverse_invoice_payment_idempotent"
+    }
+  ]
+}

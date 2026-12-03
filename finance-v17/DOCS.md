@@ -1,4 +1,8 @@
-# Finance V17 0.1.45-open-finance.1
+# Finance V17 0.1.46-open-finance.1
+
+Pré-release de homologação MCP Management da Fase 3.3, schema 19. Consulte os escopos, a cobertura e a restauração no [relatório da Fase 3.3](../docs/FINANCE_V17_FASE_3_3_RELATORIO.md).
+
+## Finance V17 0.1.45-open-finance.1
 
 Candidata com os cards financeiros e a Central de Classificação. A interface ajustada usa o schema 18 e pode ser aberta pelo painel ou pelo Open Finance. [Relatório da Fase 3.2](../docs/FINANCE_V17_FASE_3_2_RELATORIO.md)
 

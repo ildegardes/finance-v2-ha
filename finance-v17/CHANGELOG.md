@@ -1,3 +1,10 @@
+## 0.1.46-open-finance.1 — pré-release Fase 3.3
+
+- Catálogo MCP Management com descoberta por escopo e preservação dos 17 contratos anteriores.
+- Consultas manuais e Open Finance, mutações de classificação e conciliação, renomeação auditável de categoria e registro de pagamentos e recebimentos com prévia.
+- Migração aditiva 19 para as novas permissões OAuth, com manutenção dos hashes e concessões anteriores.
+- Escopo homologado e lacunas de cobertura no relatório da candidata.
+
 ## 0.1.45-open-finance.1 — candidata Fase 3.2
 
 - Cards **De onde veio** e **Para onde foi** com uma única resposta financeira ajustada e detalhamento reconciliável.

@@ -208,10 +208,15 @@ def reverse_invoice_payment(connection: sqlite3.Connection, payment_id: int, rev
         audit_event(connection, "INVOICE", payment["invoice_id"], "PAYMENT_REVERSED", actor, correlation_id, clock, {"payment_id": payment_id})
 
 
-def pay_invoice_idempotent(connection: sqlite3.Connection, *, invoice_id: int, amount_cents: int, paid_on: date, method: str, account_id: int, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str) -> tuple[int, bool]:
+def pay_invoice_idempotent(connection: sqlite3.Connection, *, invoice_id: int, amount_cents: int, paid_on: date, method: str, account_id: int, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str, precondition=None, snapshot_digest=None) -> tuple[int, bool]:
     require_positive_cents(amount_cents)
     payload = {"invoice_id": invoice_id, "amount_cents": amount_cents, "paid_on": paid_on.isoformat(), "method": method, "account_id": account_id}
+    if snapshot_digest is not None:
+        payload['snapshot_digest'] = snapshot_digest
+
     def effect():
+        if precondition is not None:
+            precondition(connection)
         invoice = require_row(connection, "SELECT * FROM invoices WHERE id=?", (invoice_id,), "invoice")
         if invoice["state"] != "CLOSED": raise InvalidState("only CLOSED invoice accepts payment")
         if method not in {"PIX", "DEBIT", "BANK_TRANSFER"}: raise ValidationError("invalid method")
@@ -225,9 +230,14 @@ def pay_invoice_idempotent(connection: sqlite3.Connection, *, invoice_id: int, a
     return int(response.get("payment_id", response.get("resource_id"))), replayed
 
 
-def reverse_invoice_payment_idempotent(connection: sqlite3.Connection, *, payment_id: int, reversed_on: date, actor: str, reason: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str) -> tuple[int, bool]:
+def reverse_invoice_payment_idempotent(connection: sqlite3.Connection, *, payment_id: int, reversed_on: date, actor: str, reason: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str, precondition=None, snapshot_digest=None) -> tuple[int, bool]:
     payload = {"payment_id": payment_id, "reversed_on": reversed_on.isoformat(), "reason": reason}
+    if snapshot_digest is not None:
+        payload['snapshot_digest'] = snapshot_digest
+
     def effect():
+        if precondition is not None:
+            precondition(connection)
         payment = require_row(connection, "SELECT * FROM invoice_payments WHERE id=?", (payment_id,), "invoice payment")
         if payment["reversed_at"] is not None: raise Conflict("payment already reversed")
         if reversed_on.isoformat() < payment["paid_on"] or not reason.strip(): raise ValidationError("invalid reversal")

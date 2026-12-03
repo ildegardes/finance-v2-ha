@@ -69,6 +69,34 @@ def create_tag(connection: sqlite3.Connection, name: str) -> int:
         return connection.execute("INSERT INTO tags(name,normalized_name,active) VALUES(?,?,1)", (name.strip(), normalize_name(name))).lastrowid
 
 
+def rename_category(connection: sqlite3.Connection, category_id: int, *, name: str,
+                    expected_name: str, actor: str, correlation_id: str,
+                    idempotency_key: str, clock: Clock) -> dict:
+    name = name.strip()
+    normalized = normalize_name(name)
+    if len(name) > 80 or not expected_name or not name.isprintable():
+        raise ValidationError("invalid category name")
+
+    def effect():
+        row = require_row(connection, "SELECT name FROM categories WHERE id=?", (category_id,), "category")
+        if row["name"] != expected_name:
+            raise Conflict("category name changed")
+        if connection.execute("SELECT 1 FROM categories WHERE normalized_name=? AND id<>?",
+                              (normalized, category_id)).fetchone():
+            raise Conflict("category name already exists")
+        if name != expected_name:
+            connection.execute("UPDATE categories SET name=?,normalized_name=? WHERE id=?",
+                               (name, normalized, category_id))
+            audit_event(connection, "CATEGORY", category_id, "RENAMED", actor, correlation_id, clock,
+                        {"before": expected_name, "after": name})
+        return "CATEGORY", category_id, {"id": category_id, "correlation_id": correlation_id}
+
+    response, replayed = execute_financial(connection, client_id=actor, operation="rename_category",
+        key=idempotency_key, payload={"id": category_id, "name": name, "expected_name": expected_name},
+        clock=clock, effect=effect)
+    return {"id": response.get("id", response.get("resource_id")), "replayed": replayed}
+
+
 def set_active(connection: sqlite3.Connection, table: str, entity_id: int, active: bool) -> None:
     if table not in {"accounts", "categories", "cards", "tags"}:
         raise ValueError("unsupported entity")

@@ -1,0 +1,4188 @@
+{
+  "baseline": "3d8f847390c15cb13158d42d74d90b0399dade4c",
+  "legacy_tools": [
+    {
+      "name": "finance_recurring_expense_list",
+      "description": "List recurring expense rules, including ended series, with optional forecast month. This is read-only, not materialization.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}$"
+          }
+        },
+        "required": []
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_expense_get",
+      "description": "Get a recurring expense series, versions, materialized occurrences, overrides and audit history.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "series_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "series_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_expense_create",
+      "description": "Create ONE recurring expense RULE/SERIES, not N manual expenses. Use for monthly/recurring bills; domain/scheduler materializes occurrences. Resolve category/account/card IDs using catalog tools; never guess IDs. Six methods only; BANK_TRANSFER unsupported. Monthly base_day defaults to start day; day 31 clamps to month end; weekly base_day must be null. CREDIT_CARD requires card_id and INVOICE; PIX/DEBIT/AUTO_DEBIT require account_id; CASH forbids account/card. Due rules: SAME_DAY, OFFSET (due_offset_days), DAY_OF_MONTH (due_day 1..31, clamped), INVOICE. end_date null means open-ended. Reuse the same idempotency_key on retry. Multiple rules require independent calls/results, not a global transaction; never substitute failures with one-shot expenses or report failed items as successful.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "WEEKLY",
+              "BIWEEKLY",
+              "MONTHLY",
+              "BIMONTHLY",
+              "QUARTERLY",
+              "SEMIANNUAL",
+              "ANNUAL"
+            ]
+          },
+          "base_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "CASH",
+              "BANK_SLIP",
+              "AUTO_DEBIT",
+              "CREDIT_CARD"
+            ]
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "card_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "due_rule": {
+            "type": "string",
+            "enum": [
+              "SAME_DAY",
+              "OFFSET",
+              "DAY_OF_MONTH",
+              "INVOICE"
+            ]
+          },
+          "due_offset_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "due_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "uniqueItems": true
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "description",
+          "category_id",
+          "amount_cents",
+          "frequency",
+          "payment_method",
+          "due_rule",
+          "start_date",
+          "idempotency_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_expense_change_from",
+      "description": "Prospective series version from effective_from. Requires complete replacement settings. FAILS if occurrences are already materialized on/after that date; does not edit history. Use this-and-future instead only with an explicit occurrence anchor and user intent.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "WEEKLY",
+              "BIWEEKLY",
+              "MONTHLY",
+              "BIMONTHLY",
+              "QUARTERLY",
+              "SEMIANNUAL",
+              "ANNUAL"
+            ]
+          },
+          "base_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "CASH",
+              "BANK_SLIP",
+              "AUTO_DEBIT",
+              "CREDIT_CARD"
+            ]
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "card_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "due_rule": {
+            "type": "string",
+            "enum": [
+              "SAME_DAY",
+              "OFFSET",
+              "DAY_OF_MONTH",
+              "INVOICE"
+            ]
+          },
+          "due_offset_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "due_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "uniqueItems": true
+          },
+          "series_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "description",
+          "category_id",
+          "amount_cents",
+          "frequency",
+          "payment_method",
+          "due_rule",
+          "series_id",
+          "effective_from",
+          "idempotency_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_expense_this_and_future",
+      "description": "Change THIS occurrence and future eligible occurrences using expense_id as explicit anchor. Complete replacement settings; category is inherited, not changed. Canonical reconciliation preserves paid/protected history and logical slots. Not a prospective-only edit or individual occurrence edit.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "WEEKLY",
+              "BIWEEKLY",
+              "MONTHLY",
+              "BIMONTHLY",
+              "QUARTERLY",
+              "SEMIANNUAL",
+              "ANNUAL"
+            ]
+          },
+          "base_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "CASH",
+              "BANK_SLIP",
+              "AUTO_DEBIT",
+              "CREDIT_CARD"
+            ]
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "card_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "due_rule": {
+            "type": "string",
+            "enum": [
+              "SAME_DAY",
+              "OFFSET",
+              "DAY_OF_MONTH",
+              "INVOICE"
+            ]
+          },
+          "due_offset_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "due_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 31
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "uniqueItems": true
+          },
+          "expense_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "description",
+          "amount_cents",
+          "frequency",
+          "payment_method",
+          "due_rule",
+          "expense_id",
+          "idempotency_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_occurrence_payment_method",
+      "description": "Change ONLY this active unpaid recurring occurrence's planned payment association. Canonical operation creates/preserves an override; it does not pay the expense. Non-card requires due_date; card forbids it. Paid/terminal invoices fail closed. No series/future change.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expense_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "payment_method": {
+            "type": "string",
+            "enum": [
+              "PIX",
+              "DEBIT",
+              "CASH",
+              "BANK_SLIP",
+              "AUTO_DEBIT",
+              "CREDIT_CARD"
+            ]
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "card_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "expense_id",
+          "payment_method",
+          "idempotency_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_recurring_expense_end",
+      "description": "Terminally end a series at cut_date (exclusive end). Cancel eligible occurrences on/after cut; preserve paid/override-protected history. Cannot reactivate terminal series. Reuse the key for retries.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "series_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cut_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "series_id",
+          "cut_date",
+          "idempotency_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_get_context",
+      "description": "Return Finance V2 context and authorized capabilities.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_get_summary",
+      "description": "Return the canonical Dashboard for month YYYY-MM; omitted month uses the current Finance clock/timezone month. Recognized expenses use expense_date competence; pending obligations use due dates, and realized totals use financial event dates. These are distinct measures.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}$",
+            "description": "Dashboard competence YYYY-MM. Omitted: current month of the configured Finance clock/timezone."
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_list_categories",
+      "description": "List registered categories.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_list_accounts",
+      "description": "List registered accounts.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_list_cards",
+      "description": "List registered cards.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_list_expenses",
+      "description": "List canonical API expense records. For expenses of a requested competence month, send its first/last dates as start/end: inclusive expense_date bounds, NOT due_date or invoice due dates. Card/invoice-linked records remain included. Omitted bounds retain the existing all-period listing; cancelled/superseded history remains included, deleted records excluded. Combine search/page/page_size; follow has_more to retrieve all pages. start > end returns empty. Never interpret an unfiltered page as a monthly total.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "enum": [
+              25,
+              50,
+              100
+            ]
+          },
+          "search": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive lower bound on expense_date (competence), YYYY-MM-DD; may be used alone."
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive upper bound on expense_date (competence), YYYY-MM-DD; may be used alone. start > end returns an empty list, matching the canonical API."
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_create_expense",
+      "description": "Create an expense using permanent idempotency.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotency_key",
+          "description",
+          "amount_cents",
+          "planned_payment_method",
+          "category_id"
+        ],
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expense_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "planned_payment_method": {
+            "type": "string",
+            "enum": [
+              "CREDIT_CARD",
+              "AUTO_DEBIT",
+              "PIX",
+              "BANK_TRANSFER",
+              "CASH",
+              "BANK_SLIP",
+              "DEBIT"
+            ]
+          },
+          "category_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "card_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_create_category",
+      "description": "Create a category with permanent replay protection.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotency_key",
+          "name"
+        ],
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_create_account",
+      "description": "Create an account with permanent replay protection.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotency_key",
+          "name"
+        ],
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_create_card",
+      "description": "Create a card and its initial calendar with permanent replay protection.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idempotency_key",
+          "name",
+          "payment_mode",
+          "closing_day",
+          "due_day"
+        ],
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payment_mode": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "AUTO_DEBIT"
+            ]
+          },
+          "payment_account_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "closing_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "due_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    }
+  ],
+  "legacy_scopes": [
+    "finance:read",
+    "finance:write"
+  ],
+  "rest_routes": [
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/details",
+      "operation": "open_finance_registry_details",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/connectors",
+      "operation": "open_finance_registry_connector_catalog",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/drafts",
+      "operation": "open_finance_registry_create",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/activate",
+      "operation": "open_finance_registry_activate",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/validate",
+      "operation": "open_finance_registry_validate",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/archive/inspect",
+      "operation": "open_finance_registry_archive_inspect",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/archive",
+      "operation": "open_finance_registry_archive",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/disable",
+      "operation": "open_finance_registry_disable",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/auto-sync",
+      "operation": "open_finance_registry_auto_sync",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/rename",
+      "operation": "open_finance_registry_rename",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/rotate-credentials",
+      "operation": "open_finance_registry_rotate_credentials",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/delete/inspect",
+      "operation": "open_finance_registry_delete_inspect",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/registry/delete",
+      "operation": "open_finance_registry_delete",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/santander-binding-recovery",
+      "operation": "open_finance_recovery_inspect",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/santander-binding-recovery/prepare",
+      "operation": "open_finance_recovery_prepare",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/santander-binding-recovery/confirm",
+      "operation": "open_finance_recovery_confirm",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/connections",
+      "operation": "open_finance_connections",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/sync",
+      "operation": "open_finance_sync",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/sync-all",
+      "operation": "open_finance_sync_all",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/sync-runs",
+      "operation": "open_finance_runs",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/sync-run",
+      "operation": "open_finance_run",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/transactions",
+      "operation": "open_finance_transactions",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/classification/catalog",
+      "operation": "open_finance_classification_catalog",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/classification/audit",
+      "operation": "open_finance_classification_audit",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/classification/rule",
+      "operation": "open_finance_classification_rule",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/classification/manual",
+      "operation": "open_finance_classification_manual",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/classification/preview",
+      "operation": "open_finance_classification_preview",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/classification/apply",
+      "operation": "open_finance_classification_apply",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/classification/undo",
+      "operation": "open_finance_classification_undo",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/classification/batch-preview",
+      "operation": "open_finance_classification_batch_preview",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/classification/batch-apply",
+      "operation": "open_finance_classification_batch_apply",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/classification/subcategory",
+      "operation": "open_finance_classification_subcategory",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/classification/seed",
+      "operation": "open_finance_classification_seed",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/portfolio",
+      "operation": "open_finance_portfolio",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/snaptrade",
+      "operation": "open_finance_snaptrade_status",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/snaptrade/discovery",
+      "operation": "open_finance_snaptrade_discovery",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/snaptrade/sync",
+      "operation": "open_finance_snaptrade_sync",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/snaptrade/preferences",
+      "operation": "open_finance_snaptrade_preferences",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/snaptrade/policy",
+      "operation": "open_finance_snaptrade_policy",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/snaptrade/credentials",
+      "operation": "open_finance_snaptrade_credentials",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/portfolio/fx",
+      "operation": "open_finance_portfolio_fx",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/portfolio/activity-rule",
+      "operation": "open_finance_portfolio_activity_rule",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/sync-preferences",
+      "operation": "open_finance_sync_preferences",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/sync-preferences",
+      "operation": "open_finance_sync_preferences_write",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/catalogs",
+      "operation": "open_finance_catalogs",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/analytics",
+      "operation": "open_finance_analytics",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/adjusted",
+      "operation": "open_finance_adjusted",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/reconciliation/links",
+      "operation": "open_finance_reconciliation_links",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/reconciliation/candidates",
+      "operation": "open_finance_reconciliation_candidates",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/reconciliation/preview",
+      "operation": "open_finance_reconciliation_preview",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/reconciliation/confirm",
+      "operation": "open_finance_reconciliation_confirm",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/reconciliation/reverse",
+      "operation": "open_finance_reconciliation_reverse",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/classification/financial-preview",
+      "operation": "open_finance_classification_financial_preview",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/resources",
+      "operation": "open_finance_resources",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/coverage",
+      "operation": "open_finance_coverage",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/coverage-sync",
+      "operation": "open_finance_coverage_sync",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/domain",
+      "operation": "open_finance_domain",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/open-finance/relations",
+      "operation": "open_finance_relations",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/open-finance/domain-sync",
+      "operation": "open_finance_domain_sync",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/health",
+      "operation": "health",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/openapi.json",
+      "operation": "openapi",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/assistant/context",
+      "operation": "assistant_context",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/assistant/dashboard",
+      "operation": "assistant_dashboard",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/assistant/expenses",
+      "operation": "assistant_expense_list",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/assistant/expenses",
+      "operation": "assistant_expense_create",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/assistant/openapi.json",
+      "operation": "assistant_openapi",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/context",
+      "operation": "context",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/catalogs",
+      "operation": "catalogs",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/recurring-series",
+      "operation": "series_list",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/recurring-series/{id}",
+      "operation": "series_detail",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/installment-series",
+      "operation": "installments_list",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/installment-series/{id}",
+      "operation": "installments_detail",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/accounts",
+      "operation": "catalog_create",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/categories",
+      "operation": "catalog_create",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/tags",
+      "operation": "catalog_create",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/accounts/{id}",
+      "operation": "catalog_active",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/categories/{id}",
+      "operation": "catalog_active",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/tags/{id}",
+      "operation": "catalog_active",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/cards/{id}",
+      "operation": "catalog_active",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/cards/{id}/edit",
+      "operation": "card_edit",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/cards",
+      "operation": "card_list",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/cards/{id}",
+      "operation": "card_detail",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/cards",
+      "operation": "card_create",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/cards/{id}/calendar-versions",
+      "operation": "card_calendar_create",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/expenses",
+      "operation": "expense_create",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/expenses",
+      "operation": "expense_list",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/expenses/{id}",
+      "operation": "expense_detail",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/expenses/{id}",
+      "operation": "expense_edit",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/expenses/{id}/pay",
+      "operation": "expense_pay",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/expenses/{id}/cancel",
+      "operation": "expense_cancel",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/expenses/{id}/reactivate",
+      "operation": "expense_reactivate",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/expenses/{id}/delete",
+      "operation": "expense_delete",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/revenues",
+      "operation": "revenue_create",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/revenues",
+      "operation": "revenue_list",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/revenues/{id}",
+      "operation": "revenue_detail",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/revenues/{id}",
+      "operation": "revenue_edit",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/revenues/{id}/receive",
+      "operation": "revenue_receive",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/revenues/{id}/cancel",
+      "operation": "revenue_cancel",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/revenues/{id}/audit",
+      "operation": "revenue_audit",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/revenue-receipts/{id}/reverse",
+      "operation": "revenue_reverse",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/revenue-recurring-series",
+      "operation": "revenue_series_list",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/revenue-recurring-series/{id}",
+      "operation": "revenue_series_detail",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/revenue-recurring-series",
+      "operation": "revenue_series_create",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/revenue-recurring-series/{id}/materialize",
+      "operation": "revenue_series_materialize",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/revenue-recurring-series/{id}/end",
+      "operation": "revenue_series_end",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/revenue-recurring-series/{id}/change-from",
+      "operation": "revenue_series_change_from",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/expense-payments/{id}/reverse",
+      "operation": "expense_reverse",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/expense-payments/{id}/replace",
+      "operation": "expense_replace",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/expenses/{id}/move-invoice",
+      "operation": "expense_move_invoice",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/expenses/{id}/audit",
+      "operation": "expense_audit",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/recurring-series",
+      "operation": "series_create",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/recurring-series/{id}/materialize",
+      "operation": "series_materialize",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/recurring-series/{id}/end",
+      "operation": "series_end",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/recurring-occurrences/{id}/override",
+      "operation": "occurrence_override",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/recurring-occurrences/{id}/cancel",
+      "operation": "occurrence_cancel",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/recurring-occurrences/{id}/cancel-this-and-future",
+      "operation": "occurrence_cancel_future",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/recurring-occurrences/{id}/this-and-future",
+      "operation": "occurrence_change_future",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/recurring-series/{id}/change-from",
+      "operation": "series_change_from",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/recurring-overrides/{id}/remove",
+      "operation": "occurrence_override_remove",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/recurring-occurrences/{id}/payment-method",
+      "operation": "occurrence_payment_method",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/installment-series",
+      "operation": "installments_create",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/installment-series/{id}/cancel-remaining",
+      "operation": "installments_cancel",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/invoices",
+      "operation": "invoice_list",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/invoices/{id}",
+      "operation": "invoice_detail",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/invoices/{id}/close",
+      "operation": "invoice_close",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/invoices/{id}/cancel",
+      "operation": "invoice_cancel",
+      "write": true,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/invoices/{id}/pay",
+      "operation": "invoice_pay",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/invoice-payments/{id}/reverse",
+      "operation": "invoice_reverse",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/invoices/{id}/correct-total",
+      "operation": "invoice_correct",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/invoices/{id}/payment-config",
+      "operation": "invoice_payment_config",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/invoices/{id}/audit",
+      "operation": "invoice_audit",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/settlements/{id}/reactivate",
+      "operation": "settlement_reactivate",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/auto-payments/{id}/reverse",
+      "operation": "auto_payment_reverse",
+      "write": true,
+      "idem": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/aggregates",
+      "operation": "aggregates",
+      "write": false,
+      "idem": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/dashboard",
+      "operation": "dashboard",
+      "write": false,
+      "idem": false
+    }
+  ],
+  "domain_inventory": {
+    "api.py": {
+      "Identity": {},
+      "Route": {
+        "match": [
+          50,
+          "self, path"
+        ]
+      },
+      "HttpError": {
+        "__init__": [
+          78,
+          "self, status, code, message"
+        ]
+      },
+      "civil": [
+        80,
+        "value, field, default=None"
+      ],
+      "integer": [
+        88,
+        "value, field, positive=False"
+      ],
+      "query_positive_int": [
+        92,
+        "value, field"
+      ],
+      "Application": {
+        "__init__": [
+          97,
+          "self, settings, clock=None"
+        ],
+        "__call__": [
+          103,
+          "self, environ, start_response"
+        ],
+        "private_registry_session": [
+          166,
+          "self, environ"
+        ],
+        "route": [
+          173,
+          "self, method, path"
+        ],
+        "identity": [
+          179,
+          "self, e, r"
+        ],
+        "mcp_request": [
+          202,
+          "self, e, start, rid"
+        ],
+        "mcp_tools": [
+          234,
+          "self"
+        ],
+        "mcp_call": [
+          251,
+          "self, name, arguments, identity"
+        ],
+        "require_capabilities": [
+          298,
+          "self, identity, *, write=False"
+        ],
+        "mcp_response": [
+          301,
+          "self, start, status, payload, rid, e"
+        ],
+        "session": [
+          313,
+          "self, e"
+        ],
+        "app_request": [
+          321,
+          "self, e, start, rid"
+        ],
+        "file": [
+          336,
+          "self, start, path"
+        ],
+        "html": [
+          339,
+          "self, start, status, body"
+        ],
+        "body": [
+          341,
+          "self, e"
+        ],
+        "db": [
+          348,
+          "self"
+        ],
+        "dispatch": [
+          349,
+          "self, r, p, i, b, q, key"
+        ],
+        "dashboard_data": [
+          519,
+          "self, c, q=None"
+        ],
+        "list_revenues": [
+          543,
+          "self, c, q"
+        ],
+        "list_expenses": [
+          562,
+          "self, c, q"
+        ],
+        "list_invoices": [
+          600,
+          "self, c, q"
+        ],
+        "openapi": [
+          623,
+          "self"
+        ],
+        "assistant_openapi": [
+          779,
+          "self"
+        ],
+        "respond": [
+          790,
+          "self, start, status, payload, rid, origin=None"
+        ],
+        "json_document_response": [
+          793,
+          "self, start, status, payload, origin=None"
+        ]
+      },
+      "create_app": [
+        799,
+        "settings=None, clock=None"
+      ]
+    },
+    "authorization.py": {
+      "required_capabilities": [
+        8,
+        "*, write: bool=False"
+      ],
+      "missing_capabilities": [
+        12,
+        "capabilities: frozenset[str], *, write: bool=False"
+      ]
+    },
+    "domain/__init__.py": {},
+    "domain/auto_debit.py": {
+      "_execution": [
+        14,
+        "connection, settlement_id, group, number, result, error, clock"
+      ],
+      "_settlement": [
+        22,
+        "connection, key, obligation_type, obligation_id, clock, supersedes=None"
+      ],
+      "execute_expense_auto_debit": [
+        32,
+        "connection: sqlite3.Connection, *, expense_id: int, attempt_group_key: str, attempt_number: int, clock: Clock"
+      ],
+      "execute_invoice_auto_debit": [
+        63,
+        "connection: sqlite3.Connection, *, invoice_id: int, attempt_group_key: str, attempt_number: int, clock: Clock"
+      ],
+      "reverse_auto_payment": [
+        101,
+        "connection: sqlite3.Connection, *, obligation_type: str, payment_id: int, reason: str, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "reverse_auto_payment_idempotent": [
+        115,
+        "connection: sqlite3.Connection, *, obligation_type: str, payment_id: int, reason: str, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ],
+      "reactivate_auto_settlement": [
+        132,
+        "connection: sqlite3.Connection, *, previous_settlement_id: int, new_settlement_key: str, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "reactivate_auto_settlement_idempotent": [
+        144,
+        "connection: sqlite3.Connection, *, previous_settlement_id: int, new_settlement_key: str, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ]
+    },
+    "domain/automation.py": {
+      "create_settlement": [
+        11,
+        "connection: sqlite3.Connection, *, settlement_key: str, obligation_type: str, obligation_id: int, actor: str, clock: Clock, supersedes_settlement_id: int | None=None"
+      ],
+      "record_execution": [
+        22,
+        "connection: sqlite3.Connection, *, settlement_id: int, attempt_group_key: str, attempt_number: int, result: str, error_code: str | None, clock: Clock"
+      ]
+    },
+    "domain/calendar.py": {
+      "add_months": [
+        18,
+        "value: date, months: int, base_day: int | None=None"
+      ],
+      "clamp_day": [
+        26,
+        "year: int, month: int, day: int"
+      ],
+      "occurrence_date": [
+        32,
+        "anchor: date, anchor_ordinal: int, target_ordinal: int, frequency: str, base_day: int | None"
+      ],
+      "due_date_for": [
+        45,
+        "occurrence: date, rule: str, offset_days: int | None=None, due_day: int | None=None"
+      ],
+      "lineage_key": [
+        58,
+        "epoch_uuid: str, ordinal: int"
+      ]
+    },
+    "domain/catalog.py": {
+      "_validate_calendar_transition": [
+        14,
+        "current: sqlite3.Row | None, effective_from: date, closing_day: int"
+      ],
+      "normalize_name": [
+        33,
+        "name: str"
+      ],
+      "create_account": [
+        40,
+        "connection: sqlite3.Connection, name: str"
+      ],
+      "create_account_idempotent": [
+        46,
+        "connection: sqlite3.Connection, *, name: str, client_id: str, idempotency_key: str, clock: Clock"
+      ],
+      "create_category": [
+        55,
+        "connection: sqlite3.Connection, name: str"
+      ],
+      "create_category_idempotent": [
+        59,
+        "connection: sqlite3.Connection, *, name: str, client_id: str, idempotency_key: str, clock: Clock"
+      ],
+      "create_tag": [
+        67,
+        "connection: sqlite3.Connection, name: str"
+      ],
+      "set_active": [
+        72,
+        "connection: sqlite3.Connection, table: str, entity_id: int, active: bool"
+      ],
+      "create_card": [
+        80,
+        "connection: sqlite3.Connection, name: str, payment_mode: str, payment_account_id: int | None, effective_from: date, closing_day: int, due_day: int"
+      ],
+      "create_card_idempotent": [
+        100,
+        "connection: sqlite3.Connection, *, name: str, payment_mode: str, payment_account_id: int | None, effective_from: date, closing_day: int, due_day: int, client_id: str, idempotency_key: str, clock: Clock"
+      ],
+      "edit_card": [
+        115,
+        "connection: sqlite3.Connection, card_id: int, *, name: str | None=None, payment_mode: str | None=None, payment_account_id: int | None=None, actor: str='system', correlation_id: str='card-edit', clock: Clock | None=None"
+      ],
+      "add_card_calendar_version": [
+        136,
+        "connection: sqlite3.Connection, card_id: int, effective_from: date, closing_day: int, due_day: int, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "add_card_calendar_version_idempotent": [
+        162,
+        "connection: sqlite3.Connection, *, card_id: int, effective_from: date, closing_day: int, due_day: int, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ]
+    },
+    "domain/clock.py": {
+      "Clock": {
+        "now_utc": [
+          10,
+          "self"
+        ],
+        "today": [
+          11,
+          "self"
+        ]
+      },
+      "utc_text": [
+        14,
+        "value: datetime"
+      ],
+      "SystemClock": {
+        "now_utc": [
+          22,
+          "self"
+        ],
+        "today": [
+          25,
+          "self"
+        ]
+      },
+      "FixedClock": {
+        "now_utc": [
+          34,
+          "self"
+        ],
+        "today": [
+          39,
+          "self"
+        ]
+      }
+    },
+    "domain/errors.py": {
+      "DomainError": {},
+      "ValidationError": {},
+      "NotFound": {},
+      "Conflict": {},
+      "InvalidState": {},
+      "CardCalendarNotCovered": {},
+      "ActivePaymentExists": {},
+      "InactiveAccount": {},
+      "Overpayment": {},
+      "InvoicePaid": {},
+      "AutoDebitRequiresAttention": {},
+      "NewDueDateRequired": {}
+    },
+    "domain/expenses.py": {
+      "active_payment": [
+        19,
+        "connection: sqlite3.Connection, expense_id: int"
+      ],
+      "effective_status": [
+        23,
+        "connection: sqlite3.Connection, expense_id: int, today: date"
+      ],
+      "_validate_dependencies": [
+        36,
+        "connection: sqlite3.Connection, method: str, account_id: int | None, card_id: int | None"
+      ],
+      "_create_expense": [
+        57,
+        "connection: sqlite3.Connection, *, description: str, amount_cents: int, expense_date: date, due_date: date | None, planned_payment_method: str, category_id: int, account_id: int | None, card_id: int | None, notes: str | None, actor: str, correlation_id: str, clock: Clock, tags: tuple[int, ...]=()"
+      ],
+      "create_expense": [
+        82,
+        "connection: sqlite3.Connection, **kwargs"
+      ],
+      "create_expense_idempotent": [
+        87,
+        "connection: sqlite3.Connection, *, client_id: str, idempotency_key: str, clock: Clock, **kwargs"
+      ],
+      "_assistant_expense_effect": [
+        94,
+        "connection: sqlite3.Connection, kwargs: dict"
+      ],
+      "edit_expense": [
+        99,
+        "connection: sqlite3.Connection, expense_id: int, *, description: str | None, amount_cents: int | None, due_date: date | None, actor: str, correlation_id: str, clock: Clock, category_id: int | None=None, notes: str | None=None, tags: tuple[int, ...] | None=None"
+      ],
+      "cancel_expense": [
+        124,
+        "connection: sqlite3.Connection, expense_id: int, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "logical_delete_expense": [
+        139,
+        "connection: sqlite3.Connection, expense_id: int, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "reactivate_expense": [
+        155,
+        "connection: sqlite3.Connection, expense_id: int, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "pay_expense": [
+        169,
+        "connection: sqlite3.Connection, *, expense_id: int, paid_on: date, payment_method: str, account_id: int | None, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ],
+      "reverse_expense_payment": [
+        196,
+        "connection: sqlite3.Connection, *, payment_id: int, reversed_on: date, reason: str, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str, new_due_date: date | None=None"
+      ],
+      "replace_expense_payment": [
+        217,
+        "connection: sqlite3.Connection, *, payment_id: int, reversed_on: date, reason: str, new_paid_on: date, new_method: str, new_account_id: int | None, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ]
+    },
+    "domain/idempotent.py": {
+      "execute_financial": [
+        13,
+        "connection: sqlite3.Connection, *, client_id: str, operation: str, key: str, payload: Any, clock: Clock, effect: Callable[[], tuple[str, int, dict[str, Any]]]"
+      ]
+    },
+    "domain/installments.py": {
+      "create_installment_series": [
+        18,
+        "connection: sqlite3.Connection, *, purchase_date: date, card_id: int | None, total_cents: int, count: int, category_id: int, description: str, actor: str, correlation_id: str, clock: Clock, payment_method: str='CREDIT_CARD', account_id: int | None=None, first_due_date: date | None=None, tags: tuple[int, ...]=()"
+      ],
+      "create_installments_idempotent": [
+        55,
+        "connection, *, client_id, idempotency_key, **values"
+      ],
+      "cancel_remaining": [
+        67,
+        "connection: sqlite3.Connection, *, series_id: int, from_installment: int, actor: str, correlation_id: str, clock: Clock"
+      ]
+    },
+    "domain/invoices.py": {
+      "_calendar_for": [
+        16,
+        "connection: sqlite3.Connection, card_id: int, on: date"
+      ],
+      "resolve_cycle": [
+        26,
+        "connection: sqlite3.Connection, card_id: int, purchase_date: date"
+      ],
+      "get_or_create_open_invoice": [
+        45,
+        "connection: sqlite3.Connection, card_id: int, purchase_date: date, clock: Clock"
+      ],
+      "effective_total": [
+        59,
+        "connection: sqlite3.Connection, invoice_id: int"
+      ],
+      "paid_cents": [
+        67,
+        "connection: sqlite3.Connection, invoice_id: int"
+      ],
+      "close_invoice": [
+        71,
+        "connection: sqlite3.Connection, invoice_id: int, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "cancel_invoice": [
+        89,
+        "connection: sqlite3.Connection, invoice_id: int, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "normalize_invoice_state": [
+        104,
+        "connection: sqlite3.Connection, invoice_id: int, clock: Clock"
+      ],
+      "revise_total": [
+        127,
+        "connection: sqlite3.Connection, invoice_id: int, new_total_cents: int, reason: str, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "revise_total_idempotent": [
+        146,
+        "connection: sqlite3.Connection, *, invoice_id: int, new_total_cents: int, reason: str, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ],
+      "override_invoice_payment_config": [
+        162,
+        "connection: sqlite3.Connection, *, invoice_id: int, payment_mode: str, payment_account_id: int | None, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ],
+      "pay_invoice": [
+        179,
+        "connection: sqlite3.Connection, invoice_id: int, amount_cents: int, paid_on: date, method: str, account_id: int, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "reverse_invoice_payment": [
+        199,
+        "connection: sqlite3.Connection, payment_id: int, reversed_on: date, actor: str, reason: str, correlation_id: str, clock: Clock"
+      ],
+      "pay_invoice_idempotent": [
+        211,
+        "connection: sqlite3.Connection, *, invoice_id: int, amount_cents: int, paid_on: date, method: str, account_id: int, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ],
+      "reverse_invoice_payment_idempotent": [
+        228,
+        "connection: sqlite3.Connection, *, payment_id: int, reversed_on: date, actor: str, reason: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ],
+      "move_card_expense": [
+        242,
+        "connection: sqlite3.Connection, *, expense_id: int, target_invoice_id: int, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "move_card_expense_idempotent": [
+        265,
+        "connection: sqlite3.Connection, *, expense_id: int, target_invoice_id: int, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ]
+    },
+    "domain/money.py": {
+      "require_positive_cents": [
+        6,
+        "value: int"
+      ],
+      "distribute_installments": [
+        12,
+        "total_cents: int, count: int"
+      ]
+    },
+    "domain/recurrence.py": {
+      "_validate_version": [
+        21,
+        "connection, frequency, base_day, method, account_id, card_id, due_rule, offset, due_day"
+      ],
+      "materialization_horizon": [
+        45,
+        "clock: Clock"
+      ],
+      "create_series": [
+        50,
+        "connection: sqlite3.Connection, *, start_date: date, description: str, category_id: int, frequency: str, base_day: int | None, amount_cents: int, payment_method: str, account_id: int | None, card_id: int | None, due_rule: str, due_offset_days: int | None, due_day: int | None, tags: tuple[int, ...], actor: str, correlation_id: str, clock: Clock, end_date: date | None=None, client_id: str | None=None, idempotency_key: str | None=None, materialize_through: date | None=None"
+      ],
+      "_version_for": [
+        96,
+        "connection, series_id: int, logical_date: date"
+      ],
+      "resolve_logical_slot": [
+        103,
+        "versions, ordinal"
+      ],
+      "materialize": [
+        115,
+        "connection: sqlite3.Connection, *, series_id: int, through: date, actor: str, correlation_id: str, clock: Clock, _within_transaction: bool=False"
+      ],
+      "end_series": [
+        163,
+        "connection: sqlite3.Connection, *, series_id: int, cut_date: date, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "end_series_idempotent": [
+        182,
+        "connection: sqlite3.Connection, *, series_id: int, cut_date: date, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ],
+      "create_occurrence_override": [
+        202,
+        "connection: sqlite3.Connection, *, expense_id: int, reason: str, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "change_occurrence_payment_method": [
+        215,
+        "connection, *, expense_id, payment_method, account_id, card_id, due_date, actor, correlation_id, clock, client_id, idempotency_key"
+      ],
+      "remove_occurrence_override": [
+        278,
+        "connection: sqlite3.Connection, *, override_id: int, reason: str, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "cancel_occurrence_only": [
+        290,
+        "connection: sqlite3.Connection, *, expense_id: int, actor: str, correlation_id: str, clock: Clock"
+      ],
+      "change_this_and_future": [
+        302,
+        "connection: sqlite3.Connection, *, anchor_expense_id: int, description: str, amount_cents: int, frequency: str, base_day: int | None, payment_method: str, account_id: int | None, card_id: int | None, due_rule: str, due_offset_days: int | None, due_day: int | None, tags: tuple[int, ...], actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ],
+      "change_series_from_date": [
+        394,
+        "connection: sqlite3.Connection, *, series_id: int, effective_from: date, description: str, amount_cents: int, category_id: int, frequency: str, base_day: int | None, payment_method: str, account_id: int | None, card_id: int | None, due_rule: str, due_offset_days: int | None, due_day: int | None, tags: tuple[int, ...], actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str, bind_category_identity: bool=False"
+      ],
+      "cancel_this_and_future": [
+        446,
+        "connection: sqlite3.Connection, *, anchor_expense_id: int, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str"
+      ]
+    },
+    "domain/recurrence_projection.py": {
+      "association_name": [
+        9,
+        "connection, version"
+      ],
+      "expense_forecast": [
+        15,
+        "connection, series_id, on"
+      ],
+      "revenue_forecast": [
+        39,
+        "connection, series, on"
+      ]
+    },
+    "domain/reports.py": {
+      "revenue_expected": [
+        8,
+        "connection, start: date, end: date"
+      ],
+      "revenue_received": [
+        11,
+        "connection, start: date, end: date"
+      ],
+      "revenue_realized": [
+        15,
+        "connection, start: date, end: date"
+      ],
+      "recognized_expenses": [
+        24,
+        "connection: sqlite3.Connection, start: date, end: date, *, include_cancelled: bool=False"
+      ],
+      "pending_total": [
+        33,
+        "connection: sqlite3.Connection, start: date, end: date"
+      ],
+      "overdue_total": [
+        50,
+        "connection: sqlite3.Connection, today: date"
+      ],
+      "net_paid": [
+        54,
+        "connection: sqlite3.Connection, start: date, end: date"
+      ],
+      "requires_attention": [
+        69,
+        "connection: sqlite3.Connection, obligation_type: str, obligation_id: int"
+      ],
+      "requires_manual_action": [
+        92,
+        "connection: sqlite3.Connection, obligation_type: str, obligation_id: int"
+      ]
+    },
+    "domain/revenue_recurrence.py": {
+      "next_occurrence": [
+        18,
+        "current: date, frequency: str, anchor_day: int"
+      ],
+      "_validate": [
+        27,
+        "description, amount_cents, start_date, end_date, frequency, expected_day"
+      ],
+      "_create_series": [
+        34,
+        "connection, *, description, amount_cents, start_date, end_date, frequency, expected_day, category_id, account_id, tags, actor, correlation_id, clock"
+      ],
+      "create_revenue_series_idempotent": [
+        53,
+        "connection, *, client_id, idempotency_key, **kwargs"
+      ],
+      "_materialize": [
+        62,
+        "connection, *, series_id, through, actor, correlation_id, clock"
+      ],
+      "change_revenue_series_from_date": [
+        90,
+        "connection, *, series_id, effective_from, description, amount_cents, frequency, expected_day, category_id, account_id, actor, correlation_id, clock, client_id, idempotency_key"
+      ],
+      "materialize_revenue_series": [
+        107,
+        "connection, *, series_id, through, actor, correlation_id, clock"
+      ],
+      "materialize_revenue_series_idempotent": [
+        112,
+        "connection, *, series_id, through, actor, correlation_id, clock, client_id, idempotency_key"
+      ],
+      "end_revenue_series_idempotent": [
+        129,
+        "connection, *, series_id, actor, correlation_id, clock, client_id, idempotency_key"
+      ]
+    },
+    "domain/revenues.py": {
+      "_active_receipt": [
+        12,
+        "connection, revenue_id"
+      ],
+      "revenue_status": [
+        19,
+        "connection, revenue, today: date"
+      ],
+      "_create": [
+        27,
+        "connection, *, description, amount_cents, competence_date, expected_on, category_id, account_id, notes, tags, actor, correlation_id, clock"
+      ],
+      "create_revenue": [
+        46,
+        "connection, **kwargs"
+      ],
+      "create_revenue_idempotent": [
+        51,
+        "connection, *, client_id, idempotency_key, **kwargs"
+      ],
+      "edit_revenue": [
+        60,
+        "connection, revenue_id, *, description=None, amount_cents=None, competence_date=None, expected_on=None, category_id=None, account_id=None, notes=None, tags=None, actor, correlation_id, clock"
+      ],
+      "cancel_revenue_idempotent": [
+        90,
+        "connection, revenue_id, *, actor, correlation_id, clock, client_id, idempotency_key"
+      ],
+      "receive_revenue_idempotent": [
+        103,
+        "connection, revenue_id, *, received_on, account_id, actor, correlation_id, clock, client_id, idempotency_key"
+      ],
+      "reverse_revenue_receipt_idempotent": [
+        121,
+        "connection, receipt_id, *, reversed_on, reason, actor, correlation_id, clock, client_id, idempotency_key"
+      ]
+    },
+    "domain/support.py": {
+      "require_row": [
+        11,
+        "connection: sqlite3.Connection, query: str, parameters: tuple[Any, ...], name: str"
+      ],
+      "require_active": [
+        18,
+        "connection: sqlite3.Connection, table: str, entity_id: int"
+      ],
+      "audit_event": [
+        29,
+        "connection: sqlite3.Connection, entity_type: str, entity_id: int, event_type: str, actor: str, correlation_id: str, clock: Clock, metadata: dict | None=None"
+      ]
+    },
+    "idempotency.py": {
+      "IdempotencyConflict": {},
+      "InvalidIdempotencyKey": {},
+      "ReplayResult": {},
+      "canonical_payload_hash": [
+        31,
+        "payload: Any"
+      ],
+      "validate_key": [
+        36,
+        "key: str"
+      ],
+      "_utc_text": [
+        41,
+        "value: datetime"
+      ],
+      "IdempotencyStore": {
+        "__init__": [
+          46,
+          "self, connection: sqlite3.Connection, retention_days: int=90"
+        ],
+        "reserve_or_replay": [
+          52,
+          "self, client_id: str, operation: str, key: str, payload: Any"
+        ],
+        "complete": [
+          77,
+          "self, client_id: str, operation: str, key: str, payload: Any, response: Any"
+        ],
+        "reserve_permanent_operation": [
+          98,
+          "self, client_id: str, operation: str, key: str, payload: Any, resource_type: str, resource_id: int, correlation_id: str | None=None"
+        ]
+      }
+    },
+    "mcp_recurring.py": {
+      "tools": [
+        36,
+        ""
+      ],
+      "validate_arguments": [
+        68,
+        "name, arguments"
+      ]
+    },
+    "oauth.py": {
+      "validate_redirect_uri_for_client": [
+        19,
+        "client_id: str, uri: str"
+      ],
+      "validate_scopes": [
+        27,
+        "scopes: frozenset[str]"
+      ],
+      "validate_https_uri": [
+        33,
+        "value: str"
+      ],
+      "validate_resource": [
+        49,
+        "value: str"
+      ],
+      "validate_hash": [
+        59,
+        "value: str"
+      ],
+      "validate_lifetime": [
+        65,
+        "created_at: int, expires_at: int"
+      ],
+      "OAuthClient": {
+        "__post_init__": [
+          77,
+          "self"
+        ],
+        "allows_redirect": [
+          93,
+          "self, uri: str"
+        ],
+        "client_id": [
+          97,
+          "self"
+        ]
+      },
+      "AuthorizationRequest": {
+        "__post_init__": [
+          117,
+          "self"
+        ]
+      },
+      "AuthorizationCodeRecord": {
+        "__post_init__": [
+          146,
+          "self"
+        ]
+      },
+      "AccessTokenRecord": {
+        "__post_init__": [
+          165,
+          "self"
+        ]
+      },
+      "protected_resource_metadata": [
+        174,
+        ""
+      ],
+      "authorization_server_contract": [
+        179,
+        ""
+      ],
+      "bearer_challenge": [
+        188,
+        "*, invalid_token: bool=False"
+      ]
+    },
+    "oauth_server.py": {
+      "OAuthFailure": {
+        "__init__": [
+          51,
+          "self, error='invalid_request', status=400"
+        ]
+      },
+      "digest": [
+        56,
+        "value: str"
+      ],
+      "pkce_challenge": [
+        60,
+        "verifier: str"
+      ],
+      "parameters": [
+        64,
+        "raw: str, allowed: set[str], *, ignore_unknown: bool=False"
+      ],
+      "scopes_from_text": [
+        82,
+        "text: str"
+      ],
+      "RateLimit": {
+        "__init__": [
+          92,
+          "self"
+        ],
+        "check": [
+          96,
+          "self, kind, now"
+        ]
+      },
+      "FinanceCodeGrant": {
+        "create_authorization_code": [
+          108,
+          "self, request"
+        ],
+        "validate_code_challenge": [
+          113,
+          "self, challenge, challenge_method, verifier"
+        ]
+      },
+      "FinanceServer": {
+        "__init__": [
+          120,
+          "self, validator"
+        ]
+      },
+      "FinanceValidator": {
+        "__init__": [
+          129,
+          "self, service, connection, client, now, pending=None"
+        ],
+        "validate_client_id": [
+          134,
+          "self, client_id, request, *args, **kwargs"
+        ],
+        "client_authentication_required": [
+          139,
+          "self, request, *args, **kwargs"
+        ],
+        "authenticate_client_id": [
+          140,
+          "self, client_id, request, *args, **kwargs"
+        ],
+        "validate_redirect_uri": [
+          141,
+          "self, client_id, redirect_uri, request, *args, **kwargs"
+        ],
+        "get_default_redirect_uri": [
+          142,
+          "self, client_id, request, *args, **kwargs"
+        ],
+        "validate_response_type": [
+          143,
+          "self, client_id, response_type, client, request, *args, **kwargs"
+        ],
+        "validate_grant_type": [
+          144,
+          "self, client_id, grant_type, client, request, *args, **kwargs"
+        ],
+        "is_pkce_required": [
+          145,
+          "self, client_id, request"
+        ],
+        "get_default_scopes": [
+          146,
+          "self, client_id, request"
+        ],
+        "validate_scopes": [
+          147,
+          "self, client_id, scopes, client, request, *args, **kwargs"
+        ],
+        "save_authorization_code": [
+          149,
+          "self, client_id, code, request, *args, **kwargs"
+        ],
+        "validate_code": [
+          158,
+          "self, client_id, code, client, request, *args, **kwargs"
+        ],
+        "get_code_challenge": [
+          181,
+          "self, code, request"
+        ],
+        "get_code_challenge_method": [
+          182,
+          "self, code, request"
+        ],
+        "confirm_redirect_uri": [
+          183,
+          "self, client_id, code, redirect_uri, client, request, *args, **kwargs"
+        ],
+        "save_bearer_token": [
+          185,
+          "self, token, request, *args, **kwargs"
+        ],
+        "invalidate_authorization_code": [
+          191,
+          "self, client_id, code, request, *args, **kwargs"
+        ]
+      },
+      "OAuthService": {
+        "__init__": [
+          197,
+          "self, settings, clock"
+        ],
+        "now": [
+          206,
+          "self"
+        ],
+        "db": [
+          207,
+          "self"
+        ],
+        "client": [
+          209,
+          "self, client_id"
+        ],
+        "client_row": [
+          214,
+          "self, connection, client, now, *, create=False"
+        ],
+        "begin": [
+          223,
+          "self, params"
+        ],
+        "csrf": [
+          250,
+          "self, row, binding, action"
+        ],
+        "browser_binding": [
+          255,
+          "self, environ"
+        ],
+        "act": [
+          263,
+          "self, params, binding"
+        ],
+        "exchange": [
+          299,
+          "self, params"
+        ],
+        "store_tokens": [
+          323,
+          "self, connection, token, request_id, family, now, expires, parent=None"
+        ],
+        "revoke_family": [
+          330,
+          "self, connection, family, now, reason"
+        ],
+        "refresh": [
+          335,
+          "self, params, now"
+        ],
+        "resolve": [
+          381,
+          "self, token"
+        ],
+        "page": [
+          397,
+          "self, row, binding, *, consent=False"
+        ],
+        "http": [
+          411,
+          "self, environ, start"
+        ]
+      },
+      "oauth_content_security_policy": [
+        456,
+        "form_action_redirect=None"
+      ],
+      "http_response": [
+        469,
+        "start, status, payload, *, html=False, location=None, cookie=None, allow='GET, POST', form_action_redirect=None"
+      ]
+    },
+    "open_finance.py": {
+      "SyncError": {
+        "__init__": [
+          22,
+          "self, code, status=409"
+        ]
+      },
+      "validated_period": [
+        33,
+        "start=None, end=None"
+      ],
+      "OpenFinanceService": {
+        "__init__": [
+          43,
+          "self, settings, clock=None, *, client_factory=None"
+        ],
+        "_time": [
+          52,
+          "self"
+        ],
+        "_write": [
+          56,
+          "self, c, *, check=lambda : None"
+        ],
+        "_db": [
+          60,
+          "self"
+        ],
+        "resolve_config": [
+          64,
+          "self, connection_id"
+        ],
+        "_binding": [
+          94,
+          "config"
+        ],
+        "_claim": [
+          97,
+          "self, c, config, actor, start, end, *, minimum_interval=0, check=lambda : None"
+        ],
+        "_guard": [
+          158,
+          "self, c, connection_id, run_id, token"
+        ],
+        "_touch": [
+          168,
+          "self, c, connection_id, run_id, token"
+        ],
+        "_accounts": [
+          171,
+          "self, c, config, run_id, token, accounts, *, in_transaction=False"
+        ],
+        "_category": [
+          185,
+          "c, config, record, stamp"
+        ],
+        "_page": [
+          201,
+          "self, c, config, run_id, token, account_id, records, *, in_transaction=False"
+        ],
+        "_finish": [
+          234,
+          "self, c, config, run_id, token, error=None, *, interrupted=False"
+        ],
+        "sync_one": [
+          252,
+          "self, connection_id, *, actor, start=None, end=None"
+        ],
+        "sync_all": [
+          292,
+          "self, *, actor, start=None, end=None"
+        ],
+        "connections": [
+          304,
+          "self, c"
+        ]
+      },
+      "paged": [
+        339,
+        "c, table, query"
+      ]
+    },
+    "open_finance_adjusted.py": {
+      "Filters": {
+        "from_query": [
+          37,
+          "cls, query"
+        ],
+        "matches": [
+          75,
+          "self, s, group=None, *, original=False, unknown=False"
+        ]
+      },
+      "Totals": {
+        "__init__": [
+          104,
+          "self"
+        ],
+        "add": [
+          109,
+          "self, fact"
+        ],
+        "public": [
+          115,
+          "self"
+        ]
+      },
+      "_hierarchy": [
+        142,
+        "facts"
+      ],
+      "_coverage": [
+        191,
+        "snapshot, filters"
+      ],
+      "report": [
+        205,
+        "snapshot, filters, overrides=None, *, include_detail=True"
+      ],
+      "_report": [
+        211,
+        "snapshot, filters, overrides, *, include_detail"
+      ],
+      "_cards": [
+        283,
+        "currencies, hierarchy, facts"
+      ],
+      "_facts_view": [
+        324,
+        "snapshot, filters"
+      ],
+      "_page_facts": [
+        357,
+        "facts, start, stop"
+      ],
+      "_traced": [
+        367,
+        "fact, snapshot"
+      ],
+      "query_report": [
+        378,
+        "db, settings, query, today"
+      ],
+      "financial_preview": [
+        385,
+        "db, settings, today, scope, plan, filters=None, deadline=None, *, token_only=False"
+      ]
+    },
+    "open_finance_adjusted_diagnostics.py": {
+      "_ratio": [
+        13,
+        "count, total"
+      ],
+      "_sum_by_reference": [
+        17,
+        "facts, references"
+      ],
+      "_scope": [
+        25,
+        "filters"
+      ],
+      "_payments": [
+        31,
+        "snapshot, scope, facts, links"
+      ],
+      "_bill_scope": [
+        85,
+        "bill, scope, linked"
+      ],
+      "_invoice_rows": [
+        98,
+        "snapshot, scope, clinic, by_bill"
+      ],
+      "_metrics": [
+        148,
+        "rows"
+      ],
+      "_dimensions": [
+        177,
+        "rows"
+      ],
+      "_bridge": [
+        192,
+        "gross_sources, visible, facts, issues, totals"
+      ],
+      "diagnose": [
+        237,
+        "snapshot, filters, clinic, links, visible, facts, issues, gross_sources, totals"
+      ]
+    },
+    "open_finance_adjusted_facts.py": {
+      "Fact": {
+        "public": [
+          29,
+          "self"
+        ]
+      },
+      "_group": [
+        44,
+        "source"
+      ],
+      "_classification_reason": [
+        54,
+        "source"
+      ],
+      "_quality": [
+        62,
+        "source"
+      ],
+      "_synthetic": [
+        80,
+        "bill, reason, category"
+      ],
+      "_append_disposition": [
+        87,
+        "out, source, amount, rule, reason=None, related=(), link=None, group=None"
+      ],
+      "_issue": [
+        92,
+        "issues, source, reason, **extra"
+      ],
+      "_card_date": [
+        96,
+        "source, snapshot, issues"
+      ],
+      "_card_value": [
+        112,
+        "source"
+      ],
+      "_card_principal": [
+        120,
+        "source"
+      ],
+      "_report_budget": [
+        124,
+        "snapshot, bill_totals, books, items, issues, diagnostics"
+      ],
+      "build": [
+        177,
+        "snapshot, overrides=None, *, diagnose=False"
+      ]
+    },
+    "open_finance_adjusted_sources.py": {
+      "currency_code": [
+        20,
+        "value"
+      ],
+      "objects": [
+        24,
+        "value"
+      ],
+      "decimal_text": [
+        28,
+        "value"
+      ],
+      "Source": {
+        "valid": [
+          61,
+          "self"
+        ],
+        "is_bank": [
+          67,
+          "self"
+        ],
+        "decision": [
+          70,
+          "self, value, facts"
+        ]
+      },
+      "_decision_fields": [
+        75,
+        "contract, category"
+      ],
+      "Bill": {},
+      "Snapshot": {
+        "guard": [
+          109,
+          "self"
+        ]
+      },
+      "_bounded": [
+        114,
+        "db, sql, params=()"
+      ],
+      "_official": [
+        121,
+        "db"
+      ],
+      "_provider": [
+        157,
+        "db, views, retain_facts"
+      ],
+      "load_snapshot": [
+        228,
+        "db, settings, today, deadline=None, *, retain_facts=()"
+      ]
+    },
+    "open_finance_analytics.py": {
+      "_parameters": [
+        23,
+        "query"
+      ],
+      "_amount": [
+        78,
+        "value"
+      ],
+      "_category": [
+        90,
+        "data, connection"
+      ],
+      "effective_category": [
+        100,
+        "decision, provider"
+      ],
+      "_available": [
+        112,
+        "checkpoint"
+      ],
+      "_covers": [
+        116,
+        "checkpoint, start, end"
+      ],
+      "_coverage_state": [
+        121,
+        "checkpoint, known, missing"
+      ],
+      "_unfiltered": [
+        129,
+        "q"
+      ],
+      "_comparison": [
+        133,
+        "records, accounts, q, product, start, end, observed=None"
+      ],
+      "_flow_component": [
+        160,
+        "bucket, nature"
+      ],
+      "_card_activity": [
+        168,
+        "bucket, nature, direction, amount, metadata, decision, status"
+      ],
+      "_sort_items": [
+        183,
+        "items, order"
+      ],
+      "analytics": [
+        195,
+        "c, settings, query, today=None"
+      ]
+    },
+    "open_finance_auto.py": {
+      "CoverageWorkers": {
+        "__init__": [
+          22,
+          "self, settings, *, send=transport, now=time.monotonic, clock=None"
+        ],
+        "start": [
+          32,
+          "self"
+        ],
+        "_start_eligible": [
+          40,
+          "self"
+        ],
+        "_monitor_registry": [
+          56,
+          "self"
+        ],
+        "_run_one": [
+          63,
+          "self, config, *, respect_schedule=False"
+        ],
+        "_loop": [
+          120,
+          "self, config"
+        ],
+        "stop": [
+          151,
+          "self"
+        ]
+      }
+    },
+    "open_finance_card_usage.py": {
+      "_object": [
+        21,
+        "value"
+      ],
+      "_local_binding": [
+        25,
+        "db, settings, legacy, cid, row"
+      ],
+      "_previous_error": [
+        44,
+        "db, cid, checkpoints, item_run"
+      ],
+      "_consent_state": [
+        69,
+        "db, cid, expected, audit, regulated, today"
+      ],
+      "_usage_scopes": [
+        119,
+        "db, settings, current, today"
+      ],
+      "_line": [
+        173,
+        "credit, currency"
+      ],
+      "_number": [
+        188,
+        "value"
+      ],
+      "_format": [
+        193,
+        "amount"
+      ],
+      "credit_usage": [
+        197,
+        "db, settings, accounts, current, views, values, parse_amount"
+      ],
+      "_totals": [
+        306,
+        "grouped, banks, cards, values, *, preserved=False"
+      ]
+    },
+    "open_finance_classification.py": {
+      "encode": [
+        40,
+        "value"
+      ],
+      "invalid": [
+        44,
+        "code='CLASSIFICATION_INVALID'"
+      ],
+      "string": [
+        48,
+        "value, limit, *, optional=False"
+      ],
+      "normalize": [
+        56,
+        "value"
+      ],
+      "money": [
+        62,
+        "value"
+      ],
+      "object_field": [
+        76,
+        "value"
+      ],
+      "connector_evidence": [
+        80,
+        "db, connection_ids"
+      ],
+      "participation": [
+        105,
+        "decision"
+      ],
+      "classification_contract": [
+        112,
+        "decision, facts"
+      ],
+      "result_definition": [
+        139,
+        "raw"
+      ],
+      "rule_definition": [
+        185,
+        "raw"
+      ],
+      "Facts": {
+        "from_row": [
+          241,
+          "cls, row, institution, product, category, connector=None"
+        ],
+        "from_observation": [
+          248,
+          "cls, key, data, institution, product, category, connector, sequence, observation, *, normalize_text=normalize"
+        ]
+      },
+      "matches": [
+        262,
+        "conditions, facts, normalized=None"
+      ],
+      "_native": [
+        292,
+        "id, name, nature, direction, pattern, *, review='CONFIRMED', **extra"
+      ],
+      "native_catalog": [
+        331,
+        ""
+      ],
+      "native": [
+        336,
+        "facts, normalize_text=normalize"
+      ],
+      "Classifier": {
+        "__init__": [
+          352,
+          "self, db, connection_ids, *, normalize_text=normalize, decode_decision=json.loads"
+        ],
+        "scope": [
+          379,
+          "self, connection_id"
+        ],
+        "classify": [
+          382,
+          "self, facts, provider_category"
+        ]
+      },
+      "custom_decision": [
+        414,
+        "id, revision, rule, facts=None"
+      ]
+    },
+    "open_finance_classification_admin.py": {
+      "_present_movement": [
+        37,
+        "db, key"
+      ],
+      "_movement": [
+        47,
+        "record, view, classifier"
+      ],
+      "_catalog_result": [
+        54,
+        "db, decision"
+      ],
+      "_manual_result": [
+        70,
+        "db, previous, decision, partial"
+      ],
+      "_impact": [
+        96,
+        "rows"
+      ],
+      "_scope": [
+        123,
+        "raw"
+      ],
+      "_required": [
+        134,
+        "body, fields, optional=()"
+      ],
+      "_identity": [
+        139,
+        "raw"
+      ],
+      "_revision": [
+        147,
+        "value, *, new=False"
+      ],
+      "_current_rule": [
+        153,
+        "db, id"
+      ],
+      "_scope_rule": [
+        161,
+        "db, settings, rule, history=False"
+      ],
+      "_append": [
+        174,
+        "db, key, action, stamp, actor, decision, previous, previous_json, *, effective=None, batch=None, reverses=None, manual_batch=None"
+      ],
+      "_last": [
+        186,
+        "db, key"
+      ],
+      "_category_key": [
+        192,
+        "data, cid"
+      ],
+      "ClassificationAdmin": {
+        "__init__": [
+          198,
+          "self, service"
+        ],
+        "dispatch": [
+          201,
+          "self, action, body, query, actor"
+        ],
+        "catalog": [
+          251,
+          "self, db"
+        ],
+        "contract_catalog": [
+          261,
+          "self, db"
+        ],
+        "subcategory": [
+          270,
+          "self, db, body"
+        ],
+        "seed": [
+          283,
+          "self, db, body, actor, stamp"
+        ],
+        "save_rule": [
+          312,
+          "self, db, body, actor, stamp, *, seed=False"
+        ],
+        "manual": [
+          358,
+          "self, db, body, actor, stamp"
+        ],
+        "batch_plan": [
+          378,
+          "self, db, body"
+        ],
+        "_batch_adjusted": [
+          420,
+          "self, db, projection, plan, deadline=None, *, token_only=False"
+        ],
+        "batch_apply": [
+          429,
+          "self, db, body, actor, stamp"
+        ],
+        "_plan": [
+          460,
+          "self, db, body"
+        ],
+        "preview": [
+          552,
+          "self, db, body"
+        ],
+        "_adjusted": [
+          556,
+          "self, db, request, plan, projection, deadline=None, *, token_only=False"
+        ],
+        "_financial_digest": [
+          565,
+          "digest, adjusted"
+        ],
+        "apply": [
+          568,
+          "self, db, body, actor, stamp"
+        ],
+        "undo": [
+          605,
+          "self, db, body, actor, stamp"
+        ],
+        "audit": [
+          630,
+          "self, db, before"
+        ]
+      },
+      "dispatch": [
+        654,
+        "app, operation, identity, body, query"
+      ]
+    },
+    "open_finance_coverage.py": {
+      "_batch": [
+        14,
+        "service, c, config, run_id, token, batch, *, in_transaction=False"
+      ],
+      "sync_full": [
+        63,
+        "service, connection_id, *, actor"
+      ],
+      "sync_full_automatic": [
+        69,
+        "service, connection_id, *, check, minimum_interval=0"
+      ],
+      "sync_domain": [
+        74,
+        "service, connection_id, *, actor, mode='FULL'"
+      ],
+      "_sync_full": [
+        80,
+        "service, connection_id, *, actor, check=lambda : None, minimum_interval=0, mode='FULL'"
+      ],
+      "query": [
+        164,
+        "c, settings, values, *, manage_transaction=True"
+      ],
+      "coverage_status": [
+        228,
+        "c, settings=None"
+      ]
+    },
+    "open_finance_dashboard.py": {
+      "_projection_rows": [
+        15,
+        "rows, values"
+      ],
+      "movements": [
+        27,
+        "items, values, coverage_state"
+      ],
+      "investment_income": [
+        62,
+        "items, foreign, values, overlap, q"
+      ],
+      "dashboard": [
+        121,
+        "db, settings, q, today, views, current, records, accounts, checkpoints, items, parse_amount, bank_coverage"
+      ]
+    },
+    "open_finance_diagnostics.py": {
+      "_choice": [
+        27,
+        "value, choices, fallback"
+      ],
+      "_context": [
+        31,
+        "values"
+      ],
+      "annotate": [
+        43,
+        "error, *, resource='other', operation='OTHER_OPERATION', stage='UNKNOWN', category='OTHER_CONDITION', http_status=None"
+      ],
+      "scope_category": [
+        54,
+        "row, field='itemId'"
+      ],
+      "describe_resource": [
+        61,
+        "resource"
+      ],
+      "describe_path": [
+        66,
+        "path"
+      ],
+      "emit": [
+        85,
+        "institution, run_id, error"
+      ]
+    },
+    "open_finance_domain.py": {
+      "decimal_text": [
+        66,
+        "value"
+      ],
+      "_currency": [
+        77,
+        "data, default=None"
+      ],
+      "field": [
+        83,
+        "key, spec, value, present, currency, depth=0"
+      ],
+      "_origin": [
+        120,
+        "c, row, history"
+      ],
+      "_context_at_origin": [
+        129,
+        "c, connection, resource, external, run_id"
+      ],
+      "_freshness": [
+        138,
+        "item, resource, kind"
+      ],
+      "_card_positions": [
+        151,
+        "c, settings, result, values"
+      ],
+      "query_domain": [
+        172,
+        "c, settings, values"
+      ],
+      "consent_diagnostics": [
+        259,
+        "c, settings"
+      ],
+      "query_relations": [
+        273,
+        "c, settings, values"
+      ],
+      "openapi_paths": [
+        300,
+        ""
+      ]
+    },
+    "open_finance_http.py": {
+      "RegistryRateLimiter": {
+        "__init__": [
+          23,
+          "self, *, now=monotonic, provider_limit=8, local_limit=32"
+        ],
+        "admit": [
+          29,
+          "self, operation"
+        ]
+      },
+      "request": [
+        97,
+        "e, *, limit=1000000, query_limit=20"
+      ],
+      "dispatch": [
+        125,
+        "app, operation, identity, body, query, *, request_id=None"
+      ],
+      "_connection_id": [
+        211,
+        "value"
+      ],
+      "_dispatch_raw": [
+        215,
+        "app, operation, identity, body, query, request_id"
+      ],
+      "openapi_paths": [
+        360,
+        ""
+      ]
+    },
+    "open_finance_insights.py": {
+      "economic_evidence": [
+        27,
+        "decision, facts, original, translated, status, amount"
+      ],
+      "classified_bucket": [
+        45,
+        "item"
+      ],
+      "_amount_text": [
+        63,
+        "value"
+      ],
+      "_totals": [
+        67,
+        "values"
+      ],
+      "_percent": [
+        71,
+        "used, limit"
+      ],
+      "classification_center": [
+        77,
+        "items, group_by='pattern', order='count'"
+      ],
+      "banking_insights": [
+        114,
+        "items, bank"
+      ],
+      "_income_months": [
+        209,
+        "events"
+      ],
+      "masked_card_text": [
+        217,
+        "value"
+      ],
+      "card_insights": [
+        222,
+        "accounts, current, views, currency, parse_amount, today"
+      ]
+    },
+    "open_finance_output_privacy.py": {
+      "public_payload": [
+        10,
+        "payload, settings, *, db=None"
+      ]
+    },
+    "open_finance_portfolio.py": {
+      "capture_snapshot": [
+        12,
+        "db, connection, run, parse_amount, *, collected_at=None"
+      ],
+      "window_start": [
+        58,
+        "today, window"
+      ],
+      "portfolio_history": [
+        66,
+        "db, current, currency, today, window, *, available=None, selection=None, labels=None, positions=None"
+      ]
+    },
+    "open_finance_presentation.py": {
+      "personal": [
+        12,
+        "config"
+      ],
+      "presentation": [
+        16,
+        "c, config, run"
+      ],
+      "present_run": [
+        46,
+        "c, config, run"
+      ],
+      "present_payload": [
+        51,
+        "c, settings, payload, operation"
+      ],
+      "presentation_schema": [
+        80,
+        ""
+      ]
+    },
+    "open_finance_query.py": {
+      "fail": [
+        33,
+        "code, status=422"
+      ],
+      "text": [
+        37,
+        "value, limit, *, identifier=False"
+      ],
+      "query_identifier": [
+        44,
+        "value, limit"
+      ],
+      "civil": [
+        50,
+        "value"
+      ],
+      "search_ready": [
+        64,
+        ""
+      ],
+      "search_key": [
+        72,
+        "value, *, term=False"
+      ],
+      "parse": [
+        85,
+        "query"
+      ],
+      "read_view": [
+        128,
+        "c, *, seconds=None"
+      ],
+      "capture": [
+        144,
+        "c, deadline"
+      ],
+      "direction": [
+        154,
+        "tx, connection, account"
+      ],
+      "origin": [
+        194,
+        "tx, revisions, runs, evidence"
+      ],
+      "indices": [
+        207,
+        "data"
+      ],
+      "catalogs": [
+        239,
+        "c, configs"
+      ],
+      "query_transactions": [
+        257,
+        "c, query, configs, *, origin_evidence=False"
+      ]
+    },
+    "open_finance_reconciliation.py": {
+      "invalid": [
+        22,
+        "code='PROJECTION_INVALID', status=422"
+      ],
+      "fields": [
+        26,
+        "body, required, optional=()"
+      ],
+      "reference": [
+        31,
+        "raw"
+      ],
+      "amount_text": [
+        43,
+        "raw, *, zero=False"
+      ],
+      "definition": [
+        52,
+        "body"
+      ],
+      "Allocations": {
+        "__init__": [
+          83,
+          "self"
+        ],
+        "accept": [
+          88,
+          "self, snapshot, item"
+        ],
+        "_available": [
+          145,
+          "self, ref, capacity, amount, kind"
+        ]
+      },
+      "accepted_links": [
+        149,
+        "snapshot"
+      ],
+      "_evidence_key": [
+        163,
+        "snapshot, ref"
+      ],
+      "snapshot_token": [
+        172,
+        "snapshot, refs=None"
+      ],
+      "_preview": [
+        185,
+        "snapshot, item"
+      ],
+      "_candidates": [
+        202,
+        "snapshot, body"
+      ],
+      "_history": [
+        222,
+        "db, query"
+      ],
+      "_commit": [
+        235,
+        "db, snapshot, body, who, stamp"
+      ],
+      "_reverse": [
+        269,
+        "db, body, who, stamp"
+      ],
+      "dispatch": [
+        293,
+        "app, op, identity, body, query"
+      ]
+    },
+    "open_finance_recovery.py": {
+      "fail": [
+        19,
+        "code, status=409"
+      ],
+      "encoded": [
+        21,
+        "value"
+      ],
+      "fingerprint": [
+        25,
+        "c, key, scope"
+      ],
+      "sql_guard": [
+        44,
+        "action, a, b, db, origin"
+      ],
+      "SantanderBindingRecovery": {
+        "__init__": [
+          56,
+          "self, settings, *, now=time.monotonic"
+        ],
+        "config": [
+          61,
+          "self"
+        ],
+        "config_mac": [
+          70,
+          "self, key"
+        ],
+        "connection": [
+          75,
+          "self, write=False"
+        ],
+        "bindings": [
+          96,
+          "self, c"
+        ],
+        "inspect_db": [
+          106,
+          "self, c"
+        ],
+        "audit_path": [
+          129,
+          "self, operation_id"
+        ],
+        "check_private": [
+          133,
+          "self, path, directory=False"
+        ],
+        "load": [
+          140,
+          "self, operation_id"
+        ],
+        "sync_directory": [
+          153,
+          "path"
+        ],
+        "save": [
+          161,
+          "self, record, phase"
+        ],
+        "records": [
+          179,
+          "self"
+        ],
+        "pending_receipts": [
+          197,
+          "receipts"
+        ],
+        "finalize_receipt": [
+          200,
+          "self, c, record"
+        ],
+        "reconcile": [
+          210,
+          "self, c, record"
+        ],
+        "inspect": [
+          222,
+          "self"
+        ],
+        "prepare": [
+          233,
+          "self, actor, action, backup_confirmed, operation_id=None"
+        ],
+        "execute": [
+          250,
+          "self, actor, nonce, confirmation, backup_confirmed"
+        ]
+      }
+    },
+    "open_finance_recovery_checks.py": {
+      "Blocked": {},
+      "require": [
+        11,
+        "ok, code"
+      ],
+      "authorizer": [
+        14,
+        "action, a, b, db, origin"
+      ],
+      "_classification_schema": [
+        30,
+        "version"
+      ],
+      "schema_check": [
+        44,
+        "c, expected, *, registry=False"
+      ],
+      "dependencies": [
+        97,
+        "c, bank"
+      ]
+    },
+    "open_finance_registry.py": {
+      "ConnectionView": {},
+      "legacy_auto_sync": [
+        35,
+        "db, connection_id, binding, default"
+      ],
+      "connection_views": [
+        46,
+        "db, settings"
+      ],
+      "load_keyring": [
+        84,
+        "path"
+      ],
+      "managed_connection": [
+        112,
+        "db, connection_id, registry_revision, protector, *, lifecycle='ACTIVE'"
+      ]
+    },
+    "open_finance_registry_admin.py": {
+      "_event": [
+        19,
+        "db, connection_id, operation, previous, resulting, revision, stamp, *, binding=None"
+      ],
+      "_registered_row": [
+        31,
+        "db, connection_id, revision, states"
+      ],
+      "RegistryAdmin": {
+        "__init__": [
+          46,
+          "self, service, *, keyring_loader=load_keyring"
+        ],
+        "_keyring": [
+          50,
+          "self"
+        ],
+        "_owner": [
+          57,
+          "actor"
+        ],
+        "_dependency_report": [
+          61,
+          "self, db, connection_id"
+        ],
+        "_idle": [
+          76,
+          "db, connection_id, row"
+        ],
+        "_deletion_report": [
+          84,
+          "self, db, connection_id, revision"
+        ],
+        "inspect_deletion": [
+          103,
+          "self, connection_id, *, actor, revision"
+        ],
+        "delete": [
+          114,
+          "self, connection_id, *, actor, revision, backup_confirmed, confirmation"
+        ],
+        "connection_details": [
+          144,
+          "self, connection_id, *, actor, revision"
+        ],
+        "connector_catalog": [
+          165,
+          "self, connection_id, *, actor, revision"
+        ],
+        "inspect_archive": [
+          203,
+          "self, connection_id, *, actor, revision"
+        ],
+        "set_auto_sync": [
+          218,
+          "self, connection_id, *, actor, revision, enabled, confirmed"
+        ],
+        "archive": [
+          278,
+          "self, connection_id, *, actor, revision, confirmed"
+        ],
+        "disable": [
+          282,
+          "self, connection_id, *, actor, revision, confirmed"
+        ],
+        "rename": [
+          285,
+          "self, connection_id, *, actor, revision, label"
+        ],
+        "_update_registry": [
+          293,
+          "self, connection_id, actor, revision, confirmed, operation, target, states, *, label=None"
+        ],
+        "_check_replacement": [
+          321,
+          "self, db, predecessor, *, successor=None"
+        ],
+        "create_draft": [
+          346,
+          "self, *, actor, label, environment, client_id, client_secret, item_id, replaces_id=None"
+        ],
+        "_configuration_for_validation": [
+          394,
+          "self, connection_id, revision, states"
+        ],
+        "validate_connection": [
+          415,
+          "self, connection_id, *, actor, revision, confirmed"
+        ],
+        "validate_and_activate": [
+          448,
+          "self, connection_id, *, actor, revision, confirmed, connector_id=None"
+        ],
+        "_validate_item": [
+          487,
+          "self, config"
+        ],
+        "_rotation_context": [
+          503,
+          "self, db, connection_id, revision"
+        ],
+        "rotate_credentials": [
+          517,
+          "self, connection_id, *, actor, revision, confirmed, client_id, client_secret"
+        ]
+      }
+    },
+    "open_finance_relations.py": {
+      "_transaction": [
+        7,
+        "c"
+      ],
+      "begin_collection": [
+        11,
+        "c, connection, resource, parent, run_id, stamp, *, reset_coverage=True"
+      ],
+      "record_batch": [
+        26,
+        "c, connection, batch, run_id, stamp"
+      ],
+      "fail_collection": [
+        50,
+        "c, connection, resource, parent, run_id, error, stamp, interrupted=False"
+      ],
+      "reconcile_bill_links": [
+        58,
+        "c, connection, run_id, stamp, parent=None"
+      ],
+      "audit_mode": [
+        93,
+        "c, connection, run_id, mode, stamp"
+      ]
+    },
+    "open_finance_schedule.py": {
+      "preferences": [
+        14,
+        "db, settings"
+      ],
+      "supervisor_allows": [
+        19,
+        "settings, connection"
+      ],
+      "allowed": [
+        23,
+        "settings, connection"
+      ],
+      "policy_reason": [
+        27,
+        "settings, connection, enabled"
+      ],
+      "_datetime": [
+        43,
+        "value"
+      ],
+      "_iso": [
+        53,
+        "value"
+      ],
+      "run_state": [
+        57,
+        "db, connection, interval, now"
+      ],
+      "claim_delay": [
+        75,
+        "db, connection, interval, now"
+      ],
+      "legacy_binding_mismatches": [
+        81,
+        "db, settings"
+      ],
+      "report": [
+        90,
+        "db, settings, now"
+      ],
+      "save": [
+        124,
+        "service, body"
+      ]
+    },
+    "open_finance_wealth.py": {
+      "parameters": [
+        22,
+        "query"
+      ],
+      "_execute": [
+        55,
+        "db, sql, args=()"
+      ],
+      "_format": [
+        62,
+        "value"
+      ],
+      "_market": [
+        66,
+        "country"
+      ],
+      "_pluggy": [
+        70,
+        "db, settings, include_history, *, records=None, views=None"
+      ],
+      "_snaptrade": [
+        100,
+        "db, include_history, settings, activities=False"
+      ],
+      "_scope": [
+        134,
+        "row, q"
+      ],
+      "_summary": [
+        142,
+        "db, rows, balances, accounts, target, fx, today, overlap, scope, quality"
+      ],
+      "_page": [
+        187,
+        "rows, q"
+      ],
+      "classify_activity": [
+        197,
+        "service, body"
+      ],
+      "_activity_view": [
+        220,
+        "db, q, account_index, positions, fx, *, all_income=False, asset_classifier=None"
+      ],
+      "_history": [
+        280,
+        "db, q, accounts, current, fx, today, has_overlap"
+      ],
+      "_history_by_collection": [
+        358,
+        "runs, expected, target, fx, start, end, today"
+      ],
+      "report": [
+        392,
+        "db, settings, query, today"
+      ]
+    },
+    "open_finance_write.py": {
+      "_WriterQueue": {
+        "__init__": [
+          19,
+          "self"
+        ],
+        "turn": [
+          25,
+          "self, timeout_ms, check"
+        ]
+      },
+      "_queue_for": [
+        56,
+        "path"
+      ],
+      "staging_transaction": [
+        67,
+        "connection, path, *, timeout_ms, check=lambda : None"
+      ]
+    }
+  }
+}

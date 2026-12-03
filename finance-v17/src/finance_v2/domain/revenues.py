@@ -101,9 +101,14 @@ def cancel_revenue_idempotent(connection, revenue_id, *, actor, correlation_id, 
 
 
 def receive_revenue_idempotent(connection, revenue_id, *, received_on, account_id,
-                               actor, correlation_id, clock, client_id, idempotency_key):
+                               actor, correlation_id, clock, client_id, idempotency_key, precondition=None, snapshot_digest=None):
     payload = {"revenue_id": revenue_id, "received_on": received_on.isoformat(), "account_id": account_id, "correlation_id": correlation_id}
+    if snapshot_digest is not None:
+        payload['snapshot_digest'] = snapshot_digest
+
     def effect():
+        if precondition is not None:
+            precondition(connection)
         revenue = require_row(connection, "SELECT * FROM revenues WHERE id=?", (revenue_id,), "revenue")
         if revenue["lifecycle_state"] != "ACTIVE" or _active_receipt(connection, revenue_id):
             raise InvalidState("revenue cannot be received")
@@ -119,9 +124,14 @@ def receive_revenue_idempotent(connection, revenue_id, *, received_on, account_i
 
 
 def reverse_revenue_receipt_idempotent(connection, receipt_id, *, reversed_on, reason,
-                                       actor, correlation_id, clock, client_id, idempotency_key):
+                                       actor, correlation_id, clock, client_id, idempotency_key, precondition=None, snapshot_digest=None):
     payload = {"receipt_id": receipt_id, "reversed_on": reversed_on.isoformat(), "reason": reason, "correlation_id": correlation_id}
+    if snapshot_digest is not None:
+        payload['snapshot_digest'] = snapshot_digest
+
     def effect():
+        if precondition is not None:
+            precondition(connection)
         receipt = require_row(connection, "SELECT * FROM revenue_receipts WHERE id=?", (receipt_id,), "revenue receipt")
         if receipt["reversed_at"] or not reason.strip() or reversed_on < date.fromisoformat(receipt["received_on"]):
             raise InvalidState("receipt cannot be reversed")

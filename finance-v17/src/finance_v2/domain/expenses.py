@@ -166,9 +166,14 @@ def reactivate_expense(connection: sqlite3.Connection, expense_id: int, actor: s
         audit_event(connection, "EXPENSE", expense_id, "REACTIVATE", actor, correlation_id, clock)
 
 
-def pay_expense(connection: sqlite3.Connection, *, expense_id: int, paid_on: date, payment_method: str, account_id: int | None, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str) -> tuple[int, bool]:
+def pay_expense(connection: sqlite3.Connection, *, expense_id: int, paid_on: date, payment_method: str, account_id: int | None, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str, precondition=None, snapshot_digest=None) -> tuple[int, bool]:
     payload = {"expense_id": expense_id, "paid_on": paid_on.isoformat(), "payment_method": payment_method, "account_id": account_id}
+    if snapshot_digest is not None:
+        payload['snapshot_digest'] = snapshot_digest
+
     def effect():
+        if precondition is not None:
+            precondition(connection)
         expense = require_row(connection, "SELECT * FROM expenses WHERE id=?", (expense_id,), "expense")
         if expense["lifecycle_state"] != "ACTIVE" or expense["planned_payment_method"] == "CREDIT_CARD":
             raise InvalidState("expense cannot be paid directly")
@@ -193,9 +198,14 @@ def pay_expense(connection: sqlite3.Connection, *, expense_id: int, paid_on: dat
     return int(response.get("payment_id", response.get("resource_id"))), replayed
 
 
-def reverse_expense_payment(connection: sqlite3.Connection, *, payment_id: int, reversed_on: date, reason: str, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str, new_due_date: date | None = None) -> tuple[int, bool]:
+def reverse_expense_payment(connection: sqlite3.Connection, *, payment_id: int, reversed_on: date, reason: str, actor: str, correlation_id: str, clock: Clock, client_id: str, idempotency_key: str, new_due_date: date | None = None, precondition=None, snapshot_digest=None) -> tuple[int, bool]:
     payload = {"payment_id": payment_id, "reversed_on": reversed_on.isoformat(), "reason": reason, "new_due_date": new_due_date.isoformat() if new_due_date else None}
+    if snapshot_digest is not None:
+        payload['snapshot_digest'] = snapshot_digest
+
     def effect():
+        if precondition is not None:
+            precondition(connection)
         payment = require_row(connection, "SELECT * FROM expense_payments WHERE id=?", (payment_id,), "expense payment")
         if payment["reversed_at"] is not None:
             raise Conflict("payment already reversed")
