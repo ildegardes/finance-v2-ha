@@ -203,7 +203,7 @@ class ClassificationAdmin:
             invalid()
         if action in ('catalog','audit','preview','batch_preview','financial_preview'):
             from .open_finance_adjusted_sources import PROJECTION_SECONDS
-            seconds = PROJECTION_SECONDS if action=='financial_preview' else None
+            seconds = PROJECTION_SECONDS if action=='financial_preview' or action=='batch_preview' and 'projection' in body else None
             with closing(self.service._db()) as db, read_view(db,seconds=seconds) as deadline:
                 if action=='catalog':
                     _required(body,())
@@ -221,7 +221,15 @@ class ClassificationAdmin:
                     adjusted = self._adjusted(db,request,plan,body.get('projection'),deadline)
                     return {'direct':direct,'adjusted':adjusted,
                             'financial_digest':self._financial_digest(direct['digest'],adjusted)}
-                return self.batch_plan(db,body)[0] if action=='batch_preview' else self.preview(db,body)
+                if action=='batch_preview':
+                    _required(body,('selection','decision'),('projection','replace'))
+                    direct,plan = self.batch_plan(db,{key:body[key] for key in ('selection','decision','replace') if key in body})
+                    if 'projection' not in body:
+                        return direct
+                    adjusted = self._batch_adjusted(db,body['projection'],plan,deadline)
+                    return {**direct,'adjusted':adjusted,
+                            'financial_digest':self._financial_digest(direct['digest'],adjusted)}
+                return self.preview(db,body)
         with closing(self.service._db()) as db, self.service._write(db):
             _, stamp = self.service._time()
             if action=='rule':
@@ -368,7 +376,9 @@ class ClassificationAdmin:
         return {'event':_append(db,key,'MANUAL',stamp,actor,decision,previous,raw,effective=encode(estimate))}
 
     def batch_plan(self,db,body):
-        _required(body,('selection','decision'))
+        _required(body,('selection','decision'),('replace',))
+        if type(body.get('replace',False)) is not bool:
+            invalid()
         selection = body['selection']
         if not isinstance(selection,list) or not 1<=len(selection)<=100:
             invalid()
@@ -389,11 +399,11 @@ class ClassificationAdmin:
             record, view = _present_movement(db,key), views.get(key[0])
             if record is None or view is None:
                 raise SyncError('RESOURCE_NOT_FOUND',404)
-            previous, raw = classifier.overrides.get(key,(None,None))
+            previous, raw = _last(db,key)
             if event!=previous:
                 raise SyncError('CLASSIFICATION_STALE',409)
             facts, before = _movement(record,view,classifier)
-            after = _manual_result(db,before,body['decision'],True)
+            after = _manual_result(db,before,body['decision'],not body.get('replace',False))
             signature.update(encode([key,record['payload_hash'],previous,before,after]).encode())
             state = 'unchanged' if raw==encode(after) else 'apply'
             if state=='apply':
@@ -407,13 +417,27 @@ class ClassificationAdmin:
                 'start':min(dates,default=None),'end':max(dates,default=None),
                 'items':items,'impact':_impact(impact)},plan
 
+    def _batch_adjusted(self,db,projection,plan,deadline=None,*,token_only=False):
+        from .open_finance_adjusted import Filters
+        if not isinstance(projection,dict) or projection.keys() & {'view','snapshot','diagnostics','page','page_size','disposition'}:
+            invalid()
+        filters = Filters.from_query({key:[value] for key,value in projection.items()})
+        scope = {'start':filters.start,'end':filters.end,'history':filters.history,
+                 'currency':filters.conditions['currency']}
+        return self._adjusted(db,{'scope':scope},plan,projection,deadline,token_only=token_only)
+
     def batch_apply(self,db,body,actor,stamp):
-        _required(body,('selection','decision','confirmed','digest'))
+        _required(body,('selection','decision','confirmed','digest'),('projection','financial_digest','replace'))
+        if ('projection' in body)!=('financial_digest' in body):
+            invalid()
+        if 'financial_digest' in body:
+            string(body['financial_digest'],64)
         if body['confirmed'] is not True:
             invalid('CLASSIFICATION_CONFIRMATION_REQUIRED')
         digest = string(body['digest'],64)
-        request = {key:body[key] for key in ('selection','decision')}
-        encoded = encode(request)
+        request = {key:body[key] for key in ('selection','decision','replace') if key in body}
+        stored = {**request,**{key:body[key] for key in ('projection','financial_digest') if key in body}}
+        encoded = encode(stored)
         existing = db.execute('SELECT * FROM of_classification_manual_batches WHERE preview_digest=?',(digest,)).fetchone()
         if existing:
             if existing['request_json']!=encoded:
@@ -422,6 +446,10 @@ class ClassificationAdmin:
         preview, plan = self.batch_plan(db,request)
         if preview['digest']!=digest:
             raise SyncError('CLASSIFICATION_STALE',409)
+        if 'financial_digest' in body:
+            adjusted = self._batch_adjusted(db,body['projection'],plan,token_only=True)
+            if body['financial_digest']!=self._financial_digest(digest,adjusted):
+                raise SyncError('CLASSIFICATION_STALE',409)
         batch = uuid4().hex
         db.execute('INSERT INTO of_classification_manual_batches VALUES (?,?,?,?,?,?)',
                    (batch,digest,encoded,len(plan),stamp,actor))
@@ -493,7 +521,8 @@ class ClassificationAdmin:
             proposal = custom_decision(id,revision,rule,facts)
             encoded_target = encode(proposal)
             classification = classifier.classify(facts,category)
-            previous, raw = classifier.overrides.get(facts.key,(None,None))
+            previous, stored = classifier.overrides.get(facts.key,(None,None))
+            raw = _last(db,facts.key)[1] if stored is not None and classification['origin']!='MANUAL' else None
             counts['matched']+=1
             categories[classification['category'] or data.get('category') or 'Sem categoria']+=1
             natures[classification['nature']]+=1

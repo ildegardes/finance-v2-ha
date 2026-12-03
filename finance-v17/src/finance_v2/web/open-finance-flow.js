@@ -121,6 +121,10 @@ export function mountAnalyticsFlow({host,api,esc,catalog,navigation,state,onRefr
         label.append(input,' Selecionar');
         edit.before(label);
         classification.bindSelection(input,tx);
+        const quick=document.createElement('button');
+        quick.className='quiet';quick.type='button';quick.textContent='Ações rápidas';
+        quick.onclick=()=>classification.quick(tx);
+        edit.before(quick);
       }
       grouped.get(key).append(article);
     }

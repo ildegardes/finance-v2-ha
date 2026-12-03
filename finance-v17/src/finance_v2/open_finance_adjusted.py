@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
-from decimal import localcontext
+from decimal import Decimal, localcontext
 from heapq import nlargest
 import json
 import re
@@ -17,7 +17,7 @@ EFFECTIVE = ('salary','other_income','proceeds')
 GROUPS = (*EFFECTIVE,'withdrawals','capital_returns','consumption','contributions','adjustment_incoming',
           'adjustment_outgoing','pending_incoming','pending_outgoing')
 PARAMS = {'start','end','currency','connection_id','institution','account_id','card_id','category_id','category',
-          'subcategory_id','subcategory','nature','ticker','group','history','page','page_size','disposition','diagnostics'}
+          'subcategory_id','subcategory','nature','ticker','group','history','page','page_size','disposition','diagnostics','view','snapshot','direction'}
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,8 @@ class Filters:
     page_size: int
     disposition: str
     diagnostics: bool
+    view: str = "full"
+    expected_snapshot: str | None = None
 
     @classmethod
     def from_query(cls,query):
@@ -47,6 +49,12 @@ class Filters:
         history = filters.pop('history','0')
         disposition = filters.pop('disposition','all')
         diagnostics = filters.pop('diagnostics','0')
+        view = filters.pop('view','full')
+        expected = filters.pop('snapshot',None)
+        if (view not in ('full','cards','facts') or diagnostics=='1' and view=='facts'
+            or expected is not None and (view!='facts' or not re.fullmatch(r'[0-9a-f]{64}',expected))
+            or 'direction' in filters and filters['direction'] not in ('incoming','outgoing')):
+            invalid()
         if diagnostics not in ('0','1'):
             invalid()
         if history not in ('0','1') or disposition not in ('all','included','excluded','suppressed'):
@@ -62,7 +70,7 @@ class Filters:
                 invalid('INVALID_FILTER_COMBINATION')
         if 'nature' in filters and filters['nature'] not in NATURES or 'group' in filters and filters['group'] not in GROUPS:
             invalid()
-        return cls(start,end,filters,history=='1',int(page),int(size),disposition,diagnostics=='1')
+        return cls(start,end,filters,history=='1',int(page),int(size),disposition,diagnostics=='1',view,expected)
 
     def matches(self,s,group=None,*,original=False,unknown=False):
         if s.historical and not self.history:
@@ -201,6 +209,8 @@ def report(snapshot,filters,overrides=None,*,include_detail=True):
 
 
 def _report(snapshot,filters,overrides,*,include_detail):
+    if include_detail and filters.view=='facts':
+        return _facts_view(snapshot,filters)
     detail = include_detail and filters.diagnostics
     facts,issues,stale,clinic,links = build(snapshot,overrides,diagnose=detail)
     visible = [fact for fact in facts if fact.source.date<=snapshot.today and filters.matches(fact.source,fact.group)]
@@ -256,7 +266,9 @@ def _report(snapshot,filters,overrides,*,include_detail):
                            for (currency,month),data in sorted(monthly.items())],
                    total=len(matching),page=filters.page,page_size=filters.page_size,
                    has_more=stop<len(matching),
-                   items=[_traced(fact,snapshot) for fact in _page_facts(matching,start,stop)])
+                   items=[] if filters.view=='cards' else [_traced(fact,snapshot) for fact in _page_facts(matching,start,stop)])
+        if filters.view=='cards':
+            out['cards'] = _cards(result,out['hierarchy'],visible)
         out['quality'].update(items=[{'sources':[list(s.ref)],'source_date':s.original_date,'date':s.date,
                                     'amount':decimal_text(s.amount),'currency':s.currency,'reason':reason,**extra}
                                    for s,reason,extra in selected_issues[:100]],
@@ -266,6 +278,80 @@ def _report(snapshot,filters,overrides,*,include_detail):
         out['diagnostics'] = diagnose(snapshot,filters,clinic,links,visible,facts,issues,gross_sources,result)
     snapshot.guard()
     return out
+
+
+def _cards(currencies,hierarchy,facts):
+    by_group = Counter()
+    excluded = defaultdict(lambda:[ZERO,0])
+    for fact in facts:
+        source = fact.source
+        if fact.disposition=='included':
+            by_group[(source.currency,source.direction,fact.group)] += 1
+        elif fact.disposition=='excluded':
+            bucket = excluded[(source.currency,source.direction)]
+            bucket[0] += fact.amount
+            bucket[1] += 1
+    def rate(amount,denominator,totals):
+        base = Decimal(totals[denominator])
+        return decimal_text(Decimal(amount)/base) if base>ZERO else None
+    for collection in ('categories','items'):
+        for node in hierarchy[collection]:
+            group,direction = node['group'],node['direction']
+            denominator = ('effective_income' if group in EFFECTIVE else
+                           'net_consumption' if group=='consumption' else 'adjusted_'+direction)
+            node['denominator'] = denominator
+            node['ratio'] = rate(node['amount'],denominator,currencies[node['currency']])
+            node['drilldown']['direction'] = node['direction']
+    incoming = (*EFFECTIVE,'withdrawals','capital_returns','adjustment_incoming','pending_incoming')
+    outgoing = ('consumption','contributions','adjustment_outgoing','pending_outgoing')
+    cards = []
+    for currency,totals in currencies.items():
+        for direction,groups in (('incoming',incoming),('outgoing',outgoing)):
+            total_key = 'adjusted_'+direction
+            ignored,ignored_count = excluded[(currency,direction)]
+            rows = []
+            for group in groups:
+                denominator = 'effective_income' if group in EFFECTIVE else total_key
+                amount = totals['by_group'][group]
+                rows.append({'group':group,'amount':amount,'count':by_group[(currency,direction,group)],
+                             'denominator':denominator,'ratio':rate(amount,denominator,totals)})
+            cards.append({'currency':currency,'direction':direction,'total':totals[total_key],
+                          'effective_income':totals['effective_income'] if direction=='incoming' else None,
+                          'groups':rows,'excluded_amount':decimal_text(ignored),'excluded_count':ignored_count})
+    return cards
+
+
+def _facts_view(snapshot,filters):
+    token = snapshot_token(snapshot)
+    if filters.expected_snapshot is not None and token!=filters.expected_snapshot:
+        invalid('PROJECTION_STALE',409)
+    facts,*_ = build(snapshot)
+    matching = [fact for fact in facts if fact.source.date<=snapshot.today
+                and (filters.disposition=='all' or fact.disposition==filters.disposition)
+                and filters.matches(fact.source,fact.group)]
+    amounts = defaultdict(lambda:ZERO)
+    for item in matching:
+        amounts[item.source.currency] += item.amount
+    start = (filters.page-1)*filters.page_size
+    stop = start+filters.page_size
+    output = {'contract':'FINANCE-ADJUSTED/1','basis':'APPROPRIATION','snapshot':token,
+              'totals':{currency:decimal_text(amount) for currency,amount in sorted(amounts.items())},
+              'total':len(matching),'page':filters.page,'page_size':filters.page_size,
+              'has_more':stop<len(matching),'items':[]}
+    for fact in _page_facts(matching,start,stop):
+        item = _traced(fact,snapshot)
+        source = snapshot.sources.get(fact.source.ref)
+        if source is not None and source.ref[0]=='OF_TRANSACTION' and not source.historical:
+            item['movement'] = {'connection_id':source.connection,'account_id':source.account,
+                                'external_id':source.ref[3],'institution':source.institution,
+                                'product':source.classification['product'],'direction':source.direction,
+                                'description':source.description,'date':source.original_date,
+                                'amount':decimal_text(source.amount),'currency':source.currency,
+                                'classification':source.classification,
+                                'classification_contract':source.classification}
+        output['items'].append(item)
+    snapshot.guard()
+    return output
 
 
 def _page_facts(facts,start,stop):
@@ -302,6 +388,8 @@ def financial_preview(db, settings, today, scope, plan, filters=None, deadline=N
               'history':'1' if scope['history'] else '0'}
     if filters is not None:
         if not isinstance(filters,dict):
+            invalid()
+        if filters.keys() & {'view','snapshot'}:
             invalid()
         values.update(filters)
     filters = Filters.from_query({key:[value] for key,value in values.items()})

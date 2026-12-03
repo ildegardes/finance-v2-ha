@@ -27,6 +27,7 @@ const message=error=>({
   CLASSIFICATION_STALE:'Os dados mudaram. Atualize a consulta e simule outra vez.',
   CLASSIFICATION_SCOPE_REQUIRED:'Informe uma conexão e uma condição de descrição.',
   CLASSIFICATION_SCOPE_UNAVAILABLE:'A conexão está fora do escopo selecionado.',
+  QUERY_BUDGET_EXCEEDED:'A simulação excedeu o prazo. A proposta continua disponível para nova tentativa.',
   CLASSIFICATION_LIMIT:'A operação excedeu o limite. Reduza o intervalo ou revise as regras.',
   CLASSIFICATION_INVALID:'Revise os campos informados.',
   CLASSIFICATION_CONFIRMATION_REQUIRED:'Confirme explicitamente a operação.',
@@ -56,18 +57,19 @@ function financial(value,currency,esc){
   return '<span data-private-financial data-private-mask="neutral">'+esc(bankMoney(value,currency))+'</span>';
 }
 
-export function mountClassification({host,panel,api,esc,catalog,navigation,getScope,reload}){
+export function mountClassification({host,panel,api,esc,catalog,navigation,getScope,reload,anchor=null}){
   const section=document.createElement('section');
-  section.hidden=true;
+  section.hidden=!anchor;
   section.className='panel of-class-center';
   section.innerHTML='<h3>Classificação financeira</h3><div class="actions"><button type="button" class="quiet" data-rules>Gerenciar regras</button><button type="button" class="quiet" data-audit>Auditoria e reversão</button><button type="button" class="quiet" data-edit-selection disabled>Classificar selecionadas</button><button type="button" class="quiet" data-subcategories>Nova subcategoria</button></div><div data-class-status aria-live="polite"></div><div data-class-groups></div><div data-class-management></div>';
-  panel.querySelector('[data-flow-result]').before(section);
+  (anchor||panel.querySelector('[data-flow-result]')).before(section);
   const status=section.querySelector('[data-class-status]');
   const groupPanel=section.querySelector('[data-class-groups]');
   const manager=section.querySelector('[data-class-management]');
   const queries=createQueryGeneration(navigation);
   let catalogPromise=null,editor=null,lastCenter=null,pending=false,classificationCatalog={};
   const selected=new Map();
+  const selectionInputs=new Map();
   const selectionButton=section.querySelector('[data-edit-selection]');
   const opt=(value,text)=>'<option value="'+esc(value)+'">'+esc(text)+'</option>';
   const choices=(options)=>Object.entries(options).map(([key,label])=>opt(key,label)).join('');
@@ -79,14 +81,42 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
   };
   function bindSelection(input,row){
     const key=JSON.stringify(identity(row));
+    const oldInput=selectionInputs.get(key);
+    if(oldInput?.isConnected&&oldInput!==input)oldInput.checked=selected.has(key);
+    selectionInputs.set(key,input);
     input.checked=selected.has(key);
     input.onchange=()=>{
       if(input.checked&&selected.size>=100){input.checked=false;report('Selecione no máximo 100 movimentações.',true);return;}
       if(input.checked)selected.set(key,{identity:identity(row),event:row.classification.event??null});
       else selected.delete(key);
+      if(oldInput?.isConnected)oldInput.checked=input.checked;
       selectionStatus();
     };
   }
+  function clearSelection(){
+    selected.clear();
+    for(const input of selectionInputs.values())input.checked=false;
+    selectionInputs.clear();
+    selectionStatus();
+  }
+  function projectionScope(){
+    const scope=getScope(),projection={start:scope.start,end:scope.end,
+      currency:/^[A-Z]{3}$/.test(scope.currency)&&scope.currency!=='ALL'?scope.currency:'all'};
+    for(const key of ['connection_id','account_id','card_id','institution','category','category_id','subcategory','subcategory_id','nature','ticker']){
+      if(scope[key])projection[key]=String(scope[key]);
+    }
+    if(scope.history==='1')projection.history='1';
+    if(!projection.connection_id){
+      delete projection.account_id;
+      delete projection.card_id;
+    }
+    if(!anchor&&scope.product==='CREDIT'&&projection.account_id){
+      projection.card_id=projection.account_id;
+      delete projection.account_id;
+    }
+    return projection;
+  }
+  const rowSelection=row=>[{identity:identity(row),event:row.classification.event??null}];
   function acceptCatalog(data){
     classificationCatalog=data;
     catalog.finance_categories=data.finance_categories||[];
@@ -257,7 +287,7 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       }
     };
   }
-  async function edit(row){
+  async function edit(row,preview=!!anchor){
     try{acceptCatalog(await getCatalog());}catch(error){report(message(error),true);return;}
     if(!host.isConnected||panel.hidden)return;
     const actual=row.classification||{};
@@ -266,7 +296,7 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       '<p>'+esc(institutionName(row.institution))+' · '+esc(row.account_name||'Conta')+' · '+esc(dateBR(row.date))+
       ' · '+esc(directionNames[row.direction]||'Direção não estabelecida')+' · '+financial(row.amount,row.currency,esc)+'</p>'+
       classificationDetail(row,esc)+'<form class="form-grid">'+outcomeFields({...actual,category:actual.category||categoryLabel(row.category)})+
-      '<div class="actions"><button type="submit">Salvar nesta movimentação</button><button type="button" class="quiet" data-rule-from-row>Criar regra</button><button type="button" data-close-editor class="quiet">Cancelar</button></div></form>');
+      '<div class="actions"><button type="submit">'+(preview?'Simular classificação':'Salvar nesta movimentação')+'</button><button type="button" class="quiet" data-rule-from-row>Criar regra</button><button type="button" data-close-editor class="quiet">Cancelar</button></div></form>');
     const form=box.querySelector('form');
     setOutcome(form,actual);
     form.querySelector('[data-rule-from-row]').onclick=()=>{
@@ -275,11 +305,21 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       delete initial.asset;
       ruleEditor(null,row,initial);
     };
-    dialogSubmit(box,form,async()=>{
-      await post('manual',{identity:{connection_id:row.connection_id,account_id:row.account_id,transaction_id:row.external_id},
-        event:actual.event??null,decision:outcome(form)});
+    if(preview){
+      const target=document.createElement('div');box.querySelector('[data-editor-message]').before(target);
+      previewSelection(box,form,target,rowSelection(row),()=>outcome(form),true);
+    }else dialogSubmit(box,form,async()=>{
+      await post('manual',{identity:identity(row),event:actual.event??null,decision:outcome(form)});
       box.close();report('Classificação individual salva.');reload();
     });
+  }
+  async function ruleFromRow(row){
+    await getCatalog().then(acceptCatalog);
+    if(!host.isConnected||panel.hidden)return;
+    const source=row.classification;
+    const decision={...source,category:source.category||categoryLabel(row.category)};
+    delete decision.asset;
+    ruleEditor(null,row,decision);
   }
   function ruleEditor(rule,row,result=rule?.result||{}){
     const source=rule?.conditions||{};
@@ -329,6 +369,8 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       }
       if(entry.get('original_category'))conditions.category=entry.get('original_category');
       for(const name of ['connector_id','optional_prefix'])if(source[name])conditions[name]=source[name];
+      if(!rule&&row?.classification?.connector_id&&conditions.connection_id===row.connection_id)
+        conditions.connector_id=row.classification.connector_id;
       const scope=entry.get('scope'),definition={name:entry.get('name'),description:entry.get('explanation'),
         priority:Number(entry.get('priority')),enabled:form.elements.enabled.checked,prospective:scope!=='history',
         conditions,result:outcome(form)};
@@ -337,21 +379,30 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       catalogPromise=null;
       box.close();report('Regra salva.');
       if(scope!=='future'&&definition.enabled)previewEditor({...definition,...saved});
-      else if(!section.hidden)showRules();
+      else{
+        reload();
+        if(!section.hidden)showRules();
+      }
     });
   }
-  async function editSelection(){
-    if(!selected.size)return;
+  async function editSelection(row=null){
+    const selection=row?rowSelection(row):[...selected.values()];
+    if(!selection.length)return;
     acceptCatalog(await getCatalog());
-    const box=dialog('Classificar movimentações selecionadas','<p>'+esc(selected.size)+' movimentações selecionadas.</p>'+
-      '<form class="form-grid"><label>Natureza<select name="nature">'+opt('','Preservar')+choices(natureNames)+'</select></label>'+
-      '<label>Categoria do catálogo<select name="category_id">'+categoryOptions()+'</select></label>'+
-      '<label>Categoria textual<input name="category" maxlength="120"></label>'+
+    if(!host.isConnected||panel.hidden)return;
+    const box=dialog(row?'Ações rápidas':'Classificar movimentações selecionadas','<p>'+esc(selection.length)+' movimentações selecionadas.</p>'+
+      (row?'<p>'+esc(row.description||'Descrição indisponível')+'</p>':'')+
+      '<form class="form-grid"><label>Categoria do catálogo<select name="category_id">'+categoryOptions()+'</select></label>'+
       '<label>Subcategoria do catálogo<select name="subcategory_id"></select></label>'+
-      '<label>Subcategoria<input name="subcategory" maxlength="80"></label>'+
-      '<label>Participação<select name="participation">'+opt('','Preservar')+choices(participationNames)+'</select></label>'+
+      '<label>Participação<select name="participation">'+opt('','Preservar')+opt('DEFAULT','Remover exclusão manual · política padrão')+opt('INCLUDE','Incluir explicitamente')+opt('EXCLUDE','Ignorar movimentação')+'</select></label>'+
       '<label>Motivo da exclusão<input name="exclusion_reason" maxlength="256"></label>'+
-      '<div class="actions"><button type="submit">Simular seleção</button><button type="button" class="quiet" data-close-editor>Cancelar</button></div>'+
+      '<details class="span-2"><summary>Natureza e categorias textuais</summary><div class="form-grid">'+
+      '<label>Natureza<select name="nature">'+opt('','Preservar')+choices(natureNames)+'</select></label>'+
+      '<label>Categoria textual<input name="category" maxlength="120"></label>'+
+      '<label>Subcategoria<input name="subcategory" maxlength="80"></label></div></details>'+
+      '<div class="actions"><button type="submit">Simular seleção</button>'+
+      (row?'<button type="button" class="quiet" data-advanced>Editor avançado</button><button type="button" class="quiet" data-rule-from-row>Criar regra</button>':'')+
+      '<button type="button" class="quiet" data-close-editor>Cancelar</button></div>'+
       '</form><div data-preview aria-live="polite"></div>');
     const form=box.querySelector('form'),target=box.querySelector('[data-preview]');
     const updateSubcategories=()=>{
@@ -361,7 +412,11 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     };
     form.elements.category_id.onchange=updateSubcategories;
     updateSubcategories();
-    dialogSubmit(box,form,async()=>{
+    if(row){
+      form.querySelector('[data-advanced]').onclick=()=>edit(row,true);
+      form.querySelector('[data-rule-from-row]').onclick=()=>ruleFromRow(row).catch(error=>report(message(error),true));
+    }
+    previewSelection(box,form,target,selection,()=>{
       const decision={};
       for(const key of ['nature','category','subcategory','participation','exclusion_reason']){
         if(form.elements[key].value)decision[key]=form.elements[key].value;
@@ -369,20 +424,29 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       for(const key of ['category_id','subcategory_id']){
         if(form.elements[key].value)decision[key]=Number(form.elements[key].value);
       }
-      const body={selection:[...selected.values()],decision};
+      return decision;
+    });
+  }
+  function previewSelection(box,form,target,selection,decision,replace=false){
+    let revision=0;
+    form.addEventListener('input',()=>{revision++;target.replaceChildren();});
+    dialogSubmit(box,form,async()=>{
+      const before=revision;
+      target.replaceChildren();
+      const body={selection,decision:decision(),projection:projectionScope(),...(replace?{replace:true}:{})};
       const response=await post('batch-preview',body);
-      if(!box.open)return;
+      if(!box.open||before!==revision)return;
       const describe=decision=>esc(decision.category||'Sem categoria')+' · '+esc(natureNames[decision.nature]||decision.nature)+
         ' · '+esc(participationNames[decision.participation])+(decision.exclusion_reason?' · '+esc(decision.exclusion_reason):'');
       target.innerHTML='<p>'+esc(response.applicable)+' movimentações alteráveis.</p>'+
         (response.start?'<p>Período da seleção '+esc(dateBR(response.start))+' a '+esc(dateBR(response.end))+'</p>':'')+
-        impactMarkup(response.impact)+'<ul class="of-category-list">'+response.items.map(item=>
+        impactMarkup(response.impact)+financialPreviewSummary(response.adjusted,esc)+'<ul class="of-category-list">'+response.items.map(item=>
           '<li>'+describe(item.previous)+' → '+describe(item.proposed)+'</li>').join('')+'</ul>'+
         '<form><label class="of-history-choice"><input type="checkbox" required> Confirmo a classificação da seleção</label>'+
         '<button type="submit" '+(!response.applicable?'disabled':'')+'>Aplicar à seleção</button></form>';
       dialogSubmit(box,target.querySelector('form'),async()=>{
-        const result=await post('batch-apply',{...body,digest:response.digest,confirmed:true});
-        selected.clear();selectionStatus();box.close();report(result.applied+' classificações salvas.');reload();
+        const result=await post('batch-apply',{...body,digest:response.digest,financial_digest:response.financial_digest,confirmed:true});
+        clearSelection();box.close();report(result.applied+(result.applied===1?' classificação salva.':' classificações salvas.'));reload();
       });
     });
   }
@@ -415,6 +479,10 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       const body={id:rule.id,revision:rule.revision,scope:{
         start:form.elements.start.value,end:form.elements.end.value,currency:form.elements.currency.value,history:form.elements.history.checked,
       }};
+      if(anchor){
+        body.projection={...projectionScope(),start:body.scope.start,end:body.scope.end,
+          currency:body.scope.currency,history:body.scope.history?'1':'0'};
+      }
       const simulation=await post('financial-preview',body);
       const response=simulation.direct;
       if(!box.open)return;
@@ -541,7 +609,8 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
   section.querySelector('[data-rules]').onclick=showRules;
   section.querySelector('[data-audit]').onclick=()=>showAudit();
   host.addEventListener('of-tab-selected',event=>{if(event.detail!=='flow'){queries.cancel();closeEditor();}});
-  selectionButton.onclick=()=>editSelection().catch(error=>report(message(error),true));
+  const openQuick=row=>editSelection(row).catch(error=>report(message(error),true));
+  selectionButton.onclick=()=>openQuick();
   section.querySelector('[data-subcategories]').onclick=()=>newSubcategory().catch(error=>report(message(error),true));
-  return {edit,present,toggle,bindSelection,open:()=>!section.hidden,loading:()=>{if(!section.hidden)groupPanel.innerHTML='<p role="status">Consultando grupos…</p>';}};
+  return {edit,present,toggle,bindSelection,clearSelection,quick:openQuick,close:closeEditor,open:()=>!section.hidden,loading:()=>{if(!section.hidden)groupPanel.innerHTML='<p role="status">Consultando grupos…</p>';}};
 }

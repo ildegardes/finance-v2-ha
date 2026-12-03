@@ -1,3 +1,9 @@
+## 0.1.45-open-finance.1 — candidata Fase 3.2
+
+- Cards **De onde veio** e **Para onde foi** com uma única resposta financeira ajustada e detalhamento reconciliável.
+- Ações rápidas e em lote, editor avançado e criação de regras com revisão e prévia financeira.
+- Schema 18, com a visão ajustada disponível mediante seleção explícita.
+
 ## 0.1.44-open-finance.1 — candidata Fase 3.1
 
 - Otimização da captura do snapshot, da classificação e da paginação do Open Finance ajustado.

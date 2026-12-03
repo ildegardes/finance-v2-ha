@@ -1,9 +1,11 @@
 import {bankMoney,dateBR,privacyMode} from './privacy.js';
 import {createQueryGeneration} from './query-generation.js';
+import {mountCards} from './open-finance-cards.js';
+import {natureNames} from './open-finance-classification-ui.js';
 
 const metricNames={effective_income:'Receitas efetivas',net_consumption:'Consumo líquido',
   gross_contributions:'Aportes',adjusted_incoming:'Entradas ajustadas',adjusted_outgoing:'Saídas ajustadas',
-  available_result:'Resultado disponível',pending_incoming:'Entradas a classificar',pending_outgoing:'Saídas a classificar'};
+  available_result:'Resultado disponível',saving_capacity:'Capacidade de poupança',pending_incoming:'Entradas a classificar',pending_outgoing:'Saídas a classificar'};
 const labels={
   FULL:'Integralmente detalhada',PARTIAL:'Parcialmente detalhada',NO_DETAIL:'Sem detalhamento',
   INDETERMINATE:'Indeterminada',BALANCED_UNVERIFIED:'Totais coincidem, base não comprovada',
@@ -36,7 +38,7 @@ const monetary=(value,currency,esc)=>{
 };
 const percent=(value,esc)=>value==null?'Indisponível':esc(new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1}).format(Number(value)));
 
-const financialPercent=(value,esc)=>value==null?'Indisponível':'<span data-private-financial data-private-mask="neutral">'+percent(value,esc)+'</span>';
+const financialPercent=(value,esc)=>value==null?'Não aplicável':'<span data-private-financial data-private-mask="neutral">'+percent(value,esc)+'</span>';
 
 function table(title,head,rows,esc){
   if(!rows.length)return '<p class="empty">Nenhum registro no recorte.</p>';
@@ -48,19 +50,26 @@ function table(title,head,rows,esc){
 export function financialPreviewSummary(data,esc){
   if(!data)return '';
   const all=[...new Set([...Object.keys(data.before.currencies),...Object.keys(data.after.currencies)])];
-  const keys=['adjusted_incoming','adjusted_outgoing','effective_income','net_consumption','gross_contributions','pending_incoming','pending_outgoing','available_result'];
+  const keys=['adjusted_incoming','adjusted_outgoing','effective_income','net_consumption','gross_contributions','pending_incoming','pending_outgoing','available_result','saving_capacity'];
   return '<section class="of-adjusted-panel"><h4>Impacto financeiro ajustado</h4><p>Mesma projeção da consulta definitiva. A cobertura pode estar incompleta.</p>'+
     all.map(currency=>'<h5>'+esc(currency)+'</h5>'+table('Impacto ajustado '+currency,['Indicador','Antes','Depois'],
-      keys.map(key=>[esc(metricNames[key]),monetary(data.before.currencies[currency]?.[key],currency,esc),
-        monetary(data.after.currencies[currency]?.[key],currency,esc)]),esc)).join('')+'</section>';
+      [...keys.map(key=>[metricNames[key],totals=>totals?.[key]]),
+        ...['incoming','outgoing'].flatMap(direction=>['excluded','suppressed'].map(status=>[
+          (direction==='incoming'?'Entradas':'Saídas')+(status==='excluded'?' excluídas':' suprimidas por conciliação'),
+          totals=>totals?.totals_by_disposition?.[status]?.[direction],
+        ])),
+      ].map(([name,read])=>[esc(name),monetary(read(data.before.currencies[currency]),currency,esc),
+        monetary(read(data.after.currencies[currency]),currency,esc)]),esc)).join('')+'</section>';
 }
 
 function renderMetrics(data,esc){
   const keys=['adjusted_incoming','adjusted_outgoing','available_result','effective_income','net_consumption','gross_contributions',
-    'pending_incoming','pending_outgoing'];
+    'saving_capacity','pending_incoming','pending_outgoing'];
   return Object.entries(data.currencies).map(([currency,totals])=>'<section aria-label="Indicadores '+esc(currency)+'"><h3>'+esc(currency)+'</h3>'+
     '<div class="of-adjusted-metrics">'+keys.map(key=>'<article '+(key==='available_result'?'class="of-adjusted-result"':'')+
-      '><span>'+esc(metricNames[key])+'</span><strong>'+monetary(totals[key],currency,esc)+'</strong></article>').join('')+'</div></section>').join('');
+      '><span>'+esc(metricNames[key])+'</span><strong>'+monetary(totals[key],currency,esc)+'</strong></article>').join('')+'</div>'+
+    '<ul class="of-cash-rates">'+[['investment_rate','Aportes'],['consumption_rate','Consumo'],['saving_rate','Poupança']].map(
+      ([key,label])=>'<li>'+label+' sobre receitas efetivas · '+financialPercent(totals[key]?.value,esc)+'</li>').join('')+'</ul></section>').join('');
 }
 
 function chart(data,esc){
@@ -143,11 +152,11 @@ export function monthBounds(month){
   return {start:month+'-01',end:month+'-'+String(last).padStart(2,'0')};
 }
 
-export function mountAdjusted({panel,api,esc,navigation,state,today,catalog={},mode='adjusted',onBank,onPeriod}){
+export function mountAdjusted({panel,api,esc,navigation,state,today,catalog={},mode='adjusted',onBank,onPeriod,onDiagnosis}){
   const queries=createQueryGeneration(navigation);
   const dataRegion=document.createElement('div');
   const connections=catalog.connections||[],accounts=catalog.accounts||[];
-  let data=null;
+  let data=null,lastQuery=null,retryPage=1,loading=false;
   panel.innerHTML='<section class="panel of-adjusted-panel"><h2>'+ (mode==='diagnostics'?'Diagnóstico da projeção':'Financeira ajustada')+
     '</h2><form class="of-adjusted-filters" aria-label="Filtros da projeção"><label>Período<select name="period">'+
     '<option value="month">Mensal</option><option value="year">Anual</option><option value="custom">Personalizado</option></select></label>'+
@@ -156,10 +165,24 @@ export function mountAdjusted({panel,api,esc,navigation,state,today,catalog={},m
     (connections.length?'<label>Instituição / conexão<select name="connection_id">'+opt('','Todas',esc)+
       connections.map(c=>opt(c.id,c.institution,esc)).join('')+'</select></label><label>Conta<select name="account_id"></select></label><label>Cartão<select name="card_id"></select></label>':'')+
     '<label>Moeda<input type="text" name="currency" pattern="all|[A-Z]{3}" maxlength="3" required></label>'+
+    (mode==='adjusted'?'<details class="of-cash-filters"><summary>Categoria, subcategoria, natureza e ticker</summary><div class="form-grid">'+
+    '<label>Categoria<input name="category" maxlength="120"></label><label>Subcategoria<input name="subcategory" maxlength="80"></label>'+
+    '<label>Natureza<select name="nature"></select></label><label>Ticker<input name="ticker" maxlength="6"></label></div></details>':'')+
     '<div class="actions"><button type="submit">Consultar</button>'+
     (onBank?'<button type="button" class="quiet" data-open-banking>Ver visão bancária</button>':'')+'</div></form></section>';
   dataRegion.className='of-adjusted-content';dataRegion.setAttribute('aria-live','polite');panel.append(dataRegion);
   const form=panel.querySelector('form');
+  const dimensions=['start','end','currency','connection_id','account_id','card_id','category','subcategory','nature','ticker'];
+  const currentScope=()=>Object.fromEntries(dimensions.filter(key=>state[key]).map(key=>[key,state[key]]));
+  const cashRoot=document.createElement('div');
+  cashRoot.className='of-cash-root';cashRoot.hidden=true;
+  const summaryRegion=document.createElement('div');
+  dataRegion.before(summaryRegion,cashRoot);
+  const cards=mode==='adjusted'?mountCards({root:cashRoot,host:panel,panel,api,esc,navigation,catalog,
+    getScope:currentScope,refresh:()=>load(1,true),monetary,financialPercent}):null;
+  if(form.elements.nature){
+    form.elements.nature.innerHTML=opt('','Todas',esc)+Object.entries(natureNames).map(([key,label])=>opt(key,label,esc)).join('');
+  }
   const periodFields=[...form.querySelectorAll('[data-period]')];
   function periodVisibility(){
     for(const label of periodFields){
@@ -192,6 +215,7 @@ export function mountAdjusted({panel,api,esc,navigation,state,today,catalog={},m
       form.elements.account_id.value=state.account_id||'';
       form.elements.card_id.value=state.card_id||'';
     }
+    for(const key of ['category','subcategory','nature','ticker'])if(form.elements[key])form.elements[key].value=state[key]||'';
     periodVisibility();
   }
   function read(){
@@ -199,37 +223,53 @@ export function mountAdjusted({panel,api,esc,navigation,state,today,catalog={},m
     const dates=period==='month'?monthBounds(f.month.value):period==='year'?
       {start:f.year.value+'-01-01',end:f.year.value+'-12-31'}:{start:f.start.value,end:f.end.value};
     return {...dates,period,currency:f.currency.value,connection_id:f.connection_id?.value||'',
-      account_id:f.account_id?.value||'',card_id:f.card_id?.value||''};
+      account_id:f.account_id?.value||'',card_id:f.card_id?.value||'',
+      ...Object.fromEntries(['category','subcategory','nature','ticker'].filter(key=>f[key]).map(key=>[key,f[key].value.trim()]))};
   }
   function paint(restoreFocus=false){
     if(!data||panel.hidden||!panel.isConnected)return;
+    if(cards){
+      summaryRegion.innerHTML=Object.keys(data.currencies).length?renderMetrics(data,esc):'<p class="empty">Nenhum fato disponível no recorte.</p>';
+      cards.render(data);
+    }
     const pager='<div class="actions" aria-label="Páginas dos fatos"><button class="quiet" data-page="previous"'+
       (data.page<=1?' disabled':'')+'>Anterior</button><span>Página '+esc(data.page)+' · '+esc(data.total)+' fatos</span>'+
       '<button class="quiet" data-page="next"'+(data.has_more?'':' disabled')+'>Próxima</button></div>';
-    dataRegion.innerHTML='<p class="muted">Período de '+esc(textDate(data.filters.start))+' a '+esc(textDate(data.filters.end))+
-      ' · Cobertura do período não comprovada</p>'+
-      (mode==='diagnostics'?diagnostic(data,esc):
-        (Object.keys(data.currencies).length?renderMetrics(data,esc)+chart(data,esc):'<p class="empty">Nenhum fato disponível no recorte.</p>'))+
-      '<section class="panel of-adjusted-panel"><h3>Detalhamento</h3>'+traceItems(data,esc)+pager+'</section>';
+    const coverage='<p class="muted">Período de '+esc(textDate(data.filters.start))+' a '+esc(textDate(data.filters.end))+
+      ' · Cobertura do período não comprovada'+(data.quality.count?' · '+esc(data.quality.count)+' condições de qualidade':'')+
+      (data.quality.stale_link_count?' · '+esc(data.quality.stale_link_count)+' vínculos em revisão':'')+'</p>';
+    if(cards)summaryRegion.insertAdjacentHTML('afterbegin',coverage);
+    dataRegion.innerHTML=cards?
+      (onDiagnosis?'<button type="button" class="quiet" data-cash-diagnostics>Ver cobertura e qualidade</button>':'')+
+      '<button type="button" class="quiet" data-cash-all>Ver todos os fatos</button>'+chart(data,esc):
+      coverage+diagnostic(data,esc)+'<section class="panel of-adjusted-panel"><h3>Detalhamento</h3>'+traceItems(data,esc)+pager+'</section>';
     if(restoreFocus)dataRegion.querySelector('[data-page]:not(:disabled)')?.focus();
   }
-  async function load(page=1){
-    const query=queries.begin();
-    data=null;
-    dataRegion.setAttribute('aria-busy','true');
-    dataRegion.innerHTML='<p role="status">Consultando projeção financeira…</p>';
-    const params=new URLSearchParams({page:String(page)});
-    for(const key of ['start','end','currency','connection_id','account_id','card_id'])if(state[key])params.set(key,state[key]);
+  async function load(page=1,preserve=false){
+    const params=new URLSearchParams({...currentScope(),page:String(page)});
     if(mode==='diagnostics')params.set('diagnostics','1');
+    else params.set('view','cards');
+    const request=String(params);
+    if(loading&&lastQuery===request)return;
+    const query=queries.begin();
+    loading=true;lastQuery=request;retryPage=page;
+    cards?.invalidate(preserve);
+    summaryRegion.replaceChildren();
+    dataRegion.setAttribute('aria-busy','true');
+    dataRegion.innerHTML='<p role="status">Consultando projeção financeira…</p>'+
+      (data?'<small>Último recorte concluído: '+esc(textDate(data.filters.start))+' a '+esc(textDate(data.filters.end))+'</small>':'');
     try{
-      const result=await api('/open-finance/adjusted?'+params,{queryScope:query});
+      const result=await api('/open-finance/adjusted?'+params,{queryScope:query,signal:query.signal});
       if(!query.current()||!panel.isConnected)return;
       if(result?.contract!=='FINANCE-ADJUSTED/1'||!result.currencies||!Array.isArray(result.items))throw new Error('PROJECTION_RESPONSE_INVALID');
       data=result;paint(page!==1);
     }catch(_){
-      if(query.current()&&panel.isConnected)dataRegion.innerHTML='<p role="alert">Não foi possível carregar a projeção.</p><button type="button" data-projection-retry>Tentar novamente</button>';
+      if(query.current()&&panel.isConnected)dataRegion.innerHTML='<p role="alert">'+
+        (_.code==='QUERY_BUDGET_EXCEEDED'?'A projeção excedeu o prazo. Reduza o período ou tente novamente.':'Não foi possível carregar a projeção.')+
+        '</p>'+(data?'<p>Último resultado concluído para '+esc(textDate(data.filters.start))+' a '+esc(textDate(data.filters.end))+
+        '. Indicadores de referência:</p>'+renderMetrics(data,esc):'')+'<button type="button" data-projection-retry>Tentar novamente</button>';
     }finally{
-      if(query.current())dataRegion.removeAttribute('aria-busy');
+      if(query.current()){loading=false;dataRegion.removeAttribute('aria-busy');}
     }
   }
   form.elements.period.onchange=periodVisibility;
@@ -245,9 +285,11 @@ export function mountAdjusted({panel,api,esc,navigation,state,today,catalog={},m
   panel.querySelector('[data-open-banking]')?.addEventListener('click',()=>onBank(state));
   dataRegion.addEventListener('click',event=>{
     const button=event.target.closest('button');
-    if(button?.matches('[data-projection-retry]'))load();
+    if(button?.matches('[data-projection-retry]'))load(retryPage,true);
+    if(button?.matches('[data-cash-diagnostics]'))onDiagnosis?.();
+    if(button?.matches('[data-cash-all]'))cards?.showAll();
     if(button?.dataset.page&&data)load(data.page+(button.dataset.page==='next'?1:-1));
   });
-  document.addEventListener('finance-privacy-changed',()=>paint(),{signal:navigation?.signal});
-  return {open(){sync();Object.assign(state,read());load();},close(){queries.cancel();}};
+  document.addEventListener('finance-privacy-changed',()=>{if(!loading&&!dataRegion.querySelector('[data-projection-retry]'))paint();},{signal:navigation?.signal});
+  return {open(){sync();Object.assign(state,read());load();},close(){queries.cancel();loading=false;cards?.close();}};
 }

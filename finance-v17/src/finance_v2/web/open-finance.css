@@ -269,3 +269,37 @@ html[data-finance-privacy=full] [data-of-card-tail]{display:none}
 .of-adjusted-chart i { height: var(--height); width: 35%; max-width: 1.5rem; background: #137c68; border-radius: .2rem .2rem 0 0; }
 .of-adjusted-chart i.adjusted_outgoing { background: #a3594a; }
 .of-adjusted-counts { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; padding-inline-start: 1rem; }
+
+.of-cash-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; margin-block:1rem; align-items:start; }
+.of-cash-card,.of-cash-detail { padding:1.2rem; min-width:0; }
+.of-cash-header,.of-cash-major,.of-cash-card footer,.of-cash-disclosure summary,.of-cash-subcategories li>div,.of-cash-facts article {
+  display:flex; align-items:baseline; justify-content:space-between; gap:.85rem; }
+.of-cash-header { border-bottom:1px solid var(--line,#d9e3df); padding-bottom:.85rem; }
+.of-cash-header h3,.of-cash-major h4 { margin:0; }
+.of-cash-header small,.of-cash-header strong,.of-cash-disclosure small,.of-cash-subcategories small { display:block; }
+.of-cash-header > div:last-child { text-align:right; }
+.of-cash-header strong { font-size:1.25rem; }
+.of-cash-major { padding:.9rem 0; }
+.of-cash-disclosure { margin:.5rem 0; border:1px solid var(--line,#d9e3df); border-radius:.65rem; }
+.of-cash-disclosure summary { list-style:none; cursor:pointer; padding:.7rem; }
+.of-cash-disclosure summary::-webkit-details-marker { display:none; }
+.of-cash-disclosure summary::before { content:'›'; flex:none; color:#087f69; font-weight:700; }
+.of-cash-disclosure[open]>summary::before { transform:rotate(90deg); }
+.of-cash-disclosure summary>span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.of-cash-children { padding:0 .65rem .65rem; }
+.of-cash-subcategories,.of-cash-facts { list-style:none; margin:.5rem 0; padding:0; }
+.of-cash-subcategories li,.of-cash-facts>li { border-top:1px solid var(--line,#d9e3df); padding:.65rem 0; overflow-wrap:anywhere; }
+.of-cash-facts article p { margin:.25rem 0; }
+.of-cash-card footer { margin-top:1rem; flex-wrap:wrap; }
+.of-cash-filters { grid-column:1/-1; }
+.of-cash-filters>.form-grid { margin-top:.65rem; }
+.of-cash-detail[hidden],.of-cash-root[hidden] { display:none; }
+@media(max-width:800px){ .of-cash-grid{grid-template-columns:minmax(0,1fr);} }
+@media(max-width:480px){ .of-cash-card,.of-cash-detail{padding:.85rem;} .of-cash-card footer span{font-size:.85rem;} }
+
+.of-cash-rates { display:flex; gap:.45rem 1.1rem; flex-wrap:wrap; list-style:none; padding:0; margin:.7rem 0 1rem; }
+@media(max-width:560px){
+  .of-class-center>.actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
+  .of-class-center>.actions button { white-space:normal; overflow-wrap:normal; }
+  .of-adjusted-filters [data-period]:not([hidden]) { grid-column:1/-1; }
+}

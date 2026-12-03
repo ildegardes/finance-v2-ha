@@ -119,7 +119,7 @@ export function createOpenFinance({api,view,heading,esc,navigation=null,state={}
     }
     const adjustedViews=Object.fromEntries(['adjusted','diagnostics'].map(mode=>[mode,mountAdjusted({
       panel:host.querySelector('#of-panel-'+mode),api,esc,navigation,catalog,today:today?.(),state:adjustedState,
-      mode,onBank:openBank
+      mode,onBank:openBank,onDiagnosis:()=>selectTab('diagnostics',true)
     })]));
     host.addEventListener('of-tab-selected',event=>{
       for(const [mode,view] of Object.entries(adjustedViews)){

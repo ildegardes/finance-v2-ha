@@ -1,5 +1,7 @@
 # Finance V17 — Fase 3.1
 
+O proprietário posteriormente homologou em parte a candidata em hardware físico. O adendo registra os resultados nativos e conserva abaixo as observações históricas da emulação. [Homologação nativa da Fase 3.1](FINANCE_V17_FASE_3_1_HOMOLOGACAO_NATIVA.md)
+
 ## Decisão
 
 **GO de engenharia para revisão e homologação pelo proprietário. NO-GO operacional e financeiro até a validação do proprietário.** O candidato preservou os resultados financeiros e reduziu o custo da consulta ajustada. A latência anual segue acima da meta de engenharia no ARM64 emulado. As duplas de 36 meses com diagnóstico ainda atingem o orçamento da API. A Fase 3.2 e a Fase 4 seguem pendentes de autorização. A visão inicial permanece bancária.

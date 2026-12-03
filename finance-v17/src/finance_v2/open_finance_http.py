@@ -528,6 +528,12 @@ def openapi_paths():
                 body_schema = {'type':'object'}
                 if fields:
                     body_schema.update(properties=fields,required=list(fields),additionalProperties=False)
+                if op in ('classification_batch_preview','classification_batch_apply'):
+                    body_schema['properties'].update(projection={'type':'object'},replace={'type':'boolean'})
+                    if op=='classification_batch_apply':
+                        body_schema['properties']['financial_digest']={'type':'string','pattern':'^[a-f0-9]{64}$'}
+                        body_schema['dependentRequired']={'projection':['financial_digest'],'financial_digest':['projection']}
+                    spec['description']+=' Informe projection para simular o impacto ajustado e vincular a confirmação ao digest financeiro.'
                 if op=='classification_financial_preview':
                     body_schema['properties']['projection']={'type':'object'}
                     spec['description']+=' Prévia direta e ajustada sobre o mesmo snapshot, sem escrita.'
@@ -540,9 +546,14 @@ def openapi_paths():
             from .open_finance_adjusted import PARAMS
             parameters=[{'name':name,'in':'query','required':name in ('start','end'),'schema':text}
                         for name in sorted(PARAMS)]
-            spec['description']='Projeção financeira ajustada por data de apropriação, com totais separados por moeda.'
-            schema={'type':'object','required':['contract','currencies','coverage','quality','items','hierarchy'],
-                    'properties':{'contract':{'enum':['FINANCE-ADJUSTED/1']},'items':{'type':'array','items':{'type':'object'}}}}
+            spec['description']=('Projeção ajustada por competência. view=cards acrescenta os cards e carrega fatos sob demanda. '
+                                 'view=facts pagina um recorte; snapshot exige a mesma revisão e pode retornar 409.')
+            schema={'type':'object','required':['contract','snapshot','items'],
+                    'properties':{'contract':{'enum':['FINANCE-ADJUSTED/1']},'snapshot':text,
+                                  'items':{'type':'array','items':{'type':'object'}},
+                                  'cards':{'type':'array','items':{'type':'object'}},'totals':{'type':'object'}},
+                    'anyOf':[{'required':['currencies','coverage','quality','hierarchy']},{'required':['totals']}]}
+            statuses.append(409)
         elif op.startswith('reconciliation_'):
             spec['description']='Vínculos explícitos e auditáveis para a projeção ajustada. Requer sessão do proprietário.'
             if method=='POST':

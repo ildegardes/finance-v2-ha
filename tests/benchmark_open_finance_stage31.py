@@ -21,7 +21,7 @@ from benchmark_open_finance_stage3 import distribution
 from test_open_finance_adjusted import ProjectionTests, TODAY
 
 
-MODES = ('summary', 'hierarchy', 'page', 'diagnostics', 'preview', 'digest')
+MODES = ('summary', 'hierarchy', 'page', 'diagnostics', 'preview', 'digest', 'cards', 'facts')
 STAGES = {
     'snapshot': ('open_finance_adjusted_sources.py:', 'load_snapshot'),
     'sqlite_execute': ('sqlite', 'execute'),
@@ -58,11 +58,13 @@ def wire(result):
 def operation(case, db, scope, saved, mode):
     query = {key: [scope[key]] for key in ('start', 'end', 'currency')}
     query.update({key:[scope[key]] for key in ('connection_id','account_id') if key in scope})
+    if mode in ('cards','facts'):
+        query['view']=[mode]
     if mode == 'diagnostics':
         query['diagnostics'] = ['1']
     if mode == 'page':
         query.update(page=['2'], page_size=['200'])
-    if mode in ('hierarchy', 'page', 'diagnostics'):
+    if mode in ('hierarchy', 'page', 'diagnostics', 'cards', 'facts'):
         return query_report(db, case.settings, query, TODAY)
     with read_view(db, seconds=PROJECTION_SECONDS) as deadline:
         if mode == 'summary':
@@ -195,7 +197,7 @@ def main():
     parser.add_argument('--months', type=int, nargs='+', default=[1, 3, 12, 36])
     parser.add_argument('--per-month', type=int, default=250)
     parser.add_argument('--samples', type=int, default=12)
-    parser.add_argument('--modes', choices=MODES, nargs='+', default=MODES)
+    parser.add_argument('--modes', choices=MODES, nargs='+', default=MODES[:-2])
     parser.add_argument('--profile', action='store_true')
     parser.add_argument('--pairs', type=int, default=0, help='Number of pairs for each concurrent annual scenario')
     parser.add_argument('--varied', action='store_true', help='Include more products, rules and uncertain records')

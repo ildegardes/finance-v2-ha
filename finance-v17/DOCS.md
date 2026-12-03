@@ -1,4 +1,8 @@
-# Finance V17 0.1.44-open-finance.1
+# Finance V17 0.1.45-open-finance.1
+
+Candidata com os cards financeiros e a Central de Classificação. A interface ajustada usa o schema 18 e pode ser aberta pelo painel ou pelo Open Finance. [Relatório da Fase 3.2](../docs/FINANCE_V17_FASE_3_2_RELATORIO.md)
+
+## Finance V17 0.1.44-open-finance.1
 
 Candidata da Fase 3.1 para instalação manual isolada. Usa o schema 18 e conserva a visão inicial bancária. Consulte o [relatório e o roteiro de homologação](../docs/FINANCE_V17_FASE_3_1_RELATORIO.md).
 
