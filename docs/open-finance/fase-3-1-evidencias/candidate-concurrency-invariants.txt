@@ -1,0 +1,9 @@
+test_after_confirmation (test_open_finance_stage31_concurrency.Stage31Concurrency) ... ok
+test_after_manual_classification (test_open_finance_stage31_concurrency.Stage31Concurrency) ... ok
+test_after_synthetic_sync (test_open_finance_stage31_concurrency.Stage31Concurrency) ... ok
+test_cancelled_query_releases_snapshot (test_open_finance_stage31_concurrency.Stage31Concurrency) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.760s
+
+OK

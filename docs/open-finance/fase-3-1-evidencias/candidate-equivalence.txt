@@ -1,0 +1,6 @@
+..........................
+----------------------------------------------------------------------
+Ran 26 tests in 6.916s
+
+OK
+{"classification_plan": 5, "financial_digest_only": 2, "financial_preview": 3, "full_adjusted_contract": 61}

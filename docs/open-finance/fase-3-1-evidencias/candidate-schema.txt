@@ -1,0 +1,1 @@
+app 0.1.44-open-finance.1 schema 18 upgrade [17, 18] integrity ok foreign_keys 0
