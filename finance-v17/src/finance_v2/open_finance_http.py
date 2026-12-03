@@ -200,12 +200,18 @@ def dispatch(app,operation,identity,body,query,*,request_id=None):
             if set(body)!={'confirmation','explicit_confirmation','backup_confirmed'}:raise SyncError('INVALID_REQUEST',422)
             return recovery.execute(actor,body['confirmation'],body['explicit_confirmation'],body['backup_confirmed']),200
         raise SyncError('NOT_FOUND',404)
+    if identity.role != 'UI' or identity.client_id != 'UI:local':
+        raise SyncError('FORBIDDEN',403)
     payload,status=_dispatch_raw(app,operation,identity,body,query,request_id)
+    return present(app, operation, payload), status
+
+
+def present(app, operation, payload):
     from .open_finance_presentation import present_payload
     from .open_finance_output_privacy import public_payload
     with closing(app.db()) as c:
         payload=present_payload(c,app.settings,payload,operation)
-        return public_payload(payload,app.settings,db=c),status
+        return public_payload(payload,app.settings,db=c)
 
 
 def _connection_id(value):
@@ -213,7 +219,6 @@ def _connection_id(value):
 
 
 def _dispatch_raw(app,operation,identity,body,query,request_id):
-    if identity.role!='UI' or identity.client_id!='UI:local':raise SyncError('FORBIDDEN',403)
     service=OpenFinanceService(app.settings,app.clock)
     op=operation.removeprefix('open_finance_')
     if op=='portfolio':

@@ -21,7 +21,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from oauthlib.oauth2 import AuthorizationCodeGrant, AuthorizationEndpoint, TokenEndpoint, BearerToken, RequestValidator
 from oauthlib.oauth2.rfc6749.errors import OAuth2Error
 
-from .authorization import FINANCE_SCOPES
+from .authorization import FINANCE_SCOPES, LEGACY_WRITE_SCOPES, MANAGEMENT_SCOPES, READ_SCOPE
 from .db import connect, immediate_transaction
 from .oauth import ISSUER, RESOURCE, OAuthClient, AuthorizationRequest, validate_resource, validate_scopes
 
@@ -83,6 +83,7 @@ def scopes_from_text(text: str) -> frozenset[str]:
     parts = text.split(" ")
     scopes = frozenset(parts)
     if not text or len(parts)!=len(scopes):raise OAuthFailure("invalid_scope")
+    if scopes & MANAGEMENT_SCOPES and READ_SCOPE not in scopes:raise OAuthFailure("invalid_scope")
     try:return validate_scopes(scopes)
     except ValueError:raise OAuthFailure("invalid_scope") from None
 
@@ -125,6 +126,19 @@ class FinanceServer(AuthorizationEndpoint, TokenEndpoint):
         TokenEndpoint.__init__(self,default_grant_type="authorization_code",grant_types={"authorization_code":grant},default_token_type=bearer)
 
 
+def split_scopes(scopes):
+    return (" ".join(sorted(scopes & LEGACY_WRITE_SCOPES)),
+            " ".join(sorted(scopes & MANAGEMENT_SCOPES)))
+
+
+def stored_scopes(row, legacy, management):
+    return scopes_from_text(" ".join(part for part in (row[legacy], row[management]) if part))
+
+
+def request_scopes(row, kind):
+    return stored_scopes(row, kind+"_scopes", kind+"_management_scopes")
+
+
 class FinanceValidator(RequestValidator):
     def __init__(self, service, connection, client, now, pending=None):
         self.service, self.connection, self.client, self.now = service, connection, client, now
@@ -149,9 +163,10 @@ class FinanceValidator(RequestValidator):
     def save_authorization_code(self, client_id, code, request, *args, **kwargs):
         row=self.pending
         if row is None or row["owner_subject"]!=OWNER or row["completed_at"] is not None:raise OAuthFailure("access_denied",403)
-        granted=" ".join(sorted(request.scopes))
-        if granted!=row["requested_scopes"]:raise OAuthFailure("invalid_scope")
-        updated=self.connection.execute("UPDATE oauth_authorization_requests SET granted_scopes=?,completed_at=? WHERE request_id=? AND completed_at IS NULL AND revoked_at IS NULL AND expires_at>?",(granted,self.now,row["request_id"],self.now)).rowcount
+        scopes=frozenset(request.scopes)
+        if scopes!=request_scopes(row,"requested"):raise OAuthFailure("invalid_scope")
+        granted,management=split_scopes(scopes)
+        updated=self.connection.execute("UPDATE oauth_authorization_requests SET granted_scopes=?,granted_management_scopes=?,completed_at=? WHERE request_id=? AND completed_at IS NULL AND revoked_at IS NULL AND expires_at>?",(granted,management,self.now,row["request_id"],self.now)).rowcount
         if updated!=1:raise OAuthFailure("access_denied",403)
         self.connection.execute("INSERT INTO oauth_authorization_codes(code_hash,request_id,created_at,expires_at) VALUES(?,?,?,?)",(digest(code["code"]),row["request_id"],self.now,self.now+CODE_TTL))
 
@@ -170,9 +185,9 @@ class FinanceValidator(RequestValidator):
                 if family is not None:self.service.revoke_family(self.connection,family["family_id"],self.now,"code_replay")
             return False
         if row["code_expires_at"]<=self.now or row["code_revoked_at"] is not None or row["revoked_at"] is not None or row["completed_at"] is None or row["owner_subject"]!=OWNER:return False
-        try:scopes=scopes_from_text(row["granted_scopes"])
+        try:scopes=request_scopes(row,"granted")
         except OAuthFailure:return False
-        if not scopes<=scopes_from_text(row["requested_scopes"]):return False
+        if not scopes<=request_scopes(row,"requested"):return False
         self.code_row=row
         request.user=OWNER
         request.scopes=sorted(scopes)
@@ -242,7 +257,8 @@ class OAuthService:
                 self.client_row(connection,client,now,create=True)
                 connection.execute("DELETE FROM oauth_authorization_requests WHERE completed_at IS NULL AND expires_at<=? AND request_id NOT IN (SELECT request_id FROM oauth_authorization_codes)",(now,))
                 if connection.execute("SELECT count(*) FROM oauth_authorization_requests WHERE completed_at IS NULL AND expires_at>?",(now,)).fetchone()[0]>=256:raise OAuthFailure("temporarily_unavailable",429)
-                connection.execute("INSERT INTO oauth_authorization_requests(request_id,oauth_client_id,redirect_uri,state,browser_binding_hash,requested_scopes,resource,pkce_challenge,pkce_method,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(pending.request_id,client.oauth_client_id,pending.redirect_uri,json.dumps(state),pending.browser_binding_hash," ".join(sorted(scopes)),resource,pending.pkce_challenge,"S256",now,now+CONSENT_TTL))
+                legacy,management=split_scopes(scopes)
+                connection.execute("INSERT INTO oauth_authorization_requests(request_id,oauth_client_id,redirect_uri,state,browser_binding_hash,requested_scopes,requested_management_scopes,resource,pkce_challenge,pkce_method,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(pending.request_id,client.oauth_client_id,pending.redirect_uri,json.dumps(state),pending.browser_binding_hash,legacy,management,resource,pending.pkce_challenge,"S256",now,now+CONSENT_TTL))
                 row=connection.execute("SELECT * FROM oauth_authorization_requests WHERE request_id=?",(pending.request_id,)).fetchone()
             return row,binding
         finally:connection.close()
@@ -288,10 +304,11 @@ class OAuthService:
                     if state is not None:response["state"]=state
                     return "redirect",row["redirect_uri"]+("&" if "?" in row["redirect_uri"] else "?")+urlencode(response)
                 validator=FinanceValidator(self,connection,client,now,pending=row)
-                params={"response_type":"code","client_id":client.oauth_client_id,"redirect_uri":row["redirect_uri"],"scope":row["requested_scopes"],"resource":row["resource"],"code_challenge":row["pkce_challenge"],"code_challenge_method":"S256"}
+                scope_list=sorted(request_scopes(row,"requested"))
+                params={"response_type":"code","client_id":client.oauth_client_id,"redirect_uri":row["redirect_uri"],"scope":" ".join(scope_list),"resource":row["resource"],"code_challenge":row["pkce_challenge"],"code_challenge_method":"S256"}
                 state=json.loads(row["state"])
                 if state is not None:params["state"]=state
-                headers,body,status=FinanceServer(validator).create_authorization_response(ISSUER+"/oauth/authorize?"+urlencode(params),scopes=row["requested_scopes"].split(" "),credentials={"user":OWNER})
+                headers,body,status=FinanceServer(validator).create_authorization_response(ISSUER+"/oauth/authorize?"+urlencode(params),scopes=scope_list,credentials={"user":OWNER})
                 if status!=302 or "Location" not in headers:raise OAuthFailure("server_error",500)
                 return "redirect",headers["Location"]
         finally:connection.close()
@@ -321,11 +338,11 @@ class OAuthService:
         finally:connection.close()
 
     def store_tokens(self, connection, token, request_id, family, now, expires, parent=None):
-        scopes=" ".join(sorted(scopes_from_text(token["scope"])))
-        connection.execute("INSERT INTO oauth_refresh_tokens(token_hash,family_id,parent_hash,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?)",
-                           (digest(token["refresh_token"]),family,parent,scopes,now,expires))
-        connection.execute("INSERT INTO oauth_access_tokens(token_hash,request_id,issuer,created_at,expires_at,family_id,scopes) VALUES(?,?,?,?,?,?,?)",
-                           (digest(token["access_token"]),request_id,ISSUER,now,now+token["expires_in"],family,scopes))
+        scopes,management=split_scopes(scopes_from_text(token["scope"]))
+        connection.execute("INSERT INTO oauth_refresh_tokens(token_hash,family_id,parent_hash,scopes,management_scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",
+                           (digest(token["refresh_token"]),family,parent,scopes,management,now,expires))
+        connection.execute("INSERT INTO oauth_access_tokens(token_hash,request_id,issuer,created_at,expires_at,family_id,scopes,management_scopes) VALUES(?,?,?,?,?,?,?,?)",
+                           (digest(token["access_token"]),request_id,ISSUER,now,now+token["expires_in"],family,scopes,management))
 
     def revoke_family(self, connection, family, now, reason):
         connection.execute("UPDATE oauth_refresh_token_families SET revoked_at=?,revocation_reason=? WHERE family_id=? AND revoked_at IS NULL",(now,reason,family))
@@ -349,7 +366,7 @@ class OAuthService:
             with immediate_transaction(connection):
                 self.client_row(connection,client,now)
                 row=connection.execute("""SELECT r.*,f.family_id,f.created_at AS family_created_at,f.expires_at AS family_expires_at,
-                    f.revoked_at AS family_revoked_at,t.token_hash,t.scopes AS refresh_scopes,t.created_at AS refresh_created_at,
+                    f.revoked_at AS family_revoked_at,t.token_hash,t.scopes AS refresh_scopes,t.management_scopes AS refresh_management_scopes,t.created_at AS refresh_created_at,
                     t.expires_at AS refresh_expires_at,t.consumed_at AS refresh_consumed_at,t.revoked_at AS refresh_revoked_at,
                     code.consumed_at AS code_consumed_at,code.revoked_at AS code_revoked_at
                     FROM oauth_refresh_tokens t JOIN oauth_refresh_token_families f ON f.family_id=t.family_id
@@ -360,9 +377,9 @@ class OAuthService:
                 if row is None or row["oauth_client_id"]!=client.client_id or row["resource"]!=resource or not client.allows_redirect(row["redirect_uri"]):raise OAuthFailure("invalid_grant")
                 if row["owner_subject"]!=OWNER or row["completed_at"] is None or row["revoked_at"] is not None or row["code_consumed_at"] is None or row["code_revoked_at"] is not None:raise OAuthFailure("invalid_grant")
                 if row["family_revoked_at"] is not None or row["refresh_revoked_at"] is not None or row["family_created_at"]>now or row["refresh_created_at"]>now or row["family_expires_at"]<=now or row["refresh_expires_at"]<=now:raise OAuthFailure("invalid_grant")
-                original=scopes_from_text(row["granted_scopes"])
-                current=scopes_from_text(row["refresh_scopes"])
-                if not current<=original or not original<=scopes_from_text(row["requested_scopes"]):raise OAuthFailure("invalid_grant")
+                original=request_scopes(row,"granted")
+                current=stored_scopes(row,"refresh_scopes","refresh_management_scopes")
+                if not current<=original or not original<=request_scopes(row,"requested"):raise OAuthFailure("invalid_grant")
                 if row["refresh_consumed_at"] is not None:
                     self.revoke_family(connection,row["family_id"],now,"reuse")
                     # Return inside the transaction to COMMIT revocation, rather
@@ -382,13 +399,13 @@ class OAuthService:
         if re.fullmatch(re.escape(TOKEN_PREFIX)+r"[A-Za-z0-9_-]{43}",token) is None:return None
         connection=self.db()
         try:
-            row=connection.execute("SELECT r.*,t.issuer,t.created_at AS token_created_at,t.expires_at AS token_expires_at,t.revoked_at AS token_revoked_at,t.family_id,t.scopes AS token_scopes,f.revoked_at AS family_revoked_at,f.expires_at AS family_expires_at,f.request_id AS family_request_id,c.identity_client_id,c.disabled_at,code.consumed_at,code.revoked_at AS code_revoked_at FROM oauth_access_tokens t JOIN oauth_authorization_requests r ON r.request_id=t.request_id JOIN oauth_clients c ON c.oauth_client_id=r.oauth_client_id JOIN oauth_authorization_codes code ON code.request_id=r.request_id LEFT JOIN oauth_refresh_token_families f ON f.family_id=t.family_id WHERE t.token_hash=?",(digest(token),)).fetchone()
+            row=connection.execute("SELECT r.*,t.issuer,t.created_at AS token_created_at,t.expires_at AS token_expires_at,t.revoked_at AS token_revoked_at,t.family_id,t.scopes AS token_scopes,t.management_scopes AS token_management_scopes,f.revoked_at AS family_revoked_at,f.expires_at AS family_expires_at,f.request_id AS family_request_id,c.identity_client_id,c.disabled_at,code.consumed_at,code.revoked_at AS code_revoked_at FROM oauth_access_tokens t JOIN oauth_authorization_requests r ON r.request_id=t.request_id JOIN oauth_clients c ON c.oauth_client_id=r.oauth_client_id JOIN oauth_authorization_codes code ON code.request_id=r.request_id LEFT JOIN oauth_refresh_token_families f ON f.family_id=t.family_id WHERE t.token_hash=?",(digest(token),)).fetchone()
             if row is None or row["issuer"]!=ISSUER or row["resource"]!=RESOURCE or row["token_created_at"]>self.now() or row["token_expires_at"]<=self.now() or row["token_revoked_at"] is not None or row["revoked_at"] is not None or row["disabled_at"] is not None or row["code_revoked_at"] is not None or row["consumed_at"] is None or row["owner_subject"]!=OWNER:return None
             try:
                 client=self.client(row["oauth_client_id"])
                 if row["family_id"] is not None and (row["family_request_id"]!=row["request_id"] or row["family_revoked_at"] is not None or row["family_expires_at"]<=self.now() or row["token_scopes"] is None):return None
-                scopes=scopes_from_text(row["granted_scopes"] if row["token_scopes"] is None else row["token_scopes"])
-                if not scopes<=scopes_from_text(row["granted_scopes"]) or not scopes<=scopes_from_text(row["requested_scopes"]):return None
+                scopes=request_scopes(row,"granted") if row["token_scopes"] is None else stored_scopes(row,"token_scopes","token_management_scopes")
+                if not scopes<=request_scopes(row,"granted") or not scopes<=request_scopes(row,"requested"):return None
             except OAuthFailure:return None
             if client.identity_client_id!=row["identity_client_id"] or not client.allows_redirect(row["redirect_uri"]):return None
             return client.identity_client_id,scopes
@@ -399,8 +416,17 @@ class OAuthService:
         hidden=f'<input type="hidden" name="request_id" value="{escape(row["request_id"],quote=True)}"><input type="hidden" name="csrf" value="{self.csrf(row,binding,purpose)}">'
         client=escape(row["oauth_client_id"])
         if consent:
-            labels={"finance:read":"consultar seus dados financeiros","finance:write":"criar/alterar registros permitidos pelas tools autorizadas"}
-            scopes="".join("<li>"+labels[scope]+"</li>" for scope in row["requested_scopes"].split(" "))
+            labels={
+                    "finance:read":"consultar seus dados financeiros",
+                    "finance:write":"usar as ferramentas legadas de escrita",
+                    "finance:management:read":"consultar registros e históricos de gestão",
+                    "finance:management:write":"registrar receitas, recorrências e parcelamentos",
+                    "finance:catalog:write":"manter cadastros financeiros",
+                    "finance:openfinance:read":"consultar movimentações, projeção e investimentos importados",
+                    "finance:classification:write":"administrar decisões e regras de classificação",
+                    "finance:reconciliation:write":"confirmar e reverter vínculos de conciliação",
+                    "finance:settlement:write":"registrar liquidações no controle financeiro"}
+            scopes="".join("<li>"+labels[scope]+"</li>" for scope in sorted(request_scopes(row,"requested")))
             fields=f'<p>O aplicativo {client} solicita acesso ao Finance V2:</p><ul>{scopes}</ul><p>A autorização pode ser renovada automaticamente por até 30 dias, sem novo login.</p><button name="action" value="allow">AUTORIZAR</button> <button name="action" value="deny">CANCELAR</button>'
             title="Autorizar acesso"
         else:

@@ -232,18 +232,18 @@ def _history(db,query):
             'before':rows[49]['rowid'] if len(rows)>50 else None}
 
 
-def _commit(db, snapshot, body, who, stamp):
+def _commit(db, snapshot, body, who, stamp, *, scoped_replay=False):
     fields(body,('proposal','digest','confirmed'))
     if body['confirmed'] is not True:
         invalid('PROJECTION_CONFIRMATION_REQUIRED')
     digest = string(body['digest'],64)
     item = definition(body['proposal'])
-    existing = db.execute('SELECT link_id,definition FROM finance_projection_link_events WHERE confirmation_digest=?',(digest,)).fetchone()
+    existing = db.execute('SELECT link_id,definition,actor FROM finance_projection_link_events WHERE confirmation_digest=?',(digest,)).fetchone()
     if existing:
         stored = json.loads(existing['definition'])
         stored.pop('basis_total',None)
         stored.pop('binding_hash',None)
-        if stored!=item:
+        if stored!=item or scoped_replay and existing['actor']!=who:
             invalid('PROJECTION_STALE',409)
         state = db.execute("SELECT revision,state FROM finance_projection_link_events WHERE link_id=? ORDER BY revision DESC LIMIT 1",
                            (existing['link_id'],)).fetchone()
@@ -266,7 +266,7 @@ def _commit(db, snapshot, body, who, stamp):
     return {'id':link_id,'revision':1,'state':'CONFIRMED','replayed':False}
 
 
-def _reverse(db,body,who,stamp):
+def _reverse(db,body,who,stamp,*,scoped_replay=False):
     fields(body,('id','revision','confirmed','reason'))
     if body['confirmed'] is not True:
         invalid('PROJECTION_CONFIRMATION_REQUIRED')
@@ -279,7 +279,7 @@ def _reverse(db,body,who,stamp):
     if current is None:
         invalid('RESOURCE_NOT_FOUND',404)
     if current['revision']==2:
-        if json.loads(current['definition']).get('reversal_reason')!=reason:
+        if json.loads(current['definition']).get('reversal_reason')!=reason or scoped_replay and current['actor']!=who:
             invalid('PROJECTION_STALE',409)
         return {'id':link_id,'revision':2,'state':'REVERSED','replayed':True}
     item = {**json.loads(current['definition']),'reversal_reason':reason}
@@ -293,6 +293,13 @@ def _reverse(db,body,who,stamp):
 def dispatch(app,op,identity,body,query):
     if not identity.csrf:
         invalid('FORBIDDEN',403)
+    return execute(app, op, identity.client_id, body, query)
+
+
+def execute(app, op, actor, body, query, *, scoped_replay=False):
+    if op not in {'reconciliation_links','reconciliation_candidates','reconciliation_preview',
+                  'reconciliation_confirm','reconciliation_reverse'}:
+        invalid('NOT_FOUND',404)
     if op!='reconciliation_links' and query:
         invalid()
     service = OpenFinanceService(app.settings,app.clock)
@@ -303,9 +310,9 @@ def dispatch(app,op,identity,body,query):
             with service._write(db):
                 _,stamp = service._time()
                 if op=='reconciliation_reverse':
-                    return _reverse(db,body,identity.client_id,stamp),200
+                    return _reverse(db,body,actor,stamp,scoped_replay=scoped_replay),200
                 snapshot = load_snapshot(db,app.settings,today,time.monotonic()+PROJECTION_SECONDS)
-                return _commit(db,snapshot,body,identity.client_id,stamp),200
+                return _commit(db,snapshot,body,actor,stamp,scoped_replay=scoped_replay),200
         with read_view(db,seconds=PROJECTION_SECONDS) as deadline:
             if op=='reconciliation_links':
                 fields(body,())
