@@ -1,0 +1,251 @@
+{
+  "open_finance_connections_ui.cjs.log": {
+    "process_exit": 0
+  },
+  "open_finance_flow_ui.cjs.log": {
+    "process_exit": 0
+  },
+  "open_finance_overview_ui.cjs.log": {
+    "process_exit": 0
+  },
+  "open_finance_privacy_attributes_ui.cjs.log": {
+    "process_exit": 0
+  },
+  "open_finance_product_concurrency_ui.cjs.log": {
+    "process_exit": 0
+  },
+  "open_finance_product_races_ui.cjs.log": {
+    "process_exit": 0
+  },
+  "open_finance_product_states_ui.cjs.log": {
+    "process_exit": 0
+  },
+  "release_mcp.log": {
+    "passed": true,
+    "tests": 6,
+    "skipped": 0
+  },
+  "test_addon_config_integration.log": {
+    "passed": true,
+    "tests": 8,
+    "skipped": 0
+  },
+  "test_c6r_stress_instrumentation.log": {
+    "passed": true,
+    "tests": 1,
+    "skipped": 0
+  },
+  "test_cancellation.log": {
+    "passed": true,
+    "tests": 12,
+    "skipped": 0
+  },
+  "test_consent_presentation.log": {
+    "passed": true,
+    "tests": 13,
+    "skipped": 0
+  },
+  "test_d08_auth.log": {
+    "passed": true,
+    "tests": 8,
+    "skipped": 0
+  },
+  "test_diagnostics.log": {
+    "passed": true,
+    "tests": 30,
+    "skipped": 0
+  },
+  "test_financial_institutions_ui.cjs.log": {
+    "process_exit": 0
+  },
+  "test_full_coverage.log": {
+    "passed": true,
+    "tests": 21,
+    "skipped": 0
+  },
+  "test_gate_b.log": {
+    "passed": true,
+    "tests": 18,
+    "skipped": 0
+  },
+  "test_gate_c1.log": {
+    "passed": true,
+    "tests": 14,
+    "skipped": 0
+  },
+  "test_gate_c6r.log": {
+    "passed": true,
+    "tests": 8,
+    "skipped": 0
+  },
+  "test_open_finance_034.log": {
+    "passed": true,
+    "tests": 5,
+    "skipped": 0
+  },
+  "test_open_finance_035.log": {
+    "passed": true,
+    "tests": 10,
+    "skipped": 0
+  },
+  "test_open_finance_038_ui.log": {
+    "passed": true,
+    "tests": 4,
+    "skipped": 0
+  },
+  "test_open_finance_038.log": {
+    "passed": true,
+    "tests": 8,
+    "skipped": 0
+  },
+  "test_open_finance_039.log": {
+    "passed": true,
+    "tests": 9,
+    "skipped": 0
+  },
+  "test_open_finance_040.log": {
+    "passed": true,
+    "tests": 5,
+    "skipped": 0
+  },
+  "test_open_finance_041_ui.log": {
+    "passed": true,
+    "tests": 1,
+    "skipped": 0
+  },
+  "test_open_finance_041.log": {
+    "passed": true,
+    "tests": 4,
+    "skipped": 0
+  },
+  "test_open_finance_042_ui.log": {
+    "passed": true,
+    "tests": 1,
+    "skipped": 0
+  },
+  "test_open_finance_042.log": {
+    "passed": true,
+    "tests": 4,
+    "skipped": 0
+  },
+  "test_open_finance_adjusted_diagnostics.log": {
+    "passed": true,
+    "tests": 6,
+    "skipped": 0
+  },
+  "test_open_finance_adjusted_ui.log": {
+    "passed": true,
+    "tests": 1,
+    "skipped": 0
+  },
+  "test_open_finance_adjusted.log": {
+    "passed": true,
+    "tests": 20,
+    "skipped": 0
+  },
+  "test_open_finance_analytics.log": {
+    "passed": true,
+    "tests": 35,
+    "skipped": 0
+  },
+  "test_open_finance_cash_cards_ui.log": {
+    "passed": true,
+    "tests": 1,
+    "skipped": 0
+  },
+  "test_open_finance_cash_cards.log": {
+    "passed": true,
+    "tests": 4,
+    "skipped": 0
+  },
+  "test_open_finance_classification_contract.log": {
+    "passed": true,
+    "tests": 8,
+    "skipped": 0
+  },
+  "test_open_finance_classification_ui.log": {
+    "passed": true,
+    "tests": 1,
+    "skipped": 0
+  },
+  "test_open_finance_classification.log": {
+    "passed": true,
+    "tests": 8,
+    "skipped": 0
+  },
+  "test_open_finance_integrated_ui.log": {
+    "passed": true,
+    "tests": 1,
+    "skipped": 0
+  },
+  "test_open_finance_registry_admin.log": {
+    "passed": true,
+    "tests": 17,
+    "skipped": 0
+  },
+  "test_open_finance_stage31_concurrency.log": {
+    "passed": true,
+    "tests": 4,
+    "skipped": 0
+  },
+  "test_output_privacy.log": {
+    "passed": true,
+    "tests": 6,
+    "skipped": 0
+  },
+  "test_personal_proxy.log": {
+    "passed": true,
+    "tests": 22,
+    "skipped": 0
+  },
+  "test_pluggy_credential_protection.log": {
+    "passed": true,
+    "tests": 7,
+    "skipped": 0
+  },
+  "test_pluggy_keyring.log": {
+    "passed": true,
+    "tests": 4,
+    "skipped": 4
+  },
+  "test_private_registry_tls.log": {
+    "passed": true,
+    "tests": 1,
+    "skipped": 0
+  },
+  "test_release_policy.log": {
+    "passed": true,
+    "tests": 10,
+    "skipped": 0
+  },
+  "test_santander_binding_recovery.log": {
+    "passed": true,
+    "tests": 38,
+    "skipped": 0
+  },
+  "test_snaptrade_036_ui.log": {
+    "passed": true,
+    "tests": 1,
+    "skipped": 0
+  },
+  "test_snaptrade_036.log": {
+    "passed": true,
+    "tests": 14,
+    "skipped": 0
+  },
+  "test_snaptrade_037_ui.log": {
+    "passed": true,
+    "tests": 1,
+    "skipped": 0
+  },
+  "test_snaptrade_037.log": {
+    "passed": true,
+    "tests": 6,
+    "skipped": 0
+  },
+  "test_sqlite_validation.log": {
+    "passed": true,
+    "tests": 18,
+    "skipped": 0
+  }
+}

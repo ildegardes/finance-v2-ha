@@ -1,0 +1,1 @@
+{"months": 12, "resources": 12024, "decisions": 7008, "machine": "AMD64", "python": "3.10.0", "varied": false, "mode": "diagnostics", "attempts": 14, "completed": 14, "wall_s": {"p50": 1.091, "p95": 1.5533, "p99": 1.5533}, "cpu_s": {"p50": 1.0312, "p95": 1.2188, "p99": 1.2188}, "errors": [], "statements": [18], "response_bytes": [128352], "rss_mib": 86.6}

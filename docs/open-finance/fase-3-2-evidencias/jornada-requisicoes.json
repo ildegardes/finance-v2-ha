@@ -1,0 +1,18 @@
+{
+  "initial_ms": 330,
+  "expansion_ms": 100,
+  "initial": [
+    "cards"
+  ],
+  "expansion": [],
+  "detail_ms": 94,
+  "detail": [
+    "facts"
+  ],
+  "between_cards_ms": 96,
+  "afterMutation": [
+    "cards",
+    "facts"
+  ],
+  "after_mutation_ms": 161
+}
