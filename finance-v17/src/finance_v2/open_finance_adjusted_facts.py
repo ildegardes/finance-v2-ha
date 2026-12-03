@@ -121,7 +121,7 @@ def _card_principal(source):
     return source.nature=='DEBT_PRINCIPAL' and source.classification.get('state')=='CLASSIFIED'
 
 
-def _report_budget(snapshot, bill_totals, books, items, issues):
+def _report_budget(snapshot, bill_totals, books, items, issues, diagnostics):
     """Derive each bill's represented principal from existing components and explicit evidence."""
     covered = {}
     for ref,bill in snapshot.bills.items():
@@ -133,11 +133,14 @@ def _report_budget(snapshot, bill_totals, books, items, issues):
             detail, charges, credits, unclear = totals
         evidence = books.basis.get(ref)
         represented = detail
+        basis = None
+        residual_value = None
         if bill.date is None or bill.currency is None:
             _issue(issues,source,'BILL_DATE_OR_CURRENCY_UNPROVEN')
         elif ref[0]=='OF_BILL' and evidence:
             c = {key:money(value) for key,value in evidence['components'].items()}
             eligible = bill.total-c['previous_balance']-c['refinanced_principal']
+            basis = eligible
             if unclear or charges>c['new_charges'] or credits>c['credits']:
                 _issue(issues,source,'BILL_COMPONENTS_NEED_REVIEW')
             else:
@@ -145,6 +148,7 @@ def _report_budget(snapshot, bill_totals, books, items, issues):
                 extra_credits = c['credits']-credits
                 proposed = detail+extra_charges-extra_credits
                 residual = eligible-proposed
+                residual_value = residual
                 if residual<0:
                     _issue(issues,source,'BILL_NEGATIVE_RESIDUAL',difference=decimal_text(residual))
                 else:
@@ -163,10 +167,14 @@ def _report_budget(snapshot, bill_totals, books, items, issues):
         elif ref[0]=='LOCAL_INVOICE' and bill.total is not None and bill.total!=detail:
             _issue(issues,source,'LOCAL_BILL_TOTAL_DIFFERS',detailed=decimal_text(detail),bill_total=decimal_text(bill.total))
         covered[ref] = max(ZERO,represented)
+        if diagnostics is not None:
+            diagnostics[ref] = {'net_observed':detail,'observed_charges':charges,'observed_credits':credits,
+                                'ambiguous':unclear,'eligible_basis':basis,'residual':residual_value,
+                                'represented':covered[ref]}
     return covered
 
 
-def build(snapshot,overrides=None):
+def build(snapshot,overrides=None,*,diagnose=False):
     if overrides:
         updated = dict(snapshot.sources)
         for key,value in overrides.items():
@@ -176,6 +184,7 @@ def build(snapshot,overrides=None):
         snapshot = replace(snapshot,sources=updated)
     books, links, stale = accepted_links(snapshot)
     items, issues = [],[]
+    diagnostics = {} if diagnose else None
     prepared = {}
     bill_totals = defaultdict(lambda:[ZERO,ZERO,ZERO,False])
     transfers = {}
@@ -232,7 +241,7 @@ def build(snapshot,overrides=None):
         items.append(Fact(official,amount,_group(official),'MANUAL_DUPLICATE','suppressed',
                           'CONFIRMED_MANUAL_IMPORT',related=(left,),link=link['link_id']))
     # Payment capacity is determined before filters and independently of payment dates.
-    budgets = _report_budget(snapshot,bill_totals,books,items,issues)
+    budgets = _report_budget(snapshot,bill_totals,books,items,issues,diagnostics)
     open_attested_currencies = {snapshot.bills[ref].currency for ref in books.basis
                                if budgets.get(ref,ZERO)>books.used.get(ref,ZERO)}
     local_payment_budget = dict(budgets)
@@ -298,4 +307,4 @@ def build(snapshot,overrides=None):
             reversal = replace(s,ref=(*s.ref,'REVERSAL'),date=s.reversed_on,nature='REVERSAL')
             _append_disposition(items,reversal,-amount,'OFFICIAL_REVERSAL',related=(s.ref,),group=_group(s))
     snapshot.guard()
-    return items,issues,stale
+    return items,issues,stale,diagnostics,links

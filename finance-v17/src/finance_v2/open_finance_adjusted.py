@@ -16,7 +16,7 @@ EFFECTIVE = ('salary','other_income','proceeds')
 GROUPS = (*EFFECTIVE,'withdrawals','capital_returns','consumption','contributions','adjustment_incoming',
           'adjustment_outgoing','pending_incoming','pending_outgoing')
 PARAMS = {'start','end','currency','connection_id','institution','account_id','card_id','category_id','category',
-          'subcategory_id','subcategory','nature','ticker','group','history','page','page_size','disposition'}
+          'subcategory_id','subcategory','nature','ticker','group','history','page','page_size','disposition','diagnostics'}
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,7 @@ class Filters:
     page: int
     page_size: int
     disposition: str
+    diagnostics: bool
 
     @classmethod
     def from_query(cls,query):
@@ -44,6 +45,9 @@ class Filters:
             invalid('INVALID_PERIOD')
         history = filters.pop('history','0')
         disposition = filters.pop('disposition','all')
+        diagnostics = filters.pop('diagnostics','0')
+        if diagnostics not in ('0','1'):
+            invalid()
         if history not in ('0','1') or disposition not in ('all','included','excluded','suppressed'):
             invalid()
         page,size = (filters.pop(key,default) for key,default in (('page','1'),('page_size','50')))
@@ -57,7 +61,7 @@ class Filters:
                 invalid('INVALID_FILTER_COMBINATION')
         if 'nature' in filters and filters['nature'] not in NATURES or 'group' in filters and filters['group'] not in GROUPS:
             invalid()
-        return cls(start,end,filters,history=='1',int(page),int(size),disposition)
+        return cls(start,end,filters,history=='1',int(page),int(size),disposition,diagnostics=='1')
 
     def matches(self,s,group=None,*,original=False,unknown=False):
         if s.historical and not self.history:
@@ -192,7 +196,8 @@ def report(snapshot,filters,overrides=None,*,include_detail=True):
 
 
 def _report(snapshot,filters,overrides,*,include_detail):
-    facts,issues,stale = build(snapshot,overrides)
+    detail = include_detail and filters.diagnostics
+    facts,issues,stale,clinic,links = build(snapshot,overrides,diagnose=detail)
     visible = [fact for fact in facts if fact.source.date<=snapshot.today and filters.matches(fact.source,fact.group)]
     selected_issues = [(s,reason,extra) for s,reason,extra in issues if filters.matches(s,unknown=True)
                        and (s.date is None or s.date<=snapshot.today)]
@@ -217,11 +222,14 @@ def _report(snapshot,filters,overrides,*,include_detail):
             bank_ignored[(s.currency,s.direction)] += fact.amount
         if s.is_bank and fact.disposition=='suppressed':
             bank_suppressed[(s.currency,s.direction)] += fact.amount
+    gross_sources = []
     for s in snapshot.sources.values():
         if (s.is_bank and s.status=='POSTED' and s.currency and s.amount is not None and s.original_date
             and s.original_date<=snapshot.today and s.direction in ('incoming','outgoing')
             and filters.matches(s,_group(s),original=True)):
             gross[(s.currency,s.direction)] += s.amount
+            if detail:
+                gross_sources.append(s)
             totals[s.currency]
     result = {}
     for currency,data in sorted(totals.items()):
@@ -243,13 +251,27 @@ def _report(snapshot,filters,overrides,*,include_detail):
                            for (currency,month),data in sorted(monthly.items())],
                    total=len(matching),page=filters.page,page_size=filters.page_size,
                    has_more=start+filters.page_size<len(matching),
-                   items=[fact.public() for fact in matching[start:start+filters.page_size]])
+                   items=[_traced(fact,snapshot) for fact in matching[start:start+filters.page_size]])
         out['quality'].update(items=[{'sources':[list(s.ref)],'source_date':s.original_date,'date':s.date,
                                     'amount':decimal_text(s.amount),'currency':s.currency,'reason':reason,**extra}
                                    for s,reason,extra in selected_issues[:100]],
                               stale_links=selected_stale[:100],sample_limit=100)
+    if detail:
+        from .open_finance_adjusted_diagnostics import diagnose
+        out['diagnostics'] = diagnose(snapshot,filters,clinic,links,visible,facts,issues,gross_sources,result)
     snapshot.guard()
     return out
+
+
+def _traced(fact,snapshot):
+    source=fact.source
+    bill=snapshot.bills.get(source.bill)
+    if bill is None:
+        bill=next((snapshot.bills[ref] for ref in fact.related if ref in snapshot.bills),None)
+    original=snapshot.sources.get(source.ref,source).amount
+    if original is None and bill is not None and source.ref[:len(bill.ref)]==bill.ref:
+        original=bill.total
+    return {**fact.public(),'original_amount':decimal_text(original),'invoice_due_date':bill.date if bill else None}
 
 
 def query_report(db,settings,query,today):

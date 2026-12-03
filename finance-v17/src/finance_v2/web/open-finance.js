@@ -10,12 +10,14 @@ import {coverageLabel,runStateLabel} from './open-finance-labels.js';
 import {openFinanceError} from './open-finance-errors.js';
 import {mountCoverage} from './open-finance-coverage.js';
 import {mountAnalyticsFlow} from './open-finance-flow.js';
+import {mountAdjusted} from './open-finance-adjusted.js';
 import {connectionLabel,runSummary} from './open-finance-status.js';
 export {mountAnalyticsOverview};
 
 export function createOpenFinance({api,view,heading,esc,navigation=null,state={},today=null}) {
   let selectedTab=state.selectedTab||'overview';
-  return async function openFinance() {
+  return async function openFinance(initial=null) {
+    if(initial==='adjusted'||initial==='diagnostics')selectedTab=initial;
     heading('Open Finance','Dados bancários importados — não são despesas ou receitas oficiais.');
     const host=document.createElement('section');host.className='of-screen';view.append(host);
     host.innerHTML='<p role="status">Carregando conexões bancárias…</p>';
@@ -28,8 +30,8 @@ export function createOpenFinance({api,view,heading,esc,navigation=null,state={}
     if((navigation&&!navigation.current())||!view.contains(host))return;
     let tabInitialized=false;
     host.innerHTML=
-      `<div class="of-tabs" role="tablist" aria-label="Áreas do Open Finance">${[['overview','Visão geral'],['flow','Movimentações'],['cards','Cartões'],['assets','Investimentos'],['credit','Crédito'],['connections','Conexões']].map(([id,text])=>`<button type="button" role="tab" id="of-tab-${id}" aria-controls="of-panel-${id}" data-of-tab="${id}">${text}</button>`).join('')}</div>
-      ${['overview','flow','cards','assets','credit'].map(id=>`<section hidden role="tabpanel" id="of-panel-${id}" aria-labelledby="of-tab-${id}" class="of-panel"></section>`).join('')}
+      `<div class="of-tabs" role="tablist" aria-label="Áreas do Open Finance">${[['overview','Visão geral'],['flow','Movimentações'],['cards','Cartões'],['assets','Investimentos'],['credit','Crédito'],['adjusted','Financeira ajustada'],['diagnostics','Diagnóstico'],['connections','Conexões']].map(([id,text])=>`<button type="button" role="tab" id="of-tab-${id}" aria-controls="of-panel-${id}" data-of-tab="${id}">${text}</button>`).join('')}</div>
+      ${['overview','flow','cards','assets','credit','adjusted','diagnostics'].map(id=>`<section hidden role="tabpanel" id="of-panel-${id}" aria-labelledby="of-tab-${id}" class="of-panel"></section>`).join('')}
       <section hidden role="tabpanel" id="of-panel-connections" aria-labelledby="of-tab-connections" class="of-panel"><section class="panel"><h2>Conexões bancárias</h2><p>Informações registradas no catálogo.</p>${connectionCards(catalog,esc)}</section><section class="panel of-history"><h2>Histórico das sincronizações manuais</h2><p></p><div data-history></div></section></section>`;
     const tabs=[...host.querySelectorAll('[data-of-tab]')];
     function selectTab(id,focus=false){
@@ -70,9 +72,13 @@ export function createOpenFinance({api,view,heading,esc,navigation=null,state={}
       getPeriod:()=>overview,today:today?.(),snaptrade:!!catalog.snaptrade_enabled}):null;
     const incomes=legacyIncome||mountInvestmentIncome({host,api,esc,navigation,getScope:()=>overview,consolidated});
     mountSnapTradeConnections({host,panel:connectionPanel,api,esc,navigation,today:today?.(),enabled:catalog.snaptrade_enabled});
-    mountAnalyticsOverview({host,api,esc,catalog,navigation,state:overview,today:today?.(),international:!!wealth,consolidated,
+    const adjustedState=state.adjusted??={};
+    const overviewView=mountAnalyticsOverview({host,api,esc,catalog,navigation,state:overview,today:today?.(),international:!!wealth,consolidated,
       onUnified:context=>{wealth?.show(context);selectTab('assets',true);},
-      onPeriod:filters=>{for(const key of ['start','end','currency'])analyticsState[key]=filters[key];},
+      onPeriod:filters=>{
+        for(const key of ['start','end','currency'])analyticsState[key]=filters[key];
+        if(selectedTab==='overview')Object.assign(adjustedState,filters,{period:'custom',account_id:'',card_id:''});
+      },
       onNavigate:context=>{flow.update(context,{load:selectedTab==='flow'});selectTab('flow',true)},
       onAssets:context=>{
         if(!consolidated||!context.income)wealth?.showLegacy();
@@ -101,6 +107,25 @@ export function createOpenFinance({api,view,heading,esc,navigation=null,state={}
     });
     for(const key of ['start','end','currency'])analyticsState[key] ||= overview[key];
     flow=mountAnalyticsFlow({host,api,esc,catalog,navigation,state:analyticsState,onRefresh:()=>{if(view.contains(host)){host.remove();openFinance()}}});
+    function openBank(filters){
+      const currency=filters.currency==='all'?'BRL':filters.currency;
+      if(filters.account_id||filters.card_id){
+        flow.update({...filters,currency,account_id:filters.account_id||filters.card_id,product:filters.card_id?'CREDIT':'BANK'});
+        selectTab('flow',true);
+        return;
+      }
+      overviewView.showBank({...filters,currency});
+      selectTab('overview',true);
+    }
+    const adjustedViews=Object.fromEntries(['adjusted','diagnostics'].map(mode=>[mode,mountAdjusted({
+      panel:host.querySelector('#of-panel-'+mode),api,esc,navigation,catalog,today:today?.(),state:adjustedState,
+      mode,onBank:openBank
+    })]));
+    host.addEventListener('of-tab-selected',event=>{
+      for(const [mode,view] of Object.entries(adjustedViews)){
+        if(event.detail===mode)view.open();else view.close();
+      }
+    });
     const history=host.querySelector('[data-history]');
     host.querySelector('.of-history > p').textContent='Últimas 25 sincronizações registradas. Nenhuma sincronização é iniciada ao abrir esta tela.';
     history.innerHTML=catalog.runs.length?`<ul class="of-run-list">${catalog.runs.slice(0,25).map(r=>`<li><strong>${esc(catalog.connections.find(c=>c.id===r.connection_id)?.institution||'Instituição indisponível')}</strong> · ${esc(runSummary(r,runStateLabel(r.state)))}<small>${dateBR(r.started_at)} · ${r.inserted_count} inseridas · ${r.updated_count} atualizadas · ${r.page_count} páginas${r.error_code?' · '+esc(openFinanceError(r.error_code)):''}</small></li>`).join('')}</ul>`:'<p class="empty">Nenhuma sincronização manual registrada.</p>';

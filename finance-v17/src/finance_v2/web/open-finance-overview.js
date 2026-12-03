@@ -559,4 +559,10 @@ export function mountAnalyticsOverview({host,api,esc,catalog,navigation,state,to
   };
   syncForm();
   if(!panel.hidden)load();
+  return {showBank(filters){
+    flowMode='gross';
+    Object.assign(state,{start:filters.start,end:filters.end,currency:filters.currency,
+      connection_id:filters.connection_id||'',history:'0',periodMode:'custom',perspective:'gross'});
+    if(!panel.hidden){syncForm();load();}
+  }};
 }

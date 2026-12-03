@@ -1,6 +1,7 @@
 import {bankMoney,dateBR,privacyMode} from './privacy.js';
 import {categoryLabel,countBR,institutionName} from './open-finance-labels.js';
 import {createQueryGeneration} from './query-generation.js';
+import {financialPreviewSummary} from './open-finance-adjusted.js';
 
 const endpoint='/open-finance/classification/';
 export const natureNames={
@@ -414,7 +415,8 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       const body={id:rule.id,revision:rule.revision,scope:{
         start:form.elements.start.value,end:form.elements.end.value,currency:form.elements.currency.value,history:form.elements.history.checked,
       }};
-      const response=await post('preview',body);
+      const simulation=await post('financial-preview',body);
+      const response=simulation.direct;
       if(!box.open)return;
       box.querySelector('[data-editor-message]').textContent='';
       if(before!==inputRevision)return;
@@ -427,10 +429,10 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
         '<details><summary>Amostra de movimentações</summary><ul>'+response.sample.map(row=>'<li>'+esc(dateBR(row.date))+' · '+esc(row.description)+' · '+esc(batchNames[row.state])+' · '+
           esc(participationNames[row.previous?.participation]||'')+' → '+esc(participationNames[row.proposed?.participation]||'')+
           (row.proposed?.exclusion_reason?' · '+esc(row.proposed.exclusion_reason):'')+'</li>').join('')+
-        '</ul></details>'+impactMarkup(response.impact)+'<form><label class="of-history-choice"><input type="checkbox" required> Confirmo a classificação das movimentações alteráveis no intervalo acima</label>'+
+        '</ul></details>'+impactMarkup(response.impact)+financialPreviewSummary(simulation.adjusted,esc)+'<form><label class="of-history-choice"><input type="checkbox" required> Confirmo a classificação das movimentações alteráveis no intervalo acima</label>'+
         '<button type="submit" '+(!response.counts.apply||response.can_apply===false?'disabled':'')+'>Aplicar ao histórico</button></form>';
       dialogSubmit(box,target.querySelector('form'),async()=>{
-        const result=await post('apply',{...body,digest:response.digest,confirmed:true});
+        const result=await post('apply',{...body,digest:response.digest,financial_digest:simulation.financial_digest,confirmed:true});
         box.close();report(result.replayed?'Esta operação já foi concluída.':countBR.format(result.applied)+' movimentações classificadas.');reload();
       });
     });
