@@ -125,10 +125,10 @@ def parse(query):
 
 
 @contextmanager
-def read_view(c):
+def read_view(c, *, seconds=None):
     if c.in_transaction:
         fail('READ_VIEW_UNAVAILABLE',503)
-    deadline = time.monotonic() + READ_SECONDS
+    deadline = time.monotonic() + (READ_SECONDS if seconds is None else seconds)
     c.execute('PRAGMA query_only=ON')
     c.set_progress_handler(lambda: int(time.monotonic()>deadline),1000)
     try:

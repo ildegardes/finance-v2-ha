@@ -251,7 +251,7 @@ class SnapTradeTests(unittest.TestCase):
         with closing(connect(historical.db)) as db:
             baseline={line for line in db.iterdump() if '_finance_v2_schema_migrations' not in line
                       and not line.startswith('CREATE TABLE of_classification_events')}
-        self.assertEqual(migrations.migrate(historical.db),[16,17])
+        self.assertEqual(migrations.migrate(historical.db),[16,17,18])
         self.assertEqual(migrations.migrate(historical.db),[])
         with closing(connect(historical.db)) as db:
             self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0],'ok')

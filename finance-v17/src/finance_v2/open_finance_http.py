@@ -80,6 +80,13 @@ OPERATIONS = (
     ('POST','portfolio/activity-rule','portfolio_activity_rule'),
     ('GET','sync-preferences','sync_preferences'), ('POST','sync-preferences','sync_preferences_write'),
     ('GET','catalogs','catalogs'), ('GET','analytics','analytics'),
+    ('GET','adjusted','adjusted'),
+    ('GET','reconciliation/links','reconciliation_links'),
+    ('POST','reconciliation/candidates','reconciliation_candidates'),
+    ('POST','reconciliation/preview','reconciliation_preview'),
+    ('POST','reconciliation/confirm','reconciliation_confirm'),
+    ('POST','reconciliation/reverse','reconciliation_reverse'),
+    ('POST','classification/financial-preview','classification_financial_preview'),
     ('GET','resources','resources'), ('GET','coverage','coverage'),
     ('POST','coverage-sync','coverage_sync'),
     ('GET','domain','domain'), ('GET','relations','relations'),
@@ -270,6 +277,15 @@ def _dispatch_raw(app,operation,identity,body,query,request_id):
         with closing(app.db()) as c:
             c.execute('BEGIN')
             return report(c,app.settings,_datetime(service._time()[1])),200
+    if op=='adjusted':
+        if body:
+            raise SyncError('INVALID_REQUEST',422)
+        from .open_finance_adjusted import query_report
+        with closing(app.db()) as c:
+            return query_report(c,app.settings,query,app.clock.today()),200
+    if op.startswith('reconciliation_'):
+        from .open_finance_reconciliation import dispatch
+        return dispatch(app,op,identity,body,query)
     if op.startswith('classification_'):
         from .open_finance_classification_admin import dispatch
         return dispatch(app,op,identity,body,query)
@@ -505,16 +521,40 @@ def openapi_paths():
                                                   'confirmed':{'type':'boolean','enum':[True]}},
                     'classification_subcategory':{'category_id':integer,'name':text},
                     'classification_seed':{'connection_id':text},
+                    'classification_financial_preview':{'id':text,'revision':integer,'scope':{'type':'object'}},
+
                 }
                 fields = new_requests.get(op)
                 body_schema = {'type':'object'}
                 if fields:
                     body_schema.update(properties=fields,required=list(fields),additionalProperties=False)
+                if op=='classification_financial_preview':
+                    body_schema['properties']['projection']={'type':'object'}
+                    spec['description']+=' Prévia direta e ajustada sobre o mesmo snapshot, sem escrita.'
                 spec['requestBody']={'required':True,'content':{'application/json':{'schema':body_schema}}}
             if op=='classification_audit':
                 parameters=[{'name':'before','in':'query','required':False,'schema':integer}]
             schema={'type':'object'}
             statuses += [404,409,415]
+        elif op=='adjusted':
+            from .open_finance_adjusted import PARAMS
+            parameters=[{'name':name,'in':'query','required':name in ('start','end'),'schema':text}
+                        for name in sorted(PARAMS)]
+            spec['description']='Projeção financeira ajustada por data de apropriação, com totais separados por moeda.'
+            schema={'type':'object','required':['contract','currencies','coverage','quality','items','hierarchy'],
+                    'properties':{'contract':{'enum':['FINANCE-ADJUSTED/1']},'items':{'type':'array','items':{'type':'object'}}}}
+        elif op.startswith('reconciliation_'):
+            spec['description']='Vínculos explícitos e auditáveis para a projeção ajustada. Requer sessão do proprietário.'
+            if method=='POST':
+                parameters=[{'name':'X-CSRF-Token','in':'header','required':True,'schema':text}]
+                keys={'reconciliation_candidates':['source'],'reconciliation_preview':['kind','left','currency','evidence'],
+                      'reconciliation_confirm':['proposal','digest','confirmed'],
+                      'reconciliation_reverse':['id','revision','reason','confirmed']}[op]
+                spec['requestBody']={'required':True,'content':{'application/json':{'schema':{'type':'object','required':keys}}}}
+            else:
+                parameters=[{'name':'before','in':'query','required':False,'schema':integer}]
+            schema={'type':'object'}
+            statuses += [404,409]
         elif op=='analytics':
             from .open_finance_analytics import PARAMS
             sizes={'type':'integer','enum':[25,50,100,250,500],'default':50}

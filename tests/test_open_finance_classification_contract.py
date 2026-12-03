@@ -169,13 +169,13 @@ class ContractMigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path=Path(temp)/'synthetic.sqlite'
             backup=Path(temp)/'backup.sqlite'
-            before=migrations.MIGRATIONS[:-1]
+            before=migrations.MIGRATIONS[:16]
             with patch.object(migrations,'MIGRATIONS',before):
                 self.assertEqual(migrations.migrate(path)[-1],16)
             with closing(connect(path)) as db, closing(sqlite3.connect(backup)) as saved:
                 db.execute("INSERT INTO categories(name,normalized_name,active) VALUES('Histórica','historica',0)")
                 db.backup(saved)
-            self.assertEqual(migrations.migrate(path),[17])
+            self.assertEqual(migrations.migrate(path),[17,18])
             self.assertEqual(migrations.migrate(path),[])
             with closing(connect(path)) as db:
                 self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])

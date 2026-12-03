@@ -1,0 +1,316 @@
+"""Owner-confirmed, append-only evidence backing adjusted financial facts."""
+from collections import defaultdict
+from contextlib import closing
+from datetime import date
+from decimal import localcontext
+from hashlib import sha256
+import time
+import json
+from uuid import uuid4
+
+from .open_finance import OpenFinanceService, SyncError
+from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, currency_code, decimal_text, load_snapshot
+from .open_finance_classification import encode, money, string
+from .open_finance_query import read_view
+
+OFFICIAL = {'EXPENSE_PAYMENT','REVENUE_RECEIPT','LOCAL_CARD'}
+SOURCE_TYPES = OFFICIAL | {'OF_TRANSACTION','OF_BILL','LOCAL_INVOICE'}
+BASIS_FIELDS = ('previous_balance','refinanced_principal','new_charges','credits')
+LINK_KINDS = {'MANUAL_IMPORT','OWN_TRANSFER','BILL_PAYMENT','BILL_BASIS'}
+
+
+def invalid(code='PROJECTION_INVALID', status=422):
+    raise SyncError(code,status)
+
+
+def fields(body,required,optional=()):
+    if not isinstance(body,dict) or not set(required)<=body.keys() or body.keys()-set(required)-set(optional):
+        invalid()
+
+
+def reference(raw):
+    if not isinstance(raw,list) or not raw or not isinstance(raw[0],str) or raw[0] not in SOURCE_TYPES:
+        invalid()
+    kind = raw[0]
+    if len(raw)!=(4 if kind.startswith('OF_') else 2):
+        invalid()
+    ref = tuple(string(value,200) for value in raw)
+    if len(ref)==2 and (not ref[1].isascii() or not ref[1].isdecimal() or len(ref[1])>19 or not 0<int(ref[1])<2**63 or str(int(ref[1]))!=ref[1]):
+        invalid()
+    return ref
+
+
+def amount_text(raw, *, zero=False):
+    if not isinstance(raw,str):
+        invalid()
+    amount = money(raw)
+    if amount is None or amount<ZERO or not zero and amount==ZERO:
+        invalid()
+    return decimal_text(amount.normalize()) if amount else '0'
+
+
+def definition(body):
+    fields(body,('kind','left','currency','evidence'),('right','amount','components'))
+    kind = body['kind']
+    if not isinstance(kind,str) or kind not in LINK_KINDS or not currency_code(body['currency']):
+        invalid()
+    left = reference(body['left'])
+    result = {'kind':kind,'left':list(left),'currency':body['currency'],'evidence':string(body['evidence'],500).strip()}
+    if kind=='BILL_BASIS':
+        if left[0]!='OF_BILL' or 'right' in body or 'amount' in body:
+            invalid()
+        components = body.get('components')
+        fields(components,BASIS_FIELDS)
+        result['components'] = {key:amount_text(components[key],zero=True) for key in BASIS_FIELDS}
+    else:
+        if 'components' in body or 'right' not in body or 'amount' not in body:
+            invalid()
+        right = reference(body['right'])
+        if left==right or left[0]!='OF_TRANSACTION':
+            invalid()
+        if (kind=='MANUAL_IMPORT' and right[0] not in OFFICIAL
+            or kind=='OWN_TRANSFER' and (right[0]!='OF_TRANSACTION' or left[1:3]==right[1:3])
+            or kind=='BILL_PAYMENT' and right[0] not in ('OF_BILL','LOCAL_INVOICE')):
+            invalid()
+        if kind=='OWN_TRANSFER' and right<left:
+            left,right = right,left
+        result.update(left=list(left),right=list(right),amount=amount_text(body['amount']))
+    return result
+
+
+class Allocations:
+    """Track each source's capacity once, across all competing agreements."""
+    def __init__(self):
+        self.used = defaultdict(lambda:ZERO)
+        self.kinds = {}
+        self.basis = {}
+
+    def accept(self, snapshot, item):
+        kind = item['kind']
+        left = tuple(item['left'])
+        right = tuple(item.get('right',()))
+        currency = item['currency']
+        if any(snapshot.bindings.get(cid)!=expected for cid,expected in item.get('binding_hash',{}).items()):
+            return 'SOURCE_BINDING_CHANGED'
+        if kind=='BILL_BASIS':
+            bill = snapshot.bills.get(left)
+            if bill is None or bill.currency!=currency or bill.date is None or bill.total is None:
+                return 'BILL_EVIDENCE_MISSING'
+            if item.get('basis_total') is not None and money(item['basis_total'])!=bill.total:
+                return 'BILL_TOTAL_CHANGED'
+            if left in self.basis:
+                return 'BILL_BASIS_ALREADY_CONFIRMED'
+            c = {key:money(value) for key,value in item['components'].items()}
+            eligible = bill.total-c['previous_balance']-c['refinanced_principal']
+            if eligible<0 or c['new_charges']>eligible+c['credits']:
+                return 'BILL_COMPONENTS_INCONSISTENT'
+            self.basis[left] = item
+            return None
+        source = snapshot.sources.get(left)
+        target = snapshot.bills.get(right) if kind=='BILL_PAYMENT' else snapshot.sources.get(right)
+        if source is None or target is None or not source.valid or source.reversed_on:
+            return 'SOURCE_UNAVAILABLE'
+        if source.currency!=currency or target.currency!=currency:
+            return 'CURRENCY_MISMATCH'
+        amount = money(item['amount'])
+        if amount is None or not self._available(left,source.amount,amount,kind):
+            return 'ALLOCATION_EXCEEDS_SOURCE'
+        if kind=='BILL_PAYMENT':
+            if not source.is_bank or source.direction!='outgoing' or source.nature not in ('CARD_PAYMENT','UNKNOWN','SETTLEMENT'):
+                return 'PAYMENT_SOURCE_INCOMPATIBLE'
+            if target.date is None or target.total is not None and self.used[right]+amount>target.total:
+                return 'PAYMENT_EXCEEDS_BILL'
+        else:
+            if not target.valid or target.reversed_on:
+                return 'SOURCE_UNAVAILABLE'
+            if not self._available(right,target.amount,amount,kind):
+                return 'ALLOCATION_EXCEEDS_SOURCE'
+            if kind=='OWN_TRANSFER':
+                if not source.is_bank or not target.is_bank or source.direction==target.direction:
+                    return 'TRANSFER_DIRECTION_INCOMPATIBLE'
+                if source.amount!=amount or target.amount!=amount:
+                    return 'TRANSFER_REQUIRES_FULL_ALLOCATION'
+            elif (source.direction!=target.direction or bool(source.card)!=bool(target.card)
+                  or source.card and (source.bill is None or source.bill not in snapshot.bills
+                                     or snapshot.bills[source.bill].date is None
+                                     or snapshot.bills[source.bill].currency!=currency
+                                     or source.nature not in ('EXPENSE','UNKNOWN','TAX','CHARGE'))):
+                return 'MANUAL_SOURCE_INCOMPATIBLE'
+        self.used[left] += amount
+        self.used[right] += amount
+        self.kinds[left] = kind
+        self.kinds[right] = kind
+        return None
+
+    def _available(self, ref, capacity, amount, kind):
+        return self.kinds.get(ref,kind)==kind and self.used[ref]+amount<=capacity
+
+
+def accepted_links(snapshot):
+    books = Allocations()
+    active,stale = [],[]
+    for row in snapshot.links:
+        item = {**row['definition'],'link_id':row['link_id'],'revision':row['revision']}
+        reason = books.accept(snapshot,item)
+        if reason:
+            stale.append({'link_id':row['link_id'],'kind':row['kind'],'reason':reason,
+                          'sources':[obj for obj in (item['left'],item.get('right')) if obj]})
+        else:
+            active.append(item)
+    return books,active,stale
+
+
+def _evidence_key(snapshot, ref):
+    source = snapshot.sources.get(ref)
+    if source:
+        return [source.fingerprint,decimal_text(source.amount),source.currency,source.direction,source.date,
+                source.status,source.reversed_on,source.bill,source.classification]
+    bill = snapshot.bills.get(ref)
+    return [bill.fingerprint,bill.date,decimal_text(bill.total),bill.currency] if bill else None
+
+
+def snapshot_token(snapshot, refs=None):
+    """Fingerprint the evidence, including changes made by a concurrent reclassification."""
+    keys = sorted(refs if refs is not None else snapshot.sources.keys() | snapshot.bills.keys())
+    digest = sha256(encode([snapshot.today,snapshot.coverage,snapshot.bindings,snapshot.link_revision]).encode())
+    for key in keys:
+        digest.update(encode([key,_evidence_key(snapshot,key)]).encode())
+    for row in snapshot.links:
+        item = row['definition']
+        if refs is None or any(tuple(item.get(side,())) in refs for side in ('left','right')):
+            digest.update(encode([row['link_id'],row['revision'],item]).encode())
+    return digest.hexdigest()
+
+
+def _preview(snapshot, item):
+    books,_,_ = accepted_links(snapshot)
+    item = dict(item)
+    if item['kind']=='BILL_BASIS':
+        bill = snapshot.bills.get(tuple(item['left']))
+        if bill and bill.total is not None:
+            item['basis_total'] = decimal_text(bill.total)
+    refs = {tuple(item[side]) for side in ('left','right') if side in item}
+    item['binding_hash'] = {ref[1]:snapshot.bindings.get(ref[1]) for ref in refs if ref[0].startswith('OF_')}
+    reason = books.accept(snapshot,item)
+    digest = sha256(encode([item,snapshot_token(snapshot,refs)]).encode()).hexdigest()
+    return {'contract':'FINANCE-RECONCILIATION/1','digest':digest,'valid':reason is None,'reason':reason,
+            'proposal':{key:value for key,value in item.items() if key not in ('binding_hash','basis_total')},
+            'bill_total_observed':item.get('basis_total'),'sources':[{'reference':list(ref),'available':_evidence_key(snapshot,ref) is not None}
+                                       for ref in sorted(refs)]}
+
+
+def _candidates(snapshot, body):
+    fields(body,('source',))
+    ref = reference(body['source'])
+    source = snapshot.sources.get(ref)
+    if not source or not source.valid or ref[0]!='OF_TRANSACTION':
+        invalid('RESOURCE_NOT_FOUND',404)
+    candidates = []
+    for other in snapshot.sources.values():
+        if (other.ref[0] not in OFFICIAL or not other.valid or other.reversed_on or other.currency!=source.currency
+            or other.direction!=source.direction or bool(other.card)!=bool(source.card)):
+            continue
+        days = abs((date.fromisoformat(other.date)-date.fromisoformat(source.date)).days)
+        if days<=7:
+            candidates.append((abs(other.amount-source.amount),days,other.ref,other))
+    return {'contract':'FINANCE-RECONCILIATION/1','confirmed':False,'count':len(candidates),
+            'items':[{'reference':list(other.ref),'category':other.category,'date':other.date,
+                      'amount':decimal_text(other.amount),'currency':other.currency,'distance_days':days}
+                     for _,days,_,other in sorted(candidates)[:50]]}
+
+
+def _history(db,query):
+    if set(query)-{'before'}:
+        invalid()
+    before=query.get('before',['9223372036854775807'])[0]
+    if not before.isascii() or not before.isdecimal() or len(before)>19 or not 0<int(before)<=2**63-1:
+        invalid()
+    rows = db.execute("""SELECT rowid,link_id,revision,state,kind,definition,recorded_at,actor
+                        FROM finance_projection_link_events WHERE rowid<? ORDER BY rowid DESC LIMIT 51""",(int(before),)).fetchall()
+    return {'contract':'FINANCE-RECONCILIATION/1',
+            'items':[{**dict(row),'definition':json.loads(row['definition'])} for row in rows[:50]],
+            'before':rows[49]['rowid'] if len(rows)>50 else None}
+
+
+def _commit(db, snapshot, body, who, stamp):
+    fields(body,('proposal','digest','confirmed'))
+    if body['confirmed'] is not True:
+        invalid('PROJECTION_CONFIRMATION_REQUIRED')
+    digest = string(body['digest'],64)
+    item = definition(body['proposal'])
+    existing = db.execute('SELECT link_id,definition FROM finance_projection_link_events WHERE confirmation_digest=?',(digest,)).fetchone()
+    if existing:
+        stored = json.loads(existing['definition'])
+        stored.pop('basis_total',None)
+        stored.pop('binding_hash',None)
+        if stored!=item:
+            invalid('PROJECTION_STALE',409)
+        state = db.execute("SELECT revision,state FROM finance_projection_link_events WHERE link_id=? ORDER BY revision DESC LIMIT 1",
+                           (existing['link_id'],)).fetchone()
+        return {'id':existing['link_id'],**dict(state),'replayed':True}
+    outcome = _preview(snapshot,item)
+    if outcome['digest']!=digest:
+        invalid('PROJECTION_STALE',409)
+    if not outcome['valid']:
+        invalid(outcome['reason'],409)
+    refs = (tuple(item[side]) for side in ('left','right') if side in item)
+    item['binding_hash'] = {ref[1]:snapshot.bindings.get(ref[1]) for ref in refs if ref[0].startswith('OF_')}
+    if item['kind']=='BILL_BASIS':
+        item['basis_total'] = outcome['bill_total_observed']
+    link_id = uuid4().hex
+    db.execute("""INSERT INTO finance_projection_link_events
+                 (link_id,revision,state,kind,left_ref,right_ref,definition,confirmation_digest,recorded_at,actor)
+                 VALUES (?,1,'CONFIRMED',?,?,?,?,?,?,?)""",
+               (link_id,item['kind'],encode(item['left']),encode(item['right']) if 'right' in item else None,
+                encode(item),digest,stamp,who))
+    return {'id':link_id,'revision':1,'state':'CONFIRMED','replayed':False}
+
+
+def _reverse(db,body,who,stamp):
+    fields(body,('id','revision','confirmed','reason'))
+    if body['confirmed'] is not True:
+        invalid('PROJECTION_CONFIRMATION_REQUIRED')
+    link_id = string(body['id'],32)
+    reason = string(body['reason'],500).strip()
+    if type(body['revision']) is not int or body['revision']!=1:
+        invalid('PROJECTION_STALE',409)
+    current = db.execute("SELECT * FROM finance_projection_link_events WHERE link_id=? ORDER BY revision DESC LIMIT 1",
+                         (link_id,)).fetchone()
+    if current is None:
+        invalid('RESOURCE_NOT_FOUND',404)
+    if current['revision']==2:
+        if json.loads(current['definition']).get('reversal_reason')!=reason:
+            invalid('PROJECTION_STALE',409)
+        return {'id':link_id,'revision':2,'state':'REVERSED','replayed':True}
+    item = {**json.loads(current['definition']),'reversal_reason':reason}
+    db.execute("""INSERT INTO finance_projection_link_events
+                 (link_id,revision,state,previous_revision,kind,left_ref,right_ref,definition,recorded_at,actor)
+                 VALUES (?,2,'REVERSED',1,?,?,?,?,?,?)""",
+               (link_id,current['kind'],current['left_ref'],current['right_ref'],encode(item),stamp,who))
+    return {'id':link_id,'revision':2,'state':'REVERSED','replayed':False}
+
+
+def dispatch(app,op,identity,body,query):
+    if not identity.csrf:
+        invalid('FORBIDDEN',403)
+    if op!='reconciliation_links' and query:
+        invalid()
+    service = OpenFinanceService(app.settings,app.clock)
+    today = service.clock.today()
+    with closing(app.db()) as db, localcontext() as context:
+        context.prec = 96
+        if op in ('reconciliation_confirm','reconciliation_reverse'):
+            with service._write(db):
+                _,stamp = service._time()
+                if op=='reconciliation_reverse':
+                    return _reverse(db,body,identity.client_id,stamp),200
+                snapshot = load_snapshot(db,app.settings,today,time.monotonic()+PROJECTION_SECONDS)
+                return _commit(db,snapshot,body,identity.client_id,stamp),200
+        with read_view(db,seconds=PROJECTION_SECONDS) as deadline:
+            if op=='reconciliation_links':
+                fields(body,())
+                return _history(db,query),200
+            snapshot = load_snapshot(db,app.settings,today,deadline)
+            if op=='reconciliation_candidates':
+                return _candidates(snapshot,body),200
+            return _preview(snapshot,definition(body)),200

@@ -5,6 +5,7 @@ from contextlib import closing
 from hashlib import sha256
 import json
 import sqlite3
+import time
 from uuid import uuid4
 
 from .open_finance import OpenFinanceService, SyncError
@@ -200,8 +201,10 @@ class ClassificationAdmin:
     def dispatch(self, action, body, query, actor):
         if query and (action not in ('audit',) or set(query) != {'before'}):
             invalid()
-        if action in ('catalog','audit','preview','batch_preview'):
-            with closing(self.service._db()) as db, read_view(db):
+        if action in ('catalog','audit','preview','batch_preview','financial_preview'):
+            from .open_finance_adjusted_sources import PROJECTION_SECONDS
+            seconds = PROJECTION_SECONDS if action=='financial_preview' else None
+            with closing(self.service._db()) as db, read_view(db,seconds=seconds) as deadline:
                 if action=='catalog':
                     _required(body,())
                     return self.catalog(db)
@@ -211,6 +214,13 @@ class ClassificationAdmin:
                     if not raw.isascii() or not raw.isdecimal() or len(raw)>19 or int(raw)>2**63-1:
                         invalid()
                     return self.audit(db,int(raw))
+                if action=='financial_preview':
+                    _required(body,('id','revision','scope'),('projection',))
+                    request = {key:body[key] for key in ('id','revision','scope')}
+                    direct,plan = self._plan(db,request)
+                    adjusted = self._adjusted(db,request,plan,body.get('projection'),deadline)
+                    return {'direct':direct,'adjusted':adjusted,
+                            'financial_digest':self._financial_digest(direct['digest'],adjusted)}
                 return self.batch_plan(db,body)[0] if action=='batch_preview' else self.preview(db,body)
         with closing(self.service._db()) as db, self.service._write(db):
             _, stamp = self.service._time()
@@ -445,8 +455,17 @@ class ClassificationAdmin:
             WHERE t.connection_id=? AND t.resource='transactions' AND t.state='PRESENT'
               AND (?='ALL' OR json_extract(t.payload_json,'$.currencyCode')=?)
               AND substr(json_extract(t.payload_json,'$.date'),1,10) BETWEEN ? AND ?
+              AND (? IS NULL OR t.parent_id=?)
+              AND (? IS NULL OR json_extract(a.payload_json,'$.type')=?)
+              AND (? IS NULL OR json_extract(t.payload_json,'$.type')=?)
             ORDER BY t.parent_id,t.external_id LIMIT ?"""
-        snapshots = db.execute(query,(cid,scope['currency'],scope['currency'],scope['start'],scope['end'],MAX_MATCHES+1)).fetchall()
+        # Narrow the candidate scan only by conditions equivalent to the Facts matcher.
+        # Direction "unknown" still goes through the Python matcher.
+        currency = condition.get('currency',scope['currency'])
+        account,product = condition.get('account_id'),condition.get('product')
+        direction = {'incoming':'CREDIT','outgoing':'DEBIT'}.get(condition.get('direction'))
+        snapshots = db.execute(query,(cid,currency,currency,scope['start'],scope['end'],
+                                     account,account,product,product,direction,direction,MAX_MATCHES+1)).fetchall()
         if len(snapshots)>MAX_MATCHES:
             raise SyncError('CLASSIFICATION_LIMIT',409)
         signature = sha256(encode([id,revision,scope,latest]).encode())
@@ -505,8 +524,27 @@ class ClassificationAdmin:
         preview,_ = self._plan(db,body)
         return preview
 
+    def _adjusted(self,db,request,plan,projection,deadline=None,*,token_only=False):
+        from .open_finance_adjusted import financial_preview
+        if deadline is None:
+            from .open_finance_adjusted_sources import PROJECTION_SECONDS
+            deadline = time.monotonic()+PROJECTION_SECONDS
+        return financial_preview(db,self.service.settings,self.service.clock.today(),request['scope'],
+                                 plan,projection,deadline,token_only=token_only)
+
+    @staticmethod
+    def _financial_digest(digest,adjusted):
+        return sha256(encode([digest,adjusted['snapshot'],adjusted['filters']]).encode()).hexdigest()
+
     def apply(self,db,body,actor,stamp):
-        _required(body,('id','revision','scope','digest','confirmed'))
+        _required(body,('id','revision','scope','digest','confirmed'),('financial_digest','projection'))
+        if 'projection' in body and 'financial_digest' not in body:
+            invalid()
+        stored_scope = body['scope']
+        if 'financial_digest' in body:
+            string(body['financial_digest'],64)
+            stored_scope = {**_scope(stored_scope),'financial_digest':body['financial_digest'],
+                            'projection':body.get('projection')}
         digest = string(body['digest'],64)
         if body['confirmed'] is not True:
             invalid('CLASSIFICATION_CONFIRMATION_REQUIRED')
@@ -514,7 +552,7 @@ class ClassificationAdmin:
         already = db.execute("SELECT * FROM of_classification_batches WHERE preview_digest=?",(digest,)).fetchone()
         if already:
             if (already['rule_id'],already['rule_revision'],already['scope_json']) != (
-                request['id'],request['revision'],encode(request['scope'])
+                request['id'],request['revision'],encode(stored_scope)
             ):
                 raise SyncError('CLASSIFICATION_STALE',409)
             return {'id':already['id'],'replayed':True}
@@ -524,9 +562,13 @@ class ClassificationAdmin:
         preview,plan = self._plan(db,request)
         if preview['digest']!=digest:
             raise SyncError('CLASSIFICATION_STALE',409)
+        if 'financial_digest' in body:
+            adjusted = self._adjusted(db,request,plan,body.get('projection'),token_only=True)
+            if body['financial_digest']!=self._financial_digest(digest,adjusted):
+                raise SyncError('CLASSIFICATION_STALE',409)
         batch = uuid4().hex
         db.execute("""INSERT INTO of_classification_batches(id,preview_digest,rule_id,rule_revision,created_at,actor,scope_json)
-            VALUES (?,?,?,?,?,?,?)""",(batch,digest,request['id'],request['revision'],stamp,actor,encode(request['scope'])))
+            VALUES (?,?,?,?,?,?,?)""",(batch,digest,request['id'],request['revision'],stamp,actor,encode(stored_scope)))
         for key,previous,previous_json,effective,decision in plan:
             _append(db,key,'BATCH',stamp,actor,decision,previous,previous_json,effective=effective,batch=batch)
         return {'id':batch,'applied':len(plan),'replayed':False}
