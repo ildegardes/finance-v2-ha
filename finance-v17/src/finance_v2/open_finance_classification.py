@@ -8,6 +8,7 @@ import re
 import unicodedata
 
 from .open_finance import SyncError
+from .open_finance_query import civil
 
 NATURES = {
     'INCOME': 'Receita pessoal ou operacional', 'EXPENSE': 'Despesa', 'SALARY': 'Salário',
@@ -33,8 +34,11 @@ CONDITION_FIELDS = {'connection_id', 'account_id', 'product', 'direction', 'cate
 MATCH_MODES = {'exact', 'original', 'contains', 'prefix', 'terms', 'suffix'}
 
 
+_CANONICAL_JSON = json.JSONEncoder(sort_keys=True, ensure_ascii=True, separators=(',',':'))
+
+
 def encode(value):
-    return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(',',':'))
+    return _CANONICAL_JSON.encode(value)
 
 
 def invalid(code='CLASSIFICATION_INVALID'):
@@ -60,8 +64,10 @@ def money(value):
         if not isinstance(value, (str, int, Decimal)) or isinstance(value, bool) or len(str(value)) > 80:
             return None
         number = Decimal(value)
-        if number.is_finite() and len(number.as_tuple().digits) <= 40 and abs(number.as_tuple().exponent) <= 20:
-            return number
+        if number.is_finite():
+            parts = number.as_tuple()
+            if len(parts.digits) <= 40 and abs(parts.exponent) <= 20:
+                return number
     except (ValueError, InvalidOperation):
         pass
     return None
@@ -110,8 +116,9 @@ def classification_contract(decision, facts):
     mode, excluded = participation(decision)
     quality = facts.direction == 'unknown' or facts.amount is None or not isinstance(facts.currency,str) or not re.fullmatch(r'[A-Z]{3}',facts.currency) or not facts.date or facts.status not in ('POSTED','PENDING')
     pending = decision['review'] != 'CONFIRMED' or nature == 'UNKNOWN'
-    verified = bool(facts.connector_id and ITAU.fullmatch(normalize(facts.connector_name or '')))
-    if decision['origin'] == 'NATIVE' and not verified:
+    if decision['origin'] == 'NATIVE' and not (
+        facts.connector_id and ITAU.fullmatch(normalize(facts.connector_name or ''))
+    ):
         pending = True
         if mode == 'DEFAULT':
             excluded = False
@@ -209,7 +216,7 @@ def rule_definition(raw):
             'priority':priority,'enabled':enabled,'prospective':raw.get('prospective',True),'conditions':conditions,'result':result_definition(raw['result'])}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Facts:
     key: tuple
     institution: str
@@ -232,18 +239,24 @@ class Facts:
 
     @classmethod
     def from_row(cls, row, institution, product, category, connector=None):
-        data = row['data']
+        return cls.from_observation(
+            (row['connection_id'],row['parent_id'],row['external_id']), row['data'],
+            institution, product, category, connector, row.get('first_sequence',0), row.get('last_run_id'),
+        )
+
+    @classmethod
+    def from_observation(cls, key, data, institution, product, category, connector, sequence, observation,
+                         *, normalize_text=normalize):
         description = data.get('descriptionRaw') or data.get('description') or ''
         direction = {'CREDIT':'incoming','DEBIT':'outgoing'}.get(data.get('type'),'unknown')
-        from .open_finance_query import civil
         payment = object_field(data.get('paymentData'))
         party = object_field(payment.get('payer' if direction=='incoming' else 'receiver'))
         party_name = party.get('name')
-        return cls((row['connection_id'],row['parent_id'],row['external_id']), institution, product,
-                   direction, description, normalize(description), category, data.get('operationType'),
-                   data.get('currencyCode'), row.get('first_sequence', 0), money(data.get('amount')),
-                    normalize(party_name) if isinstance(party_name,str) and party_name.strip() and direction!='unknown' else None,
-                    civil(data.get('date')), data.get('status'), *(connector or (None,None,None)), row.get('last_run_id'))
+        counterparty = (normalize_text(party_name)
+                        if isinstance(party_name,str) and party_name.strip() and direction!='unknown' else None)
+        return cls(key, institution, product, direction, description, normalize_text(description), category,
+                   data.get('operationType'), data.get('currencyCode'), sequence, money(data.get('amount')),
+                   counterparty, civil(data.get('date')), data.get('status'), *(connector or (None,None,None)), observation)
 
 
 def matches(conditions, facts, normalized=None):
@@ -320,10 +333,11 @@ def native_catalog():
              'result':result} for id,direction,pattern,result in NATIVE_RULES]
 
 
-def native(facts):
-    provider_name = normalize(facts.connector_name or '')
-    name = provider_name if ITAU.fullmatch(provider_name) else normalize(facts.institution)
-    if facts.product != 'BANK' or facts.currency != 'BRL' or not ITAU.fullmatch(name):
+def native(facts, normalize_text=normalize):
+    if facts.product != 'BANK' or facts.currency != 'BRL':
+        return None
+    provider_name = normalize_text(facts.connector_name or '')
+    if not (ITAU.fullmatch(provider_name) or ITAU.fullmatch(normalize_text(facts.institution))):
         return None
     for id,direction,pattern,result in NATIVE_RULES:
         match = pattern.fullmatch(facts.normalized) if direction == facts.direction else None
@@ -335,10 +349,11 @@ def native(facts):
 
 
 class Classifier:
-    def __init__(self, db, connection_ids):
+    def __init__(self, db, connection_ids, *, normalize_text=normalize, decode_decision=json.loads):
+        self.normalize_text = normalize_text
         scope = encode(list(connection_ids))
         self.overrides = {tuple(row[k] for k in ('connection_id','account_id','transaction_id')):
-                          (row['id'], json.loads(row['decision_json']) if row['decision_json'] else None)
+                          (row['id'], decode_decision(row['decision_json']) if row['decision_json'] else None)
                           for row in db.execute("""SELECT connection_id,account_id,transaction_id,id,decision_json
                             FROM of_classification_current WHERE connection_id IN (SELECT value FROM json_each(?))""",(scope,))}
         self.connectors = connector_evidence(db, connection_ids)
@@ -388,7 +403,7 @@ class Classifier:
             else:
                 inferred = custom_decision(id,revision,winner,facts)
         else:
-            item = native(facts)
+            item = native(facts,self.normalize_text)
             if item and item['rule_id'] not in self.disabled_natives:
                 inferred = item
         return {**(inferred or {'category':None,'nature':'UNKNOWN',

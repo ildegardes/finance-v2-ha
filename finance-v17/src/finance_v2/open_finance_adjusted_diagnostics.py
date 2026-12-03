@@ -14,10 +14,11 @@ def _ratio(count, total):
     return decimal_text(Decimal(count)/Decimal(total)) if total else None
 
 
-def _sum_by_reference(facts):
+def _sum_by_reference(facts, references):
     result = defaultdict(lambda:defaultdict(lambda:ZERO))
     for fact in facts:
-        result[fact.source.ref][fact.disposition] += fact.amount
+        if fact.source.ref in references:
+            result[fact.source.ref][fact.disposition] += fact.amount
     return result
 
 
@@ -32,8 +33,8 @@ def _payments(snapshot, scope, facts, links):
     for link in links:
         if link['kind']=='BILL_PAYMENT':
             allocations[tuple(link['left'])].append(link)
-    amounts = _sum_by_reference(facts)
     payments = []
+    selected = []
     scenarios = defaultdict(lambda:[ZERO,ZERO,ZERO,0])
     by_bill = defaultdict(list)
     for source in snapshot.sources.values():
@@ -44,8 +45,10 @@ def _payments(snapshot, scope, facts, links):
         accepted = allocations.get(source.ref,[])
         for allocation in accepted:
             by_bill[tuple(allocation['right'])].append((source,allocation))
-        if not scope.matches(source,unknown=True):
-            continue
+        if scope.matches(source,unknown=True):
+            selected.append((source,accepted))
+    amounts = _sum_by_reference(facts,{source.ref for source,_ in selected})
+    for source,accepted in selected:
         linked = sum((money(link['amount']) for link in accepted),ZERO)
         applied = amounts[source.ref]
         unresolved = source.amount-linked if source.amount is not None else None

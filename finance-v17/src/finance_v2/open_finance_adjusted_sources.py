@@ -1,13 +1,14 @@
 """Read the existing financial sources in one transaction for the adjusted projection."""
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
+from functools import lru_cache
 import json
 import re
 import time
 
 from .open_finance import SyncError
 from .open_finance_analytics import _category
-from .open_finance_classification import Classifier, Facts, classification_contract, encode, money
+from .open_finance_classification import Classifier, Facts, classification_contract, encode, money, normalize
 from .open_finance_query import civil
 from .open_finance_registry import connection_views
 
@@ -28,7 +29,7 @@ def decimal_text(value):
     return format(value,'f') if value is not None else None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Source:
     ref: tuple
     amount: Decimal | None
@@ -68,13 +69,17 @@ class Source:
 
     def decision(self, value, facts):
         contract = classification_contract(value,facts)
-        return replace(self, nature=contract['nature'], category=contract.get('category') or self.category,
-                       category_id=contract.get('category_id'),subcategory=contract.get('subcategory'),
-                       subcategory_id=contract.get('subcategory_id'),ticker=contract.get('asset'),
-                       classification=contract)
+        return replace(self, **_decision_fields(contract,self.category))
 
 
-@dataclass(frozen=True)
+def _decision_fields(contract, category):
+    return {'nature':contract['nature'],'category':contract.get('category') or category,
+            'category_id':contract.get('category_id'),'subcategory':contract.get('subcategory'),
+            'subcategory_id':contract.get('subcategory_id'),'ticker':contract.get('asset'),
+            'classification':contract}
+
+
+@dataclass(frozen=True, slots=True)
 class Bill:
     ref: tuple
     date: str | None
@@ -149,7 +154,7 @@ def _official(db):
                      fingerprint=encode(dict(row)),description=row['description'])
 
 
-def _provider(db, views):
+def _provider(db, views, retain_facts):
     scope = encode(sorted(views))
     rows = _bounded(db, """SELECT r.connection_id,r.resource,r.parent_id,r.external_id,r.payload_json,
                     r.payload_hash,r.last_run_id,coalesce(s.sequence,0) AS first_sequence
@@ -159,17 +164,22 @@ def _provider(db, views):
              ORDER BY r.connection_id,r.resource,r.parent_id,r.external_id""", (scope,))
     accounts = {}
     bills = {}
-    classifier = Classifier(db,views.keys())
+    # Decoder and bounded memoization belong to this read transaction.
+    decode_payload = json.JSONDecoder(parse_float=Decimal).decode
+    normalize_text = lru_cache(maxsize=2048)(normalize)
+    classifier = Classifier(db,views.keys(),normalize_text=normalize_text,
+                            decode_decision=lru_cache(maxsize=1024)(json.loads))
+    scopes = {cid:classifier.scope(cid) for cid in views}
     for row in rows:
         cid = row['connection_id']
         if row['resource']=='accounts':
             accounts[(cid,row['external_id'])] = json.loads(row['payload_json']).get('type')
         if row['resource']=='bills':
-            data = json.loads(row['payload_json'],parse_float=Decimal)
+            data = decode_payload(row['payload_json'])
             ref = ('OF_BILL',cid,row['parent_id'],row['external_id'])
             view = views[cid]
             bills[ref] = Bill(ref,civil(data.get('dueDate')),currency_code(data.get('totalAmountCurrencyCode')),
-                              money(data.get('totalAmount')),cid,view.institution,classifier.scope(cid)[0],
+                              money(data.get('totalAmount')),cid,view.institution,scopes[cid][0],
                               row['parent_id'],row['payload_hash'],view.historical or not view.enabled)
     bill_links = {(r['connection_id'],r['source_parent_id'],r['source_external_id']):(r['target_external_id'],r['run_id'])
                   for r in _bounded(db, """SELECT connection_id,source_parent_id,source_external_id,target_external_id,run_id
@@ -182,39 +192,42 @@ def _provider(db, views):
             continue
         cid, aid, tid = (record[key] for key in ('connection_id','parent_id','external_id'))
         view = views[cid]
-        data = json.loads(record['payload_json'],parse_float=Decimal)
+        data = decode_payload(record['payload_json'])
         product = accounts.get((cid,aid))
-        row = {**dict(record),'data':data}
         original = _category(data,cid)
-        facts = Facts.from_row(row,view.institution,product,original['key'],classifier.scope(cid))
-        classification = classifier.classify(facts,original['key'])
+        facts = Facts.from_observation(
+            (cid,aid,tid),data,view.institution,product,original['key'],scopes[cid],
+            record['first_sequence'],record['last_run_id'],normalize_text=normalize_text,
+        )
+        contract = classification_contract(classifier.classify(facts,original['key']),facts)
         meta = objects(data.get('creditCardMetadata'))
         matched_id, match_run = bill_links.get((cid,aid,tid),(None,None))
         expected = ('OF_BILL',cid,aid,matched_id)
         bill = expected if product=='CREDIT' and matched_id==meta.get('billId') and expected in bills else None
-        ref = ('OF_TRANSACTION',cid,aid,tid)
-        original_date = facts.date
+        ref = ('OF_TRANSACTION',*facts.key)
         fingerprint = encode([record['payload_hash'],record['last_run_id'],match_run,product])
-        source = Source(ref,abs(facts.amount) if facts.amount is not None else None,currency_code(facts.currency),
-                        facts.direction,original_date,original_date,facts.status,'UNKNOWN',
-                        original['name'] if original['key']!='missing' else None,connection=cid,
-                        institution=view.institution,connector=facts.connector_id,account=aid,
-                        card=aid if product=='CREDIT' else None,bill=bill,fingerprint=fingerprint,
-                        historical=view.historical or not view.enabled,description=facts.description,
-                        installment=tuple(meta.get(key) for key in ('installmentNumber','totalInstallments'))
-                        if all(type(meta.get(key)) is int for key in ('installmentNumber','totalInstallments')) else None)
-        sources[ref] = source.decision(classification,facts)
-        facts_index[ref] = facts
+        installment = (meta.get('installmentNumber'),meta.get('totalInstallments'))
+        sources[ref] = Source(
+            ref,abs(facts.amount) if facts.amount is not None else None,currency_code(facts.currency),
+            facts.direction,facts.date,facts.date,facts.status,connection=cid,
+            institution=view.institution,connector=facts.connector_id,account=aid,
+            card=aid if product=='CREDIT' else None,bill=bill,fingerprint=fingerprint,
+            historical=view.historical or not view.enabled,description=facts.description,
+            installment=installment if type(installment[0]) is int and type(installment[1]) is int else None,
+            **_decision_fields(contract,original['name'] if original['key']!='missing' else None),
+        )
+        if facts.key in retain_facts:
+            facts_index[ref] = facts
     coverage = [dict(row) for row in _bounded(db, """SELECT connection_id,resource,parent_id AS account_id,state,
                     last_complete_run_id,observed_at FROM of_collection_checkpoints
              WHERE resource IN ('transactions','bills') AND connection_id IN (SELECT value FROM json_each(?))
              ORDER BY connection_id,resource,parent_id""",(scope,))]
-    return sources,bills,facts_index,coverage
+    return sources,bills,facts_index,coverage,classifier.bindings
 
 
-def load_snapshot(db, settings, today, deadline=None):
+def load_snapshot(db, settings, today, deadline=None, *, retain_facts=()):
     views = connection_views(db,settings)
-    sources,bills,facts,coverage = _provider(db,views)
+    sources,bills,facts,coverage,bindings = _provider(db,views,frozenset(retain_facts))
     sources.update((source.ref,source) for source in _official(db))
     sql = """SELECT i.id,i.card_id,i.due_date,
                     coalesce((SELECT r.new_total_cents FROM invoice_total_revisions r
@@ -228,8 +241,6 @@ def load_snapshot(db, settings, today, deadline=None):
              for row in _bounded(db,'''SELECT e.* FROM finance_projection_link_events e
                  JOIN finance_projection_current_links active ON active.link_id=e.link_id AND active.revision=e.revision
                  ORDER BY e.rowid''')]
-    bindings = dict(db.execute('SELECT id,binding_hash FROM of_connections WHERE id IN (SELECT value FROM json_each(?))',
-                                (encode(sorted(views)),)))
     link_revision = db.execute('SELECT coalesce(max(rowid),0) FROM finance_projection_link_events').fetchone()[0]
     snapshot = Snapshot(sources,bills,links,facts,coverage,views,str(today),bindings,link_revision,deadline)
     snapshot.guard()

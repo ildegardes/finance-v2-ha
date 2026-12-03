@@ -107,7 +107,7 @@ Configuração do volume em ambas as execuções: `--per-month 250`, com dois co
 | Navegador | 8/8 scripts existentes e caso novo de integração aprovados. O teste da prévia do proprietário também passou |
 | MCP local | 6/6 aprovados |
 | C6R | 100/100 iterações aprovadas |
-| Financeiro e persistência | A–D aprovados. Schema 17, backup, arbitragem de concorrência e reversão cobertos pela suíte. Diff de migrations vazio |
+| Financeiro e persistência | A–D aprovados. Schema efetivo 18, migração 17→18, backup, arbitragem de concorrência e reversão cobertos pela suíte. Diff de migrations vazio |
 
 O teste de Instituições Financeiras inicialmente bloqueou o novo módulo em sua lista local de arquivos simulados. A lista passou a servir o módulo e a reexecução aprovou 10/10 casos. O cenário Playwright ajustado exercitou a página e os módulos reais servidos pelo WSGI.
 

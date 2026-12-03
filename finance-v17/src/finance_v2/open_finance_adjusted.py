@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import localcontext
+from heapq import nlargest
 import json
 import re
 
@@ -69,9 +70,6 @@ class Filters:
         day = s.original_date if original else s.date
         if day is None and not unknown or day is not None and not self.start<=day<=self.end:
             return False
-        allowed = {'connection_id':s.connection,'account_id':s.account,'card_id':s.card,'category':s.category or '__missing__',
-                   'category_id':str(s.category_id or ''),'subcategory':s.subcategory or '__missing__',
-                   'subcategory_id':str(s.subcategory_id or ''),'nature':s.nature,'ticker':s.ticker}
         for key,value in self.conditions.items():
             if key=='currency':
                 if value!='all' and s.currency!=value and (s.currency is not None or not unknown):
@@ -82,7 +80,14 @@ class Filters:
             elif key=='group':
                 if group!=value and not unknown:
                     return False
-            elif allowed.get(key)!=value:
+            elif key in ('category','subcategory'):
+                if (getattr(s,key) or '__missing__')!=value:
+                    return False
+            elif key in ('category_id','subcategory_id'):
+                if str(getattr(s,key) or '')!=value:
+                    return False
+            elif getattr(s,'connection' if key=='connection_id' else 'account' if key=='account_id'
+                         else 'card' if key=='card_id' else key)!=value:
                 return False
         return True
 
@@ -243,15 +248,15 @@ def _report(snapshot,filters,overrides,*,include_detail):
            'quality':{'count':len(selected_issues),'by_reason':dict(Counter(reason for _,reason,_ in selected_issues)),
                       'stale_link_count':len(selected_stale)}}
     if include_detail:
-        matching = [f for f in visible if filters.disposition=='all' or f.disposition==filters.disposition]
-        matching.sort(key=lambda f:(f.source.date,f.source.ref,f.rule,f.link or ''),reverse=True)
+        matching = visible if filters.disposition=='all' else [f for f in visible if f.disposition==filters.disposition]
         start = (filters.page-1)*filters.page_size
+        stop = start+filters.page_size
         out.update(snapshot=snapshot_token(snapshot),hierarchy=_hierarchy(visible),
                    months=[{'currency':currency,'month':month,'totals':data.public()}
                            for (currency,month),data in sorted(monthly.items())],
                    total=len(matching),page=filters.page,page_size=filters.page_size,
-                   has_more=start+filters.page_size<len(matching),
-                   items=[_traced(fact,snapshot) for fact in matching[start:start+filters.page_size]])
+                   has_more=stop<len(matching),
+                   items=[_traced(fact,snapshot) for fact in _page_facts(matching,start,stop)])
         out['quality'].update(items=[{'sources':[list(s.ref)],'source_date':s.original_date,'date':s.date,
                                     'amount':decimal_text(s.amount),'currency':s.currency,'reason':reason,**extra}
                                    for s,reason,extra in selected_issues[:100]],
@@ -261,6 +266,16 @@ def _report(snapshot,filters,overrides,*,include_detail):
         out['diagnostics'] = diagnose(snapshot,filters,clinic,links,visible,facts,issues,gross_sources,result)
     snapshot.guard()
     return out
+
+
+def _page_facts(facts,start,stop):
+    if start>=len(facts):
+        return []
+    def order(fact):
+        return fact.source.date,fact.source.ref,fact.rule,fact.link or ''
+    if stop*8<len(facts):
+        return nlargest(stop,facts,key=order)[start:]
+    return sorted(facts,key=order,reverse=True)[start:stop]
 
 
 def _traced(fact,snapshot):
@@ -290,10 +305,10 @@ def financial_preview(db, settings, today, scope, plan, filters=None, deadline=N
             invalid()
         values.update(filters)
     filters = Filters.from_query({key:[value] for key,value in values.items()})
-    snapshot = load_snapshot(db,settings,today,deadline)
+    overrides = {} if token_only else {entry[0]:json.loads(entry[-1]) for entry in plan}
+    snapshot = load_snapshot(db,settings,today,deadline,retain_facts=overrides)
     result = {'basis':'ADJUSTED_PROJECTION','snapshot':snapshot_token(snapshot),'filters':values}
     if not token_only:
-        overrides = {entry[0]:json.loads(entry[-1]) for entry in plan}
         result.update(before=report(snapshot,filters,include_detail=False),
                       after=report(snapshot,filters,overrides,include_detail=False))
     snapshot.guard()

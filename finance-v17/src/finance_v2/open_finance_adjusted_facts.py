@@ -15,7 +15,7 @@ ADJUSTMENTS = {'ADJUSTMENT','REVERSAL','AUTOMATIC_APPLICATION','AUTOMATIC_REDEMP
                'SETTLEMENT','BORROWING','DEBT_PRINCIPAL','INTERNAL'}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Fact:
     source: Source
     amount: Decimal
