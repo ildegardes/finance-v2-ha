@@ -1,0 +1,9 @@
+WARNING: The requested image's platform (linux/arm64) does not match the detected host platform (linux/amd64/v3) and no specific platform was requested
+version 0.1.44-open-finance.1 arch aarch64 schema 18
+..............................
+----------------------------------------------------------------------
+Ran 30 tests in 45.170s
+
+OK
+{"cpu_arch": "aarch64", "months": 1, "synthetic_rows": 252, "classified": 147, "peak_rss_mib_before": 99.7, "offline_budget_override_seconds": null, "cold_connection": {"attempts": 1, "completed": 1, "seconds": {"p50": 0.3369, "p95": 0.3369, "p99": 0.3369}, "cpu_seconds_p50": 0.3668, "sqlite_statements": [18], "errors": []}, "warm": {"attempts": 1, "completed": 1, "seconds": {"p50": 0.2887, "p95": 0.2887, "p99": 0.2887}, "cpu_seconds_p50": 0.3142, "sqlite_statements": [18], "errors": []}, "concurrent": {"attempts": 2, "completed": 2, "seconds": {"p50": 0.5477, "p95": 0.6674, "p99": 0.6674}, "cpu_seconds_p50": 0.6731, "sqlite_statements": [18], "errors": [], "batch_seconds": 0.744}, "peak_rss_mib_after": 104.0, "plans": {"indexed": {"plan": ["SEARCH of_resource_records USING INDEX of_resource_record_order (resource=? AND connection_id=? AND parent_id=?)"], "rows": 85, "seconds": {"p50": 0.0016, "p95": 0.0022, "p99": 0.0022}}, "without_index": {"plan": ["SCAN of_resource_records"], "rows": 85, "seconds": {"p50": 0.0017, "p95": 0.002, "p99": 0.002}}, "links": ["SCAN e", "SEARCH e USING INDEX sqlite_autoindex_finance_projection_link_events_2 (link_id=? AND revision=?)", "CORRELATED SCALAR SUBQUERY 3", "SEARCH later USING COVERING INDEX sqlite_autoindex_finance_projection_link_events_2 (link_id=? AND revision>?)"]}}
+FINANCE_V17_BENCHMARK_DONE

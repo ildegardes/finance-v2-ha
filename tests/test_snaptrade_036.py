@@ -244,17 +244,16 @@ class SnapTradeTests(unittest.TestCase):
                                  {'client_id':CLIENT,'consumer_key':SECRET}),403)
 
     def test_schema_15_is_preserved(self):
-        with closing(connect(self.case.db)) as db:
-            baseline={line for line in db.iterdump() if 'st_' not in line and 'portfolio_fx' not in line}
-            for name in ('st_position_snapshots','st_snapshots','st_checkpoints','st_activity_rules','st_activities','st_positions','st_balances',
-                         'st_accounts','st_connections','st_events','st_credentials','st_state','portfolio_fx_rates'):
-                db.execute('DROP TABLE '+name)
-            db.execute('DELETE FROM _finance_v2_schema_migrations WHERE version=16')
-            db.execute('PRAGMA user_version=15')
-            db.commit()
-        self.assertEqual(migrations.migrate(self.case.db),[16])
-        self.assertEqual(migrations.migrate(self.case.db),[])
-        with closing(connect(self.case.db)) as db:
+        historical=fixtures.ClassificationTest()
+        self.addCleanup(historical.doCleanups)
+        with patch.object(migrations,'MIGRATIONS',migrations.MIGRATIONS[:15]):
+            historical.setUp()
+        with closing(connect(historical.db)) as db:
+            baseline={line for line in db.iterdump() if '_finance_v2_schema_migrations' not in line
+                      and not line.startswith('CREATE TABLE of_classification_events')}
+        self.assertEqual(migrations.migrate(historical.db),[16,17,18])
+        self.assertEqual(migrations.migrate(historical.db),[])
+        with closing(connect(historical.db)) as db:
             self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0],'ok')
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])
             current=set(db.iterdump())

@@ -1,0 +1,6 @@
+WARNING: The requested image's platform (linux/arm64) does not match the detected host platform (linux/amd64/v3) and no specific platform was requested
+..........................................
+----------------------------------------------------------------------
+Ran 42 tests in 54.169s
+
+OK

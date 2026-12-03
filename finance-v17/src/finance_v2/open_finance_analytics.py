@@ -12,12 +12,12 @@ from .open_finance_query import civil, read_view, search_key
 from .open_finance_registry import connection_views
 from .domain.clock import SystemClock
 from .open_finance_portfolio import portfolio_history
-from .open_finance_classification import AUTOMATIC, Classifier, Facts, NATURES, ORIGINS, PROVENTS, normalize
+from .open_finance_classification import AUTOMATIC, Classifier, Facts, NATURES, ORIGINS, PROVENTS, classification_contract, normalize
 from .open_finance_insights import banking_insights, card_insights, classification_center, economic_evidence, masked_card_text
 from .open_finance_domain import _origin, _context_at_origin, _freshness
 
 PARAMS = {'start', 'end', 'connection_id', 'account_id', 'category', 'product',
-          'status', 'direction', 'currency', 'search', 'page', 'page_size', 'history', 'bill_id', 'nature', 'effective_category', 'origin', 'review', 'rule', 'bucket', 'group_by', 'group_order', 'center', 'effective_key', 'presentation', 'portfolio_window', 'portfolio_connection', 'investment', 'provent', 'sort', 'flow_component', 'card_economic', 'income_kind', 'income_currency'}
+          'status', 'direction', 'currency', 'search', 'page', 'page_size', 'history', 'bill_id', 'nature', 'effective_category', 'origin', 'review', 'rule', 'bucket', 'group_by', 'group_order', 'center', 'effective_key', 'presentation', 'portfolio_window', 'portfolio_connection', 'investment', 'provent', 'sort', 'flow_component', 'card_economic', 'income_kind', 'income_currency', 'classification_state', 'participation', 'subcategory', 'ticker', 'category_id'}
 
 
 def _parameters(query):
@@ -49,7 +49,7 @@ def _parameters(query):
     for key in ('connection_id', 'account_id', 'category', 'search', 'bill_id', 'portfolio_connection'):
         if key in q and (len(q[key]) > 256 or any(ord(ch) < 32 for ch in q[key])):
             raise SyncError('INVALID_QUERY', 422)
-    choices = {'nature':NATURES,'origin':ORIGINS,'review':{'CONFIRMED','SUGGESTED','CONFLICT','UNCLASSIFIED'},
+    choices = {'classification_state':{'CLASSIFIED','PENDING','QUALITY'},'participation':{'DEFAULT','INCLUDE','EXCLUDE','IGNORED','INCLUDED'},'nature':NATURES,'origin':ORIGINS,'review':{'CONFIRMED','SUGGESTED','CONFLICT','UNCLASSIFIED'},
                'bucket':{'operating','capital','internal','settlement','pending'},
                'group_by':{'pattern','recurring','institution','account','direction','category'},
                'group_order':{'count','date','magnitude'},'center':{'1'},'presentation':{'BRL','USD','original'},'portfolio_window':{'1','3','6','12','all'},
@@ -63,7 +63,7 @@ def _parameters(query):
             'presentation' not in q or q.get('income_kind') not in income_kinds
             or not re.fullmatch(r'[A-Z]{3}',q.get('income_currency',''))):
         raise SyncError('INVALID_QUERY',422)
-    for key in ('effective_category','rule','effective_key','investment','provent'):
+    for key in ('effective_category','rule','effective_key','investment','provent','subcategory','ticker','category_id'):
         if key in q and (len(q[key])>256 or not q[key].isprintable()):
             raise SyncError('INVALID_QUERY',422)
     if q.get('account_id') and not q.get('connection_id'):
@@ -98,6 +98,9 @@ def _category(data, connection):
 
 
 def effective_category(decision, provider):
+    if decision.get('category_id'):
+        return {'key':'finance-id:'+str(decision['category_id']),'name':decision['category'],
+                'id':decision['category_id'],'has_name':True,'translated':True}
     label = decision.get('category')
     if not isinstance(label,str) or not label.strip():
         return dict(provider)
@@ -271,6 +274,7 @@ def analytics(c, settings, query, today=None):
         items = []
         classifier = Classifier(c,set(selected))
         unresolved_scope = {'BANK': 0, 'CREDIT': 0}
+        quality_items = []
         for r in records:
             if r['resource'] != 'transactions':
                 continue
@@ -284,9 +288,11 @@ def analytics(c, settings, query, today=None):
             if currency and currency != q['currency'] and 'presentation' not in q: continue
             if day is not None and (day < q.get('start', '0001-01-01') or day > q.get('end', '9999-12-31')): continue
             if q['status'] != 'ALL' and status in ('POSTED', 'PENDING') and status != q['status']: continue
-            if not currency or day is None or (q['status'] != 'ALL' and status not in ('POSTED', 'PENDING')):
+            outside_scope = not currency or day is None or (q['status'] != 'ALL' and status not in ('POSTED', 'PENDING'))
+            if outside_scope:
                 unresolved_scope[product] += 1
-                continue
+                if q.get('classification_state')!='QUALITY':
+                    continue
             original_category = _category(data, r['connection_id'])
             category = dict(original_category)
             translation = translations.get((r['connection_id'], data.get('categoryId')))
@@ -304,7 +310,7 @@ def analytics(c, settings, query, today=None):
             relation = {'state': link['state'], 'target_parent_id': link['target_parent_id'], 'target_external_id': link['target_external_id']} if link else {'state': 'NOT_ESTABLISHED'}
             if q.get('bill_id') and (not link or link['state'] != 'MATCHED' or link['target_external_id'] != q['bill_id'] or link['target_parent_id'] != r['parent_id']):
                 continue
-            facts = Facts.from_row(r,views[r['connection_id']].institution,product,original_category['key'])
+            facts = Facts.from_row(r,views[r['connection_id']].institution,product,original_category['key'],classifier.scope(r['connection_id']))
             decision = classifier.classify(facts,original_category['key'])
             recognition = economic_evidence(decision,facts,original_category.get('name'),translation,status,amount)
             bucket = recognition['bucket']
@@ -318,19 +324,26 @@ def analytics(c, settings, query, today=None):
             elif q.get('card_economic') and q['card_economic']!=activity:
                 continue
             effective = effective_category(decision,category)
+            contract = classification_contract(decision,facts)
+            if q.get('participation') and q['participation'] not in (contract['participation'],
+                    'INCLUDED' if contract['included'] else 'IGNORED'):
+                continue
             if q.get('effective_key') and amount is None:
                 continue
             selectors = {'nature':decision['nature'],'effective_category':effective['name'],
+                         'classification_state':contract['state'],'subcategory':decision.get('subcategory'),
+                         'category_id':str(decision.get('category_id','')),'ticker':decision.get('asset'),
                          'effective_key':effective['key'],'investment':decision.get('investment'),
                          'provent':decision.get('provent','other') if decision['nature']=='INVESTMENT_INCOME' else None,
                          'origin':decision['origin'],'review':decision['review'],'rule':decision.get('rule_id'),'bucket':bucket,'flow_component':component}
-            if any(key in q and q[key]!=value for key,value in selectors.items()):
+            if any(key in q and q[key]!=value and not (key=='nature' and q[key]==contract['nature'])
+                   for key,value in selectors.items()):
                 continue
-            items.append({'connection_id': r['connection_id'], 'account_id': r['parent_id'], 'external_id': r['external_id'],
+            (quality_items if outside_scope else items).append({'connection_id': r['connection_id'], 'account_id': r['parent_id'], 'external_id': r['external_id'],
                 'institution': views[r['connection_id']].institution, 'account_name': masked_card_text(account['data'].get('name')) if product=='CREDIT' else account['data'].get('name'),
                 'date': day, 'description': description, 'description_original':data.get('descriptionRaw') or description, 'merchant': merchant, 'amount': format(amount, 'f') if amount is not None else None,
                 'currency': currency, 'category': category, 'direction': classification, 'status': data.get('status'), 'product': product,
-                'classification':decision,'classification_bucket':bucket,'original_category':original_category,
+                'classification':decision,'classification_contract':contract,'classification_bucket':bucket,'original_category':original_category,
                 'effective_category':effective,
                 'economic_classification': 'NOT_ESTABLISHED', 'economic_recognition':recognition, 'flow_component':component, 'card_economic':activity, 'reconciliation': 'UNRECONCILED', 'bill_relation': relation})
         dashboard_items=items if q.get('presentation') else None
@@ -464,7 +477,7 @@ def analytics(c, settings, query, today=None):
             for row,day,direction,amount in observations:
                 cid=row['connection_id']
                 category=_category(row['data'],cid)
-                facts=Facts.from_row(row,views[cid].institution,'BANK',category['key'])
+                facts=Facts.from_row(row,views[cid].institution,'BANK',category['key'],classifier.scope(cid))
                 decision=classifier.classify(facts,category['key'])
                 recognition=economic_evidence(decision,facts,category['name'],
                     translations.get((cid,row['data'].get('categoryId'))),row['data'].get('status'),amount)
@@ -500,6 +513,9 @@ def analytics(c, settings, query, today=None):
                 available=eligible,selection=preferred,labels={key:view.institution for key,view in eligible.items()},positions=portfolio_positions)
             if history.get('connection_id') and history.get('latest_position') is None:
                 history['latest_position'] = (history.get('latest_point') or {}).get('value')
+        if quality_items:
+            items = items + quality_items
+            pages = max(1,(len(items)+q['page_size']-1)//q['page_size'])
         center = classification_center(items,q.get('group_by','pattern'),q.get('group_order','count')) if q.get('center') else None
         projection=None
         if dashboard_items is not None:

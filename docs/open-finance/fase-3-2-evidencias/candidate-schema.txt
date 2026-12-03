@@ -1,0 +1,1 @@
+0.1.45-open-finance.1 schema 18, upgrade 16 to 17 to 18, integrity ok, foreign key check ok

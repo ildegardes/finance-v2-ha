@@ -1,11 +1,13 @@
 """Real WSGI MCP metadata/auth checks; no server, database or provider access."""
 import io
 import json
+import re
 from pathlib import Path
 import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+RELEASE_VERSION = re.search(r'^version: "([^"]+)"$', (ROOT/'finance-v17/config.yaml').read_text(encoding='utf8'),re.M)[1]
 sys.path.insert(0, str(ROOT / 'finance-v17' / 'src'))
 
 
@@ -44,16 +46,16 @@ class ReleaseMcpTests(unittest.TestCase):
     def test_initialize_exact_release_and_protocol(self):
         captured, payload = self.request()
         self.assertEqual(captured['status'], 200)
-        self.assertEqual(__version__, '0.1.27-open-finance.1')
+        self.assertEqual(__version__, RELEASE_VERSION)
         self.assertEqual(payload, {'jsonrpc':'2.0','id':7,'result':{
             'protocolVersion':'2025-03-26','capabilities':{'tools':{'listChanged':False}},
-            'serverInfo':{'name':'Finance V2','version':'0.1.27-open-finance.1'}}})
+            'serverInfo':{'name':'Finance V2','version':RELEASE_VERSION}}})
 
     def test_sse_transport_preserves_initialize(self):
         captured, payload = self.request(accept='text/event-stream')
         self.assertEqual(captured['status'], 200)
         self.assertEqual(captured['headers']['Content-Type'], 'text/event-stream')
-        self.assertEqual(payload['result']['serverInfo']['version'], '0.1.27-open-finance.1')
+        self.assertEqual(payload['result']['serverInfo']['version'], RELEASE_VERSION)
 
     def test_tools_contract_unchanged(self):
         captured, payload = self.request('tools/list')

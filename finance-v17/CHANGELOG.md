@@ -1,3 +1,16 @@
+## 0.1.45-open-finance.1 — candidata Fase 3.2
+
+- Cards **De onde veio** e **Para onde foi** com uma única resposta financeira ajustada e detalhamento reconciliável.
+- Ações rápidas e em lote, editor avançado e criação de regras com revisão e prévia financeira.
+- Schema 18, com a visão ajustada disponível mediante seleção explícita.
+
+## 0.1.44-open-finance.1 — candidata Fase 3.1
+
+- Otimização da captura do snapshot, da classificação e da paginação do Open Finance ajustado.
+- Projeção de competência e diagnóstico de faturas disponíveis por seleção explícita. A visão bancária continua sendo a entrada padrão.
+- Schema efetivo 18. O candidato inclui as migrations 17 e 18 já aprovadas nas Fases 1 e 2.
+- Homologações física e financeira reservadas ao proprietário. Candidata para instalação isolada.
+
 ## 0.1.43-open-finance.1
 
 - O gráfico de investimentos pode usar coletas completas da instituição quando os ativos têm datas financeiras distintas. O eixo identifica a data de coleta e a inspeção dos pontos mostra as referências originais.
