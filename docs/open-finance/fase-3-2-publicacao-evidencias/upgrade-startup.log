@@ -1,0 +1,38 @@
+database=/data/finance_v2.sqlite3 applied=[17, 18]
+Finance V2 scheduler database=/data/finance_v2.sqlite3 timezone=UTC interval=3600s
+Finance V2 listening on http://0.0.0.0:8766/api/v2/health
+database=/data/finance_v2.sqlite3 applied=[]
+Finance V2 scheduler database=/data/finance_v2.sqlite3 timezone=UTC interval=3600s
+Finance V2 listening on http://0.0.0.0:8766/api/v2/health
+2026-12-03 19:36:56,879 INFO finance_v2.scheduler scheduler_tick {'kind': 'startup', 'series': 1, 'candidates': 0, 'success': 0, 'retryable': 0, 'attention': 0, 'skipped': 0, 'failures': 0}
+2026-12-03 19:36:59,096 WARNING finance_v2.portfolio_fx_worker portfolio FX refresh deferred
+127.0.0.1 - - [03/Dec/2026 19:36:59] "GET /api/v2/health" 200 167
+127.0.0.1 - - [03/Dec/2026 19:37:10] "GET /api/v2/health" 200 167
+127.0.0.1 - - [03/Dec/2026 19:37:10] "GET /app/" 200 3039
+127.0.0.1 - - [03/Dec/2026 19:37:10] "GET /api/v2/open-finance/catalogs" 200 742
+127.0.0.1 - - [03/Dec/2026 19:37:10] "GET /api/v2/dashboard" 200 1819
+127.0.0.1 - - [03/Dec/2026 19:37:10] "POST /mcp" 200 182
+127.0.0.1 - - [03/Dec/2026 19:37:10] "POST /mcp" 200 12906
+127.0.0.1 - - [03/Dec/2026 19:37:10] "POST /mcp" 200 3942
+127.0.0.1 - - [03/Dec/2026 19:37:10] "GET /api/v2/open-finance/adjusted" 200 7154
+127.0.0.1 - - [03/Dec/2026 19:37:10] "GET /app/assets/open-finance-cards.js" 200 12109
+lifecycle: stop requested
+lifecycle: reaped pid=50 status=0
+lifecycle: reaped pid=52 status=143
+lifecycle: stopped status=0
+2026-12-03 19:37:41,786 INFO finance_v2.scheduler scheduler_tick {'kind': 'startup', 'series': 1, 'candidates': 0, 'success': 0, 'retryable': 0, 'attention': 0, 'skipped': 0, 'failures': 0}
+2026-12-03 19:37:43,809 WARNING finance_v2.portfolio_fx_worker portfolio FX refresh deferred
+127.0.0.1 - - [03/Dec/2026 19:37:43] "GET /api/v2/health" 200 167
+127.0.0.1 - - [03/Dec/2026 19:37:53] "GET /api/v2/health" 200 167
+127.0.0.1 - - [03/Dec/2026 19:37:53] "GET /app/" 200 3039
+127.0.0.1 - - [03/Dec/2026 19:37:53] "GET /api/v2/open-finance/catalogs" 200 742
+127.0.0.1 - - [03/Dec/2026 19:37:53] "GET /api/v2/dashboard" 200 1819
+127.0.0.1 - - [03/Dec/2026 19:37:53] "POST /mcp" 200 182
+127.0.0.1 - - [03/Dec/2026 19:37:54] "POST /mcp" 200 12906
+127.0.0.1 - - [03/Dec/2026 19:37:54] "POST /mcp" 200 3942
+127.0.0.1 - - [03/Dec/2026 19:37:54] "GET /api/v2/open-finance/adjusted" 200 7154
+127.0.0.1 - - [03/Dec/2026 19:37:54] "GET /app/assets/open-finance-cards.js" 200 12109
+lifecycle: stop requested
+lifecycle: reaped pid=50 status=0
+lifecycle: reaped pid=52 status=143
+lifecycle: stopped status=0

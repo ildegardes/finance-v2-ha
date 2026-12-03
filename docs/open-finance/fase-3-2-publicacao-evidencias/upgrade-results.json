@@ -1,0 +1,436 @@
+{
+  "architectures": {
+    "upgrade": "linux/arm64 emulated"
+  },
+  "network": "none",
+  "ports_published": false,
+  "status": "PASS",
+  "baseline": {
+    "credential_decryption": "PASS",
+    "fk_violations": 0,
+    "integrity": "ok",
+    "inventory": {
+      "accounts": {
+        "rows": 1,
+        "sha256": "675908686f4bdf5b4b564d6e82fb82eeddc76c1b368daa81d18d742d29b6b46a"
+      },
+      "card_calendar_versions": {
+        "rows": 1,
+        "sha256": "ac581443813c561a00b8abea13898a6190cca9b5512ff6b3b55d0346cc3e14af"
+      },
+      "cards": {
+        "rows": 1,
+        "sha256": "4f91c8d14a9e7442f3488c8b29d0160da51dd43cb03b8f38dcc7035e17b3b7fd"
+      },
+      "categories": {
+        "rows": 1,
+        "sha256": "af1f7e4c8e14eb561b4302809b063b301c3b8c05955d2524ef6ef0960964a535"
+      },
+      "expenses": {
+        "rows": 4,
+        "sha256": "f5905881ac9675a83d1afffb2e55b7b5cbe4a58fd0d0465f2e96cf2decdb2c01"
+      },
+      "installment_series": {
+        "rows": 1,
+        "sha256": "a6a5ef15fb92b55e7dea13b665c8175cf94288bfabb8f79676cb207499eed70a"
+      },
+      "invoices": {
+        "rows": 1,
+        "sha256": "c3bbd3a6bf2dc543624130cac5472c287cfd50d7c5ed462c1030146b15c8a9de"
+      },
+      "of_accounts": {
+        "rows": 1,
+        "sha256": "a9ade5abf10ef89ec596a132b161abb7bbb246d19b25517e377ea81b814e6d8f"
+      },
+      "of_classification_events": {
+        "rows": 1,
+        "sha256": "c4284e5d6cd942a43a1ce9c1e8bc3f382a84495fd14f85371cddd5d813f0e941"
+      },
+      "of_classification_rule_revisions": {
+        "rows": 1,
+        "sha256": "9a957b96986ea763a3aff565a3877ef2214172d10c430e54ce51699710d17c5d"
+      },
+      "of_classification_rules": {
+        "rows": 1,
+        "sha256": "6e49faf5dfdb86aa39d413b349b0bb6ebcafca91bc24802dc7e58e2fab9a539a"
+      },
+      "of_connection_credentials": {
+        "rows": 1,
+        "sha256": "926e50a9d3545e66f472e522dc9077db6d827b514828e5af506be65371b076de"
+      },
+      "of_connection_registry": {
+        "rows": 2,
+        "sha256": "c6e0ade4e274101b19080ae15220e93aef67960273dfc1aad4d65c392bcfe0e1"
+      },
+      "of_connections": {
+        "rows": 2,
+        "sha256": "c14004ec417173eb91c961d18f87581d26e05f19ca80a19b1ba9e5339ffe5ffe"
+      },
+      "of_managed_pluggy_items": {
+        "rows": 1,
+        "sha256": "afd6cac4d8f7bc8d57028836ece8f1df1be7d15522deba56749b44cc65e532c5"
+      },
+      "of_pluggy_applications": {
+        "rows": 1,
+        "sha256": "3304018e7863eb0a99c2788a0c8c01e05104fd3d71e0e822d9807b7fdf352402"
+      },
+      "of_resource_records": {
+        "rows": 4,
+        "sha256": "4d28c375c4d6b8e5485208c8efd21a544a250d42a4f8840018709a6c0fd4bba9"
+      },
+      "of_sync_preference_events": {
+        "rows": 1,
+        "sha256": "392f0a4c93332822346a1bee2901015712ea2e49c71ca7555df0994ee9df19fe"
+      },
+      "of_sync_preferences": {
+        "rows": 1,
+        "sha256": "00ec9fce8f70151f154a4db4da74c082f8e43c50faf05074eaba37bb34418f30"
+      },
+      "of_sync_runs": {
+        "rows": 1,
+        "sha256": "c22492f91613a456b1860ee3eea3851eed7b16d421a86368d2248145bfd9879e"
+      },
+      "of_transactions": {
+        "rows": 1,
+        "sha256": "826947492a70e3841126836c99d39de1e7c38e2abb780494cc1fc31f3db3165f"
+      },
+      "recurring_series": {
+        "rows": 1,
+        "sha256": "becc5503119bb3738c5d4cecba94074c433e75976bd04c51e66eee03d45638da"
+      },
+      "recurring_series_versions": {
+        "rows": 1,
+        "sha256": "8cd9e33d70754aeff504f211c3a7b10a64261db8f35cbdac56b713c36abef17f"
+      },
+      "revenue_receipts": {
+        "rows": 1,
+        "sha256": "d73daa479c0a0fb07404de6c81a1d887efbcdc3231420932b94aaaeab1158af5"
+      },
+      "revenues": {
+        "rows": 1,
+        "sha256": "355a48ea0c7775dc8b320422565ca27c9a978bb67103f5a612086df84fc3e5e7"
+      }
+    },
+    "keyring_sha256": "c2a7ec6397d263bb2b8476aea194d2be0efc58da1c09f88948121e3ea86d23b7",
+    "migrations": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "options_sha256": "6c92ae13ca1eae315ee343fff37d45e701b0fbab5698257a2276974c447e327a",
+    "registry_sha256": "7f36a0530f7d4db20adc62894a0caee13cd4aac3d93708faae1ed4a8fa750e81",
+    "schema": 16
+  },
+  "upgrade": {
+    "credential_decryption": "PASS",
+    "fk_violations": 0,
+    "integrity": "ok",
+    "inventory": {
+      "accounts": {
+        "rows": 1,
+        "sha256": "675908686f4bdf5b4b564d6e82fb82eeddc76c1b368daa81d18d742d29b6b46a"
+      },
+      "card_calendar_versions": {
+        "rows": 1,
+        "sha256": "ac581443813c561a00b8abea13898a6190cca9b5512ff6b3b55d0346cc3e14af"
+      },
+      "cards": {
+        "rows": 1,
+        "sha256": "4f91c8d14a9e7442f3488c8b29d0160da51dd43cb03b8f38dcc7035e17b3b7fd"
+      },
+      "categories": {
+        "rows": 1,
+        "sha256": "af1f7e4c8e14eb561b4302809b063b301c3b8c05955d2524ef6ef0960964a535"
+      },
+      "expenses": {
+        "rows": 4,
+        "sha256": "f5905881ac9675a83d1afffb2e55b7b5cbe4a58fd0d0465f2e96cf2decdb2c01"
+      },
+      "installment_series": {
+        "rows": 1,
+        "sha256": "a6a5ef15fb92b55e7dea13b665c8175cf94288bfabb8f79676cb207499eed70a"
+      },
+      "invoices": {
+        "rows": 1,
+        "sha256": "c3bbd3a6bf2dc543624130cac5472c287cfd50d7c5ed462c1030146b15c8a9de"
+      },
+      "of_accounts": {
+        "rows": 1,
+        "sha256": "a9ade5abf10ef89ec596a132b161abb7bbb246d19b25517e377ea81b814e6d8f"
+      },
+      "of_classification_events": {
+        "rows": 1,
+        "sha256": "c4284e5d6cd942a43a1ce9c1e8bc3f382a84495fd14f85371cddd5d813f0e941"
+      },
+      "of_classification_rule_revisions": {
+        "rows": 1,
+        "sha256": "9a957b96986ea763a3aff565a3877ef2214172d10c430e54ce51699710d17c5d"
+      },
+      "of_classification_rules": {
+        "rows": 1,
+        "sha256": "6e49faf5dfdb86aa39d413b349b0bb6ebcafca91bc24802dc7e58e2fab9a539a"
+      },
+      "of_connection_credentials": {
+        "rows": 1,
+        "sha256": "926e50a9d3545e66f472e522dc9077db6d827b514828e5af506be65371b076de"
+      },
+      "of_connection_registry": {
+        "rows": 2,
+        "sha256": "c6e0ade4e274101b19080ae15220e93aef67960273dfc1aad4d65c392bcfe0e1"
+      },
+      "of_connections": {
+        "rows": 2,
+        "sha256": "c14004ec417173eb91c961d18f87581d26e05f19ca80a19b1ba9e5339ffe5ffe"
+      },
+      "of_managed_pluggy_items": {
+        "rows": 1,
+        "sha256": "afd6cac4d8f7bc8d57028836ece8f1df1be7d15522deba56749b44cc65e532c5"
+      },
+      "of_pluggy_applications": {
+        "rows": 1,
+        "sha256": "3304018e7863eb0a99c2788a0c8c01e05104fd3d71e0e822d9807b7fdf352402"
+      },
+      "of_resource_records": {
+        "rows": 4,
+        "sha256": "4d28c375c4d6b8e5485208c8efd21a544a250d42a4f8840018709a6c0fd4bba9"
+      },
+      "of_sync_preference_events": {
+        "rows": 1,
+        "sha256": "392f0a4c93332822346a1bee2901015712ea2e49c71ca7555df0994ee9df19fe"
+      },
+      "of_sync_preferences": {
+        "rows": 1,
+        "sha256": "00ec9fce8f70151f154a4db4da74c082f8e43c50faf05074eaba37bb34418f30"
+      },
+      "of_sync_runs": {
+        "rows": 1,
+        "sha256": "c22492f91613a456b1860ee3eea3851eed7b16d421a86368d2248145bfd9879e"
+      },
+      "of_transactions": {
+        "rows": 1,
+        "sha256": "826947492a70e3841126836c99d39de1e7c38e2abb780494cc1fc31f3db3165f"
+      },
+      "recurring_series": {
+        "rows": 1,
+        "sha256": "becc5503119bb3738c5d4cecba94074c433e75976bd04c51e66eee03d45638da"
+      },
+      "recurring_series_versions": {
+        "rows": 1,
+        "sha256": "8cd9e33d70754aeff504f211c3a7b10a64261db8f35cbdac56b713c36abef17f"
+      },
+      "revenue_receipts": {
+        "rows": 1,
+        "sha256": "d73daa479c0a0fb07404de6c81a1d887efbcdc3231420932b94aaaeab1158af5"
+      },
+      "revenues": {
+        "rows": 1,
+        "sha256": "355a48ea0c7775dc8b320422565ca27c9a978bb67103f5a612086df84fc3e5e7"
+      }
+    },
+    "keyring_sha256": "c2a7ec6397d263bb2b8476aea194d2be0efc58da1c09f88948121e3ea86d23b7",
+    "migrations": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18
+    ],
+    "options_sha256": "6c92ae13ca1eae315ee343fff37d45e701b0fbab5698257a2276974c447e327a",
+    "registry_sha256": "7f36a0530f7d4db20adc62894a0caee13cd4aac3d93708faae1ed4a8fa750e81",
+    "schema": 18
+  },
+  "rollback": {
+    "credential_decryption": "PASS",
+    "fk_violations": 0,
+    "integrity": "ok",
+    "inventory": {
+      "accounts": {
+        "rows": 1,
+        "sha256": "675908686f4bdf5b4b564d6e82fb82eeddc76c1b368daa81d18d742d29b6b46a"
+      },
+      "card_calendar_versions": {
+        "rows": 1,
+        "sha256": "ac581443813c561a00b8abea13898a6190cca9b5512ff6b3b55d0346cc3e14af"
+      },
+      "cards": {
+        "rows": 1,
+        "sha256": "4f91c8d14a9e7442f3488c8b29d0160da51dd43cb03b8f38dcc7035e17b3b7fd"
+      },
+      "categories": {
+        "rows": 1,
+        "sha256": "af1f7e4c8e14eb561b4302809b063b301c3b8c05955d2524ef6ef0960964a535"
+      },
+      "expenses": {
+        "rows": 4,
+        "sha256": "f5905881ac9675a83d1afffb2e55b7b5cbe4a58fd0d0465f2e96cf2decdb2c01"
+      },
+      "installment_series": {
+        "rows": 1,
+        "sha256": "a6a5ef15fb92b55e7dea13b665c8175cf94288bfabb8f79676cb207499eed70a"
+      },
+      "invoices": {
+        "rows": 1,
+        "sha256": "c3bbd3a6bf2dc543624130cac5472c287cfd50d7c5ed462c1030146b15c8a9de"
+      },
+      "of_accounts": {
+        "rows": 1,
+        "sha256": "a9ade5abf10ef89ec596a132b161abb7bbb246d19b25517e377ea81b814e6d8f"
+      },
+      "of_classification_events": {
+        "rows": 1,
+        "sha256": "c4284e5d6cd942a43a1ce9c1e8bc3f382a84495fd14f85371cddd5d813f0e941"
+      },
+      "of_classification_rule_revisions": {
+        "rows": 1,
+        "sha256": "9a957b96986ea763a3aff565a3877ef2214172d10c430e54ce51699710d17c5d"
+      },
+      "of_classification_rules": {
+        "rows": 1,
+        "sha256": "6e49faf5dfdb86aa39d413b349b0bb6ebcafca91bc24802dc7e58e2fab9a539a"
+      },
+      "of_connection_credentials": {
+        "rows": 1,
+        "sha256": "926e50a9d3545e66f472e522dc9077db6d827b514828e5af506be65371b076de"
+      },
+      "of_connection_registry": {
+        "rows": 2,
+        "sha256": "c6e0ade4e274101b19080ae15220e93aef67960273dfc1aad4d65c392bcfe0e1"
+      },
+      "of_connections": {
+        "rows": 2,
+        "sha256": "c14004ec417173eb91c961d18f87581d26e05f19ca80a19b1ba9e5339ffe5ffe"
+      },
+      "of_managed_pluggy_items": {
+        "rows": 1,
+        "sha256": "afd6cac4d8f7bc8d57028836ece8f1df1be7d15522deba56749b44cc65e532c5"
+      },
+      "of_pluggy_applications": {
+        "rows": 1,
+        "sha256": "3304018e7863eb0a99c2788a0c8c01e05104fd3d71e0e822d9807b7fdf352402"
+      },
+      "of_resource_records": {
+        "rows": 4,
+        "sha256": "4d28c375c4d6b8e5485208c8efd21a544a250d42a4f8840018709a6c0fd4bba9"
+      },
+      "of_sync_preference_events": {
+        "rows": 1,
+        "sha256": "392f0a4c93332822346a1bee2901015712ea2e49c71ca7555df0994ee9df19fe"
+      },
+      "of_sync_preferences": {
+        "rows": 1,
+        "sha256": "00ec9fce8f70151f154a4db4da74c082f8e43c50faf05074eaba37bb34418f30"
+      },
+      "of_sync_runs": {
+        "rows": 1,
+        "sha256": "c22492f91613a456b1860ee3eea3851eed7b16d421a86368d2248145bfd9879e"
+      },
+      "of_transactions": {
+        "rows": 1,
+        "sha256": "826947492a70e3841126836c99d39de1e7c38e2abb780494cc1fc31f3db3165f"
+      },
+      "recurring_series": {
+        "rows": 1,
+        "sha256": "becc5503119bb3738c5d4cecba94074c433e75976bd04c51e66eee03d45638da"
+      },
+      "recurring_series_versions": {
+        "rows": 1,
+        "sha256": "8cd9e33d70754aeff504f211c3a7b10a64261db8f35cbdac56b713c36abef17f"
+      },
+      "revenue_receipts": {
+        "rows": 1,
+        "sha256": "d73daa479c0a0fb07404de6c81a1d887efbcdc3231420932b94aaaeab1158af5"
+      },
+      "revenues": {
+        "rows": 1,
+        "sha256": "355a48ea0c7775dc8b320422565ca27c9a978bb67103f5a612086df84fc3e5e7"
+      }
+    },
+    "keyring_sha256": "c2a7ec6397d263bb2b8476aea194d2be0efc58da1c09f88948121e3ea86d23b7",
+    "migrations": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "options_sha256": "6c92ae13ca1eae315ee343fff37d45e701b0fbab5698257a2276974c447e327a",
+    "registry_sha256": "7f36a0530f7d4db20adc62894a0caee13cd4aac3d93708faae1ed4a8fa750e81",
+    "schema": 16
+  },
+  "http_and_mcp": [
+    {
+      "dashboard_summary": {
+        "expense_overdue_cents": 617,
+        "expense_pending_cents": 2417,
+        "expense_recognized_cents": 2417,
+        "invoice_open_cents": 1800,
+        "net_paid_cents": 0,
+        "revenue_expected_cents": 32100,
+        "revenue_received_cents": 32100
+      },
+      "http": "PASS",
+      "mcp_summary": "PASS",
+      "tools_sha256": "0c2986e796d45373bfe02b8d5ae6c81eceb64a38d48a37fcbf8f3a79206ea1ac",
+      "version": "0.1.45-open-finance.1"
+    },
+    {
+      "dashboard_summary": {
+        "expense_overdue_cents": 617,
+        "expense_pending_cents": 2417,
+        "expense_recognized_cents": 2417,
+        "invoice_open_cents": 1800,
+        "net_paid_cents": 0,
+        "revenue_expected_cents": 32100,
+        "revenue_received_cents": 32100
+      },
+      "http": "PASS",
+      "mcp_summary": "PASS",
+      "tools_sha256": "0c2986e796d45373bfe02b8d5ae6c81eceb64a38d48a37fcbf8f3a79206ea1ac",
+      "version": "0.1.45-open-finance.1"
+    }
+  ],
+  "restart": "PASS",
+  "applied": [
+    17,
+    18
+  ],
+  "reapply": [],
+  "rollback_schema_guard": "PASS"
+}
