@@ -20,7 +20,7 @@ export function completion(env){
  const today=()=>env.context().system_date,month=()=>env.month(),range=()=>env.range();
  const prospectiveOptions=async id=>{const listing=await api('/recurring-series'),row=listing.items.find(x=>x.id===+id),d=await api(`/recurring-series/${id}`),choices=new Map();for(const x of d.occurrences.filter(x=>x.expense_date>=today()&&occurrenceActions(x,d.series).includes('change')))choices.set(x.expense_date,x);if(row?.next_occurrence&&!choices.has(row.next_occurrence))choices.set(row.next_occurrence,{...row,expense_date:row.next_occurrence});return [...choices.values()].sort((a,b)=>a.expense_date.localeCompare(b.expense_date)).map(x=>`<option value="${x.expense_date}">${dateBR(x.expense_date)} · ${esc(x.description)} · ${flowMoney('EXPENSE',x.amount_cents)}</option>`).join('')};
  const btn=(action,text)=>`<button type="button" data-action="${action}">${esc(text)}</button>`;
- const texts={detail:'Ver detalhes',history:'Histórico',planned:'Alterar forma prevista',edit:'Editar',pay:'Pagar',receive:'Receber',reverse:'Reverter',replace:'Substituir pagamento',cancel:'Cancelar',delete:'Excluir lançamento',reactivate:'Reativar',close:'Fechar fatura',correct:'Corrigir total',config:'Configurar pagamento'};
+ const texts={detail:'Ver detalhes',history:'Histórico',planned:'Alterar forma prevista','due-date':'Corrigir vencimento desta ocorrência',edit:'Editar',pay:'Pagar',receive:'Receber',reverse:'Reverter',replace:'Substituir pagamento',cancel:'Cancelar',delete:'Excluir lançamento',reactivate:'Reativar',close:'Fechar fatura',correct:'Corrigir total',config:'Configurar pagamento'};
  const badge=s=>`<span class="status ${statusClass(s)}">${esc(label(s))}</span>`;
  const menu=(actions,id)=>`<details class="action-menu" data-id="${id}"><summary aria-label="Ações">${icon('more')}</summary><div class="action-menu-items">${actions.map(a=>btn(a,texts[a]||a)).join('')}</div></details>`;
  const options=(xs,value='',blank='Selecione')=>`<option value="">${blank}</option>`+xs.filter(x=>x.active||String(x.id)===String(value)).map(x=>`<option value="${x.id}" ${String(x.id)===String(value)?'selected':''}>${esc(x.name)}${x.active?'':' (inativo)'}</option>`).join('');
@@ -54,11 +54,27 @@ export function completion(env){
   const c=await api('/catalogs'),v=await dialog(invoice?'Pagar fatura':'Pagar despesa',`${invoice?input('amount','Valor (R$)',amount(x.balance_cents)):''}${input('paid_on','Data do pagamento',today(),'date')}${select('payment_method','Forma',enums(invoice?['PIX','DEBIT','BANK_TRANSFER']:['PIX','DEBIT','CASH','BANK_TRANSFER'],x.planned_payment_method))}<label>Conta<select name="account_id">${options(c.accounts,x.account_id, 'Nenhuma (somente dinheiro)')}</select></label>`,'Registrar pagamento',invoice?'Pagamento parcial permitido até o saldo.':`Valor integral: ${money(x.amount_cents)}. Dinheiro não utiliza conta.`);
   if(!v)return;await api(`/${invoice?'invoices':'expenses'}/${x.id}/pay`,{method:'POST',idempotent:true,body:{paid_on:v.paid_on,payment_method:v.payment_method,account_id:v.payment_method==='CASH'?null:+v.account_id||null,...(invoice?{amount_cents:centsBR(v.amount)}:{})}});
  }
+ async function correctOccurrenceDueDate(x){
+  const audit=await api(`/expenses/${x.id}/audit`),last=audit.events.at(-1);
+  const reversal=last?.event_type==='OCCURRENCE_DUE_DATE_CORRECTED';
+  const fields=input('new_due_date','Novo vencimento',x.due_date||'','date',!reversal)+
+    (reversal?'<label class="checkbox"><input type="checkbox" name="reverse"> Reverter a última correção</label>':'');
+  const value=await dialog('Corrigir vencimento',fields,'Simular',x.card_id?
+    'Escolha o vencimento de uma fatura existente e sem pagamentos do mesmo cartão.':'');
+  if(!value)return;
+  const body=value.reverse?{reverse_event:last.id}:{new_due_date:value.new_due_date};
+  const path=`/recurring-occurrences/${x.id}/due-date-`,plan=await api(path+'preview',{method:'POST',body});
+  const invoices=plan.invoices.map(i=>`<li>Fatura de ${dateBR(i.due_date)} · ${flowMoney('EXPENSE',i.total_cents)} → ${flowMoney('EXPENSE',i.total_after_cents)}</li>`).join('');
+  if(!await dialog('Confirmar vencimento',`<p>${dateBR(plan.before)} → ${dateBR(plan.after)}</p>${invoices?'<ul>'+invoices+'</ul>':''}`,
+    value.reverse?'Reverter correção':'Aplicar à ocorrência'))return;
+  await api(path+'confirm',{method:'POST',body:{...body,digest:plan.digest,confirmed:true},idempotent:true});
+ }
  async function expenseAction(action,id,done){
   if(action==='detail'){location.hash=`expense-${id}`;return}if(action==='history')return history('expenses',id);
   const x=await api(`/expenses/${id}`);if(!expenseActions(x).includes(action))throw new Error('Ação indisponível para este estado.');
   if(action==='pay')await payment(x);
   if(action==='planned')await plannedPayment(x);
+  if(action==='due-date')await correctOccurrenceDueDate(x);
   if(action==='edit'){
    const c=await api('/catalogs'),fields=expenseEditFields(x),tags=x.tags.map(t=>t.id),v=await dialog('Editar despesa',`${input('description','Descrição',x.description)}${fields.includes('amount_cents')?input('amount','Valor (R$)',amount(x.amount_cents)):''}${fields.includes('due_date')?input('due_date','Vencimento',x.due_date,'date'):''}${select('category_id','Categoria',options(c.categories,x.category_id))}<label>Etiquetas<select name="tag_ids" multiple>${c.tags.filter(t=>t.active||tags.includes(t.id)).map(t=>`<option value="${t.id}" ${tags.includes(t.id)?'selected':''}>${esc(t.name)}</option>`).join('')}</select></label><label>Observações<textarea name="notes">${esc(x.notes)}</textarea></label>`,'Salvar',x.effective_status==='PAID'?'Pagamento ativo: valor e vencimento protegidos.':'Competência e forma original não são editáveis.');
    if(!v)return; // Multi-select is captured separately by dialog below.

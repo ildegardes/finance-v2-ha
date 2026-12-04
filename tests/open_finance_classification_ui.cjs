@@ -35,8 +35,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     }
     await page.goto(origin+'/app/unlock');
     await page.locator('input[name=token]').fill('synthetic-owner-only');
-    await page.getByRole('button',{name:'Entrar'}).click();
-    await page.goto(origin+'/app/#open-finance');
+    await Promise.all([
+      page.waitForURL(url=>url.pathname==='/app/'),
+      page.getByRole('button',{name:'Entrar'}).click(),
+    ]);
+    await page.locator('#view h1').waitFor();
+    await page.getByRole('link',{name:'Open Finance',exact:true}).click();
     const overview=page.locator('#of-panel-overview');
     await overview.locator('input[name=start]').fill('2026-10-01');
     await overview.locator('input[name=end]').fill('2026-10-31');
@@ -206,6 +210,26 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     const manualBatch=center.locator('li').filter({hasText:'Seleção manual'});
     await manualBatch.getByRole('button',{name:'Reverter lote'}).click();
     await center.getByText(/2 classificações restauradas/).waitFor();
+    await center.getByRole('button',{name:'Classificação em massa'}).click();
+    await dialog.getByRole('heading',{name:'Classificação em massa'}).waitFor();
+    await dialog.getByRole('button',{name:'Ver cobertura das regras'}).click();
+    const groupedRows=dialog.locator('li:has([data-select-group])');
+    await groupedRows.nth(1).waitFor();
+    for(const [index,category] of [[0,'Agrupamento sintético A'],[1,'Agrupamento sintético B']]){
+      const row=groupedRows.nth(index);
+      await row.locator('[data-group-category]').fill(category);
+      await row.locator('[data-group-nature]').selectOption('EXPENSE');
+      await row.locator('[data-select-group]').check();
+    }
+    await dialog.getByRole('button',{name:'Simular grupos selecionados'}).click();
+    await dialog.getByText(/Agrupamento sintético B/).waitFor();
+    await dialog.getByRole('checkbox',{name:'Confirmo as decisões e o impacto do lote.'}).check();
+    await dialog.getByRole('button',{name:'Aplicar lote'}).click();
+    await dialog.getByRole('button',{name:'Simular reversão'}).click();
+    await dialog.getByRole('checkbox',{name:'Confirmo a reversão das decisões elegíveis.'}).check();
+    await dialog.getByRole('button',{name:'Reverter lote'}).click();
+    await dialog.getByText('Reversão',{exact:false}).first().waitFor();
+    await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
     await flow.locator('[name=participation]').selectOption('');
     await flow.locator('[name=direction]').selectOption('all');
     await flow.getByRole('button',{name:'Aplicar filtros'}).click();

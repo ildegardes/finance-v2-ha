@@ -112,10 +112,14 @@ class Snapshot:
 
 
 def _bounded(db, sql, params=()):
-    rows = db.execute(sql+' LIMIT ?', (*params, MAX_ROWS+1)).fetchall()
-    if len(rows)>MAX_ROWS:
-        raise SyncError('PROJECTION_ROW_LIMIT',503)
-    return rows
+    cursor = db.execute(sql+' LIMIT ?', (*params, MAX_ROWS+1))
+    try:
+        for index,row in enumerate(cursor):
+            if index==MAX_ROWS:
+                raise SyncError('PROJECTION_ROW_LIMIT',503)
+            yield row
+    finally:
+        cursor.close()
 
 
 def _official(db):
@@ -170,29 +174,26 @@ def _provider(db, views, retain_facts):
     classifier = Classifier(db,views.keys(),normalize_text=normalize_text,
                             decode_decision=lru_cache(maxsize=1024)(json.loads))
     scopes = {cid:classifier.scope(cid) for cid in views}
-    for row in rows:
-        cid = row['connection_id']
-        if row['resource']=='accounts':
-            accounts[(cid,row['external_id'])] = json.loads(row['payload_json']).get('type')
-        if row['resource']=='bills':
-            data = decode_payload(row['payload_json'])
-            ref = ('OF_BILL',cid,row['parent_id'],row['external_id'])
-            view = views[cid]
-            bills[ref] = Bill(ref,civil(data.get('dueDate')),currency_code(data.get('totalAmountCurrencyCode')),
-                              money(data.get('totalAmount')),cid,view.institution,scopes[cid][0],
-                              row['parent_id'],row['payload_hash'],view.historical or not view.enabled)
     bill_links = {(r['connection_id'],r['source_parent_id'],r['source_external_id']):(r['target_external_id'],r['run_id'])
                   for r in _bounded(db, """SELECT connection_id,source_parent_id,source_external_id,target_external_id,run_id
                         FROM of_resource_links WHERE kind='TRANSACTION_BILL' AND state='MATCHED'
                           AND connection_id IN (SELECT value FROM json_each(?))""",(scope,))}
     sources = {}
     facts_index = {}
+    # The query sorts each connection's accounts and bills before its transactions.
     for record in rows:
-        if record['resource']!='transactions':
-            continue
         cid, aid, tid = (record[key] for key in ('connection_id','parent_id','external_id'))
         view = views[cid]
+        if record['resource']=='accounts':
+            accounts[(cid,tid)] = json.loads(record['payload_json']).get('type')
+            continue
         data = decode_payload(record['payload_json'])
+        if record['resource']=='bills':
+            ref = ('OF_BILL',cid,aid,tid)
+            bills[ref] = Bill(ref,civil(data.get('dueDate')),currency_code(data.get('totalAmountCurrencyCode')),
+                              money(data.get('totalAmount')),cid,view.institution,scopes[cid][0],
+                              aid,record['payload_hash'],view.historical or not view.enabled)
+            continue
         product = accounts.get((cid,aid))
         original = _category(data,cid)
         facts = Facts.from_observation(

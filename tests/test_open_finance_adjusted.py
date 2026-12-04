@@ -429,7 +429,7 @@ class MigrationTests(unittest.TestCase):
             with closing(connect(source)) as db, closing(sqlite3.connect(backup)) as paired:
                 db.execute("INSERT INTO categories(name,normalized_name,active) VALUES('Histórica','historica',1)")
                 db.backup(paired)
-            self.assertEqual(migrations.migrate(source),[18,19,20])
+            self.assertEqual(migrations.migrate(source),[18,19,20,21])
             self.assertEqual(migrations.migrate(source),[])
             with closing(connect(source)) as db:
                 self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0],'ok')

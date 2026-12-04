@@ -192,7 +192,12 @@ def _preview(snapshot, item):
     refs = {tuple(item[side]) for side in ('left','right') if side in item}
     item['binding_hash'] = {ref[1]:snapshot.bindings.get(ref[1]) for ref in refs if ref[0].startswith('OF_')}
     reason = books.accept(snapshot,item)
-    digest = sha256(encode([item,snapshot_token(snapshot,refs)]).encode()).hexdigest()
+    evidence = item['evidence'].split(':',2)
+    operational = len(evidence)==3 and evidence[0]=='OPERATIONAL'
+    token = snapshot_token(snapshot,None if operational else refs)
+    if operational and evidence[2]!=token:
+        reason = 'PROJECTION_STALE'
+    digest = sha256(encode([item,token]).encode()).hexdigest()
     return {'contract':'FINANCE-RECONCILIATION/1','digest':digest,'valid':reason is None,'reason':reason,
             'proposal':{key:value for key,value in item.items() if key not in ('binding_hash','basis_total')},
             'bill_total_observed':item.get('basis_total'),'sources':[{'reference':list(ref),'available':_evidence_key(snapshot,ref) is not None}
@@ -297,7 +302,7 @@ def dispatch(app,op,identity,body,query):
 
 
 def execute(app, op, actor, body, query, *, scoped_replay=False):
-    if op not in {'reconciliation_links','reconciliation_candidates','reconciliation_preview',
+    if op not in {'reconciliation_links','reconciliation_candidates','reconciliation_suggestions','reconciliation_preview',
                   'reconciliation_confirm','reconciliation_reverse'}:
         invalid('NOT_FOUND',404)
     if op!='reconciliation_links' and query:
@@ -318,6 +323,9 @@ def execute(app, op, actor, body, query, *, scoped_replay=False):
                 fields(body,())
                 return _history(db,query),200
             snapshot = load_snapshot(db,app.settings,today,deadline)
+            if op=='reconciliation_suggestions':
+                from .open_finance_operational_reconciliation import suggestions
+                return suggestions(snapshot,body),200
             if op=='reconciliation_candidates':
                 return _candidates(snapshot,body),200
             return _preview(snapshot,definition(body)),200

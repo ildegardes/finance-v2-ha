@@ -29,6 +29,7 @@ from .domain.support import require_row
 from .domain.installments import cancel_remaining, create_installment_series, create_installments_idempotent
 from .domain.invoices import cancel_invoice, close_invoice, effective_total, move_card_expense_idempotent, override_invoice_payment_config, paid_cents, pay_invoice_idempotent, reverse_invoice_payment_idempotent, revise_total_idempotent
 from .domain.recurrence import cancel_occurrence_only, cancel_this_and_future, change_occurrence_payment_method, change_series_from_date, change_this_and_future, create_occurrence_override, create_series, end_series_idempotent, materialize, materialization_horizon, remove_occurrence_override
+from .domain import occurrence_due_date
 from .domain.recurrence_projection import expense_forecast, revenue_forecast
 from .domain.reports import net_paid, overdue_total, pending_total, recognized_expenses, requires_attention, requires_manual_action, revenue_expected, revenue_received, revenue_realized
 from .idempotency import IdempotencyConflict, InvalidIdempotencyKey
@@ -68,6 +69,8 @@ ROUTES=(
  Route("POST","/api/v2/recurring-occurrences/{id}/this-and-future","occurrence_change_future",True,True),Route("POST","/api/v2/recurring-series/{id}/change-from","series_change_from",True,True),
  Route("POST","/api/v2/recurring-overrides/{id}/remove","occurrence_override_remove",True),
  Route("POST","/api/v2/recurring-occurrences/{id}/payment-method","occurrence_payment_method",True,True),
+ Route("POST","/api/v2/recurring-occurrences/{id}/due-date-preview","occurrence_due_date_preview",True),
+ Route("POST","/api/v2/recurring-occurrences/{id}/due-date-confirm","occurrence_due_date_confirm",True,True),
  Route("POST","/api/v2/installment-series","installments_create",True),Route("POST","/api/v2/installment-series/{id}/cancel-remaining","installments_cancel",True),
  Route("GET","/api/v2/invoices","invoice_list"),Route("GET","/api/v2/invoices/{id}","invoice_detail"),Route("POST","/api/v2/invoices/{id}/close","invoice_close",True),Route("POST","/api/v2/invoices/{id}/cancel","invoice_cancel",True),
  Route("POST","/api/v2/invoices/{id}/pay","invoice_pay",True,True),Route("POST","/api/v2/invoice-payments/{id}/reverse","invoice_reverse",True,True),Route("POST","/api/v2/invoices/{id}/correct-total","invoice_correct",True,True),Route("POST","/api/v2/invoices/{id}/payment-config","invoice_payment_config",True,True),Route("GET","/api/v2/invoices/{id}/audit","invoice_audit"),
@@ -492,6 +495,18 @@ class Application:
    if r.operation=="occurrence_payment_method":
     eid,replay=change_occurrence_payment_method(c,expense_id=p["id"],payment_method=b.get("payment_method"),account_id=integer(b["account_id"],"account_id",True) if b.get("account_id") is not None else None,card_id=integer(b["card_id"],"card_id",True) if b.get("card_id") is not None else None,due_date=civil(b["due_date"],"due_date") if b.get("due_date") else None,actor=i.client_id,correlation_id=str(b.get("correlation_id","api-occurrence-method")),clock=self.clock,client_id=i.client_id,idempotency_key=key)
     return {"expense_id":eid,"replayed":replay},200
+   if r.operation in ("occurrence_due_date_preview","occurrence_due_date_confirm"):
+    proof={"digest","confirmed"} if r.operation=="occurrence_due_date_confirm" else set()
+    if set(b)-({"new_due_date","reverse_event"}|proof):raise ValidationError("unsupported occurrence correction field")
+    new_date=civil(b["new_due_date"],"new_due_date") if "new_due_date" in b else None
+    reverse_event=integer(b["reverse_event"],"reverse_event",True) if "reverse_event" in b else None
+    if not proof:
+     c.execute("BEGIN")
+     return occurrence_due_date.preview(c,p["id"],new_date,reverse_event),200
+    if b.get("confirmed") is not True or not isinstance(b.get("digest"),str) or not re.fullmatch(r"[a-f0-9]{64}",b["digest"]):
+     raise ValidationError("occurrence due-date preview and explicit confirmation required")
+    return occurrence_due_date.confirm(c,expense_id=p["id"],new_due_date=new_date,reverse_event=reverse_event,
+     digest=b["digest"],actor=i.client_id,correlation_id="api-occurrence-due-date",clock=self.clock,key=key),200
    if r.operation=="occurrence_override":return {"override_id":create_occurrence_override(c,expense_id=p["id"],reason=str(b.get("reason","")),actor=i.client_id,correlation_id=str(b.get("correlation_id","api-override")),clock=self.clock)},201
    if r.operation=="occurrence_override_remove":
     if not str(b.get("reason","")).strip():raise ValidationError("override removal requires reason")
@@ -652,6 +667,8 @@ class Application:
    "installments_create":(["purchase_date","card_id","payment_method","account_id","first_due_date","tag_ids","total_cents","count","category_id","description","correlation_id"],["total_cents","count","category_id","description"]),"installments_cancel":(["from_installment","correlation_id"],["from_installment"]),"invoice_close":(["correlation_id"],[]),"invoice_cancel":(["correlation_id"],[]),"invoice_pay":(["amount_cents","paid_on","payment_method","account_id","correlation_id"],["amount_cents","payment_method","account_id"]),"invoice_reverse":(["reversed_on","reason","correlation_id"],["reason"]),"invoice_correct":(["new_total_cents","reason","correlation_id"],["new_total_cents","reason"]),"invoice_payment_config":(["payment_mode","payment_account_id","correlation_id"],["payment_mode"]),"settlement_reactivate":(["new_settlement_key","correlation_id"],["new_settlement_key"]),"auto_payment_reverse":(["obligation_type","reason","correlation_id"],["obligation_type","reason"])}
   body_fields["occurrence_override_remove"] = (["reason","correlation_id"],["reason"])
   body_fields["occurrence_payment_method"] = (["payment_method","account_id","card_id","due_date","correlation_id"],["payment_method"])
+  body_fields["occurrence_due_date_preview"] = (["new_due_date","reverse_event"],[])
+  body_fields["occurrence_due_date_confirm"] = (["new_due_date","reverse_event","digest","confirmed"],["digest","confirmed"])
   def property_schema(name):
    if name in date_fields:return {**date_schema,"type":["string","null"]} if name in {"due_date","new_due_date","end_date"} else date_schema
    if name in money_fields:return money if name=="new_total_cents" else positive_money
@@ -764,6 +781,13 @@ class Application:
      field=schema["properties"][name]
      if isinstance(field.get("type"),list):schema["properties"][name]={**field,"type":field["type"][0]}
     constraints=[]
+    if r.operation in {"occurrence_due_date_preview","occurrence_due_date_confirm"}:
+     schema["properties"]["reverse_event"]=integer_id
+     schema["additionalProperties"]=False
+     constraints=[{"oneOf":[{"required":["new_due_date"]},{"required":["reverse_event"]}]}]
+    if r.operation=="occurrence_due_date_confirm":
+     schema["properties"].update(digest={"type":"string","pattern":"^[a-f0-9]{64}$"},
+                                 confirmed={"type":"boolean","enum":[True]})
     if r.operation=="installments_create":
      schema["properties"]["payment_method"]["default"]="CREDIT_CARD"
      schema["properties"]["first_due_date"]={**date_schema,"type":["string","null"]}

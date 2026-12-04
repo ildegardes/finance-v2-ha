@@ -12,8 +12,10 @@ from .mcp_management_classification import TOOLS as CLASSIFICATION_TOOLS
 from .mcp_management_contract import CONFIRMATION_SECONDS, ManagementError, Tool, obj
 from .mcp_management_manual import TOOLS as MANUAL_TOOLS
 from .mcp_management_open_finance import TOOLS as OPEN_FINANCE_TOOLS
+from .mcp_management_occurrence import TOOLS as OCCURRENCE_TOOLS
 from .mcp_management_settlement import TOOLS as SETTLEMENT_TOOLS
 from .open_finance import SyncError
+from .open_finance_bulk import DEFAULT_LIMIT, MAX_LIMIT, PAGE_LIMIT
 
 LOGGER = logging.getLogger(__name__)
 CONTRACT = "FINANCE-MCP-MANAGEMENT/1"
@@ -28,6 +30,8 @@ def _context(app, identity, arguments, request_id):
                          "snaptrade_configured": app.settings.snaptrade_enabled and any(
                              tool.domain == "investment" for tool in tools)},
             "limits": {"page_sizes": [25, 50, 100], "classification_selection": 100,
+                       "bulk_classification_default": DEFAULT_LIMIT,"bulk_classification_max": MAX_LIMIT,
+                       "bulk_classification_page_max": PAGE_LIMIT,
                        "confirmation_seconds": CONFIRMATION_SECONDS},
             "confirmation_tools": [tool.definition()["name"] for tool in tools if tool.phase == "confirm"]}
 
@@ -35,7 +39,7 @@ def _context(app, identity, arguments, request_id):
 _CONTEXT = Tool("get_management_context", "context", "finance:read",
                 "Read contract version, granted capabilities and enabled management domains.", obj(), _context)
 TOOLS = {tool.definition()["name"]: tool for tool in
-         (_CONTEXT, *MANUAL_TOOLS, *OPEN_FINANCE_TOOLS, *CLASSIFICATION_TOOLS, *SETTLEMENT_TOOLS)}
+         (_CONTEXT, *MANUAL_TOOLS, *OPEN_FINANCE_TOOLS, *CLASSIFICATION_TOOLS, *SETTLEMENT_TOOLS, *OCCURRENCE_TOOLS)}
 
 
 def discover(identity):

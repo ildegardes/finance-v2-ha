@@ -1,0 +1,954 @@
+{
+  "server_version": "0.1.49-open-finance.1",
+  "contract": "FINANCE-MCP-MANAGEMENT/1",
+  "legacy_tool_count": 17,
+  "management_tool_count": 66,
+  "maximum_tool_count": 83,
+  "added_tools": [
+    {
+      "name": "finance_get_bulk_classification_groups",
+      "description": "Summarize OPEN Finance classification reviews. Supply group to expand only that group. Account and dates are optional.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date"
+              },
+              "end": {
+                "type": "string",
+                "format": "date"
+              },
+              "connection_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,79}$"
+              },
+              "account_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "product": {
+                "enum": [
+                  "BANK",
+                  "CREDIT"
+                ]
+              },
+              "direction": {
+                "enum": [
+                  "incoming",
+                  "outgoing",
+                  "unknown"
+                ]
+              },
+              "status": {
+                "enum": [
+                  "POSTED",
+                  "PENDING"
+                ]
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "group": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "order": {
+            "enum": [
+              "count",
+              "amount",
+              "confidence"
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW"
+            ]
+          },
+          "nature": {
+            "enum": [
+              "ADJUSTMENT",
+              "APPLICATION",
+              "AUTOMATIC_APPLICATION",
+              "AUTOMATIC_REDEMPTION",
+              "BORROWING",
+              "CAPITAL_RETURN",
+              "CARD_PAYMENT",
+              "CHARGE",
+              "DEBT_PRINCIPAL",
+              "EXPENSE",
+              "INCOME",
+              "INTERNAL",
+              "INVESTMENT_INCOME",
+              "INVESTMENT_SETTLEMENT",
+              "OWN_TRANSFER",
+              "REDEMPTION",
+              "REVERSAL",
+              "SALARY",
+              "SETTLEMENT",
+              "TAX",
+              "UNKNOWN"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_get_bulk_classification_coverage",
+      "description": "Simulate coverage of current rules over pending observations. Returns matching and unused rules by count.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date"
+              },
+              "end": {
+                "type": "string",
+                "format": "date"
+              },
+              "connection_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,79}$"
+              },
+              "account_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "product": {
+                "enum": [
+                  "BANK",
+                  "CREDIT"
+                ]
+              },
+              "direction": {
+                "enum": [
+                  "incoming",
+                  "outgoing",
+                  "unknown"
+                ]
+              },
+              "status": {
+                "enum": [
+                  "POSTED",
+                  "PENDING"
+                ]
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "group": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "order": {
+            "enum": [
+              "count",
+              "amount",
+              "confidence"
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW"
+            ]
+          },
+          "nature": {
+            "enum": [
+              "ADJUSTMENT",
+              "APPLICATION",
+              "AUTOMATIC_APPLICATION",
+              "AUTOMATIC_REDEMPTION",
+              "BORROWING",
+              "CAPITAL_RETURN",
+              "CARD_PAYMENT",
+              "CHARGE",
+              "DEBT_PRINCIPAL",
+              "EXPENSE",
+              "INCOME",
+              "INTERNAL",
+              "INVESTMENT_INCOME",
+              "INVESTMENT_SETTLEMENT",
+              "OWN_TRANSFER",
+              "REDEMPTION",
+              "REVERSAL",
+              "SALARY",
+              "SETTLEMENT",
+              "TAX",
+              "UNKNOWN"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_preview_bulk_classification",
+      "description": "Preview one atomic historical batch across groups and categories. Empty groups selects high confidence by default. PENDING bank observations and previously confirmed decisions are protected. Preserve the original arguments.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date"
+              },
+              "end": {
+                "type": "string",
+                "format": "date"
+              },
+              "connection_id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,79}$"
+              },
+              "account_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "product": {
+                "enum": [
+                  "BANK",
+                  "CREDIT"
+                ]
+              },
+              "direction": {
+                "enum": [
+                  "incoming",
+                  "outgoing",
+                  "unknown"
+                ]
+              },
+              "status": {
+                "enum": [
+                  "POSTED",
+                  "PENDING"
+                ]
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "decision": {
+                  "type": "object",
+                  "properties": {
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "nature": {
+                      "enum": [
+                        "ADJUSTMENT",
+                        "APPLICATION",
+                        "AUTOMATIC_APPLICATION",
+                        "AUTOMATIC_REDEMPTION",
+                        "BORROWING",
+                        "CAPITAL_RETURN",
+                        "CARD_PAYMENT",
+                        "CHARGE",
+                        "DEBT_PRINCIPAL",
+                        "EXPENSE",
+                        "INCOME",
+                        "INTERNAL",
+                        "INVESTMENT_INCOME",
+                        "INVESTMENT_SETTLEMENT",
+                        "OWN_TRANSFER",
+                        "REDEMPTION",
+                        "REVERSAL",
+                        "SALARY",
+                        "SETTLEMENT",
+                        "TAX",
+                        "UNKNOWN"
+                      ]
+                    },
+                    "participation": {
+                      "enum": [
+                        "DEFAULT",
+                        "INCLUDE",
+                        "EXCLUDE"
+                      ]
+                    },
+                    "exclusion_reason": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "category_id": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
+                    },
+                    "subcategory_id": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9223372036854775807
+                    },
+                    "subcategory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "investment": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 0,
+                      "maxLength": 256
+                    },
+                    "provent": {
+                      "enum": [
+                        "automatic",
+                        "distribution",
+                        "dividend",
+                        "fixed_income",
+                        "fund_distribution",
+                        "interest_equity",
+                        "other"
+                      ]
+                    },
+                    "asset": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9]{3}[0-9]{1,2}$"
+                    },
+                    "principal_only": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0,
+            "maxItems": 2000
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "connection_id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,79}$"
+                },
+                "account_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "transaction_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "connection_id",
+                "account_id",
+                "transaction_id"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0,
+            "maxItems": 2000
+          },
+          "confidence": {
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW",
+              "ALL"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "nature": {
+            "enum": [
+              "ADJUSTMENT",
+              "APPLICATION",
+              "AUTOMATIC_APPLICATION",
+              "AUTOMATIC_REDEMPTION",
+              "BORROWING",
+              "CAPITAL_RETURN",
+              "CARD_PAYMENT",
+              "CHARGE",
+              "DEBT_PRINCIPAL",
+              "EXPENSE",
+              "INCOME",
+              "INTERNAL",
+              "INVESTMENT_INCOME",
+              "INVESTMENT_SETTLEMENT",
+              "OWN_TRANSFER",
+              "REDEMPTION",
+              "REVERSAL",
+              "SALARY",
+              "SETTLEMENT",
+              "TAX",
+              "UNKNOWN"
+            ]
+          },
+          "max_items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_confirm_bulk_classification",
+      "description": "Confirm the original bulk request with both digests and the preview token after user authorization.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "object",
+                "properties": {
+                  "start": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "end": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "connection_id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,79}$"
+                  },
+                  "account_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "product": {
+                    "enum": [
+                      "BANK",
+                      "CREDIT"
+                    ]
+                  },
+                  "direction": {
+                    "enum": [
+                      "incoming",
+                      "outgoing",
+                      "unknown"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "POSTED",
+                      "PENDING"
+                    ]
+                  },
+                  "currency": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{3}$"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "decision": {
+                      "type": "object",
+                      "properties": {
+                        "category": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120
+                        },
+                        "nature": {
+                          "enum": [
+                            "ADJUSTMENT",
+                            "APPLICATION",
+                            "AUTOMATIC_APPLICATION",
+                            "AUTOMATIC_REDEMPTION",
+                            "BORROWING",
+                            "CAPITAL_RETURN",
+                            "CARD_PAYMENT",
+                            "CHARGE",
+                            "DEBT_PRINCIPAL",
+                            "EXPENSE",
+                            "INCOME",
+                            "INTERNAL",
+                            "INVESTMENT_INCOME",
+                            "INVESTMENT_SETTLEMENT",
+                            "OWN_TRANSFER",
+                            "REDEMPTION",
+                            "REVERSAL",
+                            "SALARY",
+                            "SETTLEMENT",
+                            "TAX",
+                            "UNKNOWN"
+                          ]
+                        },
+                        "participation": {
+                          "enum": [
+                            "DEFAULT",
+                            "INCLUDE",
+                            "EXCLUDE"
+                          ]
+                        },
+                        "exclusion_reason": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "category_id": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9223372036854775807
+                        },
+                        "subcategory_id": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9223372036854775807
+                        },
+                        "subcategory": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "investment": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "note": {
+                          "type": "string",
+                          "minLength": 0,
+                          "maxLength": 256
+                        },
+                        "provent": {
+                          "enum": [
+                            "automatic",
+                            "distribution",
+                            "dividend",
+                            "fixed_income",
+                            "fund_distribution",
+                            "interest_equity",
+                            "other"
+                          ]
+                        },
+                        "asset": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9]{3}[0-9]{1,2}$"
+                        },
+                        "principal_only": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 2000
+              },
+              "exclude": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "connection_id": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,79}$"
+                    },
+                    "account_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "transaction_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "connection_id",
+                    "account_id",
+                    "transaction_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 2000
+              },
+              "confidence": {
+                "enum": [
+                  "HIGH",
+                  "MEDIUM",
+                  "LOW",
+                  "ALL"
+                ]
+              },
+              "category": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "nature": {
+                "enum": [
+                  "ADJUSTMENT",
+                  "APPLICATION",
+                  "AUTOMATIC_APPLICATION",
+                  "AUTOMATIC_REDEMPTION",
+                  "BORROWING",
+                  "CAPITAL_RETURN",
+                  "CARD_PAYMENT",
+                  "CHARGE",
+                  "DEBT_PRINCIPAL",
+                  "EXPENSE",
+                  "INCOME",
+                  "INTERNAL",
+                  "INVESTMENT_INCOME",
+                  "INVESTMENT_SETTLEMENT",
+                  "OWN_TRANSFER",
+                  "REDEMPTION",
+                  "REVERSAL",
+                  "SALARY",
+                  "SETTLEMENT",
+                  "TAX",
+                  "UNKNOWN"
+                ]
+              },
+              "max_items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2000
+              }
+            },
+            "required": [
+              "groups"
+            ],
+            "additionalProperties": false
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "financial_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "request",
+          "digest",
+          "financial_digest",
+          "confirmed",
+          "confirmation_token"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_get_bulk_classification_result",
+      "description": "Read the result of an atomic batch and its paginated individual classification and undo events.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_get_reconciliation_suggestions",
+      "description": "Review paginated bill payments, reversals, and OWN_TRANSFER between accounts explicitly declared to share a holder. Eligible proposals still require the regular reconciliation preview and confirmation.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "kind": {
+            "enum": [
+              "OWN_TRANSFER",
+              "BILL_PAYMENT",
+              "REVERSAL"
+            ]
+          },
+          "own_accounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "connection_id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,79}$"
+                },
+                "account_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "connection_id",
+                "account_id"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0,
+            "maxItems": 100
+          },
+          "tolerance_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_preview_occurrence_due_date",
+      "description": "Preview changing one recurring expense due date, or preview undo by reverse_event. For card expenses the date must identify an existing eligible invoice of the same card.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expense_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "new_due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "reverse_event": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          }
+        },
+        "required": [
+          "expense_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true
+      }
+    },
+    {
+      "name": "finance_confirm_occurrence_due_date",
+      "description": "Apply or reverse the original due-date preview with an explicit confirmation. Preserves the series.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expense_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "new_due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "reverse_event": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmation_token": {
+            "type": "string",
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[!-~]{16,128}$"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "expense_id",
+          "digest",
+          "confirmation_token",
+          "idempotency_key",
+          "confirmed"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      }
+    }
+  ]
+}

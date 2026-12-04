@@ -18,8 +18,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(process.env.US
     const shot=async name=>{if(directory)await page.screenshot({path:path.join(directory,name+'.png'),animations:'disabled',fullPage:true});};
     await page.goto(origin+'/app/unlock');
     await page.locator('input[name=token]').fill('synthetic-owner-only');
-    await page.getByRole('button',{name:'Entrar'}).click();
-    await page.goto(origin+'/app/#dashboard');
+    await Promise.all([
+      page.waitForURL(url=>url.pathname==='/app/'),
+      page.getByRole('button',{name:'Entrar'}).click(),
+    ]);
+    await page.locator('#view h1').waitFor();
     const legacy=page.getByRole('link',{name:'Financeira ajustada',exact:true});
     await legacy.click();
     const base=page.locator('#view');
