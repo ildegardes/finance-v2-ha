@@ -484,7 +484,7 @@ def openapi_paths():
             schema=obj({'requested_enabled':boolean,'effective_enabled':boolean,'available':boolean,
                         'interval_hours':interval,'revision':integer,'interval_options':{'type':'array','items':interval},
                         'connections':{'type':'array','items':{'type':'object'}}})
-        elif method=='POST':
+        elif method=='POST' and not op.startswith('classification_'):
             properties={k:{'type':'string','format':'date'} for k in ('date_from','date_to')}
             if op=='sync':properties['connection_id']={'type':'string','pattern':'^[a-z][a-z0-9-]{1,63}$'}
             spec['requestBody']={'required':op=='sync','content':{'application/json':{'schema':{'type':'object','additionalProperties':False,
@@ -519,7 +519,7 @@ def openapi_paths():
                 selection = {'type':'array','minItems':1,'maxItems':100,'items':{
                     'type':'object','required':['identity','event'],
                     'properties':{'identity':ident,'event':{'type':['integer','null']}}}}
-                from .open_finance_classification import TICKER_SCHEMA
+                from .open_finance_classification import MATCH_MODES, TICKER_SCHEMA
                 decision = {'type':'object','properties':{'asset':TICKER_SCHEMA}}
                 batch = {'selection':selection,'decision':decision}
                 new_requests = {
@@ -539,7 +539,11 @@ def openapi_paths():
                 if op=='classification_manual':
                     body_schema['properties']['partial']={'type':'boolean'}
                 if op=='classification_rule':
-                    body_schema['properties']={'rule':{'type':'object','properties':{'result':decision}}}
+                    match = {'type':'string','enum':sorted(MATCH_MODES),
+                             'description':'prefix ends at a word boundary. literal_prefix also accepts concatenated text.'}
+                    conditions = {'type':'object','properties':{'match':match}}
+                    body_schema['properties']={'rule':{'type':'object',
+                                                'properties':{'conditions':conditions,'result':decision}}}
                 if op in ('classification_batch_preview','classification_batch_apply'):
                     body_schema['properties'].update(projection={'type':'object'},replace={'type':'boolean'})
                     if op=='classification_batch_apply':

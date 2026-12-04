@@ -31,7 +31,7 @@ PROVENTS = {'dividend':'Dividendos', 'interest_equity':'Juros sobre capital pró
 AUTOMATIC = 'Aplic Aut Mais'
 RESULT_FIELDS = {'category', 'nature', 'subcategory', 'investment', 'provent', 'asset', 'review', 'note', 'principal_only', 'participation', 'exclusion_reason', 'category_id', 'subcategory_id', 'extract_asset'}
 CONDITION_FIELDS = {'connection_id', 'account_id', 'product', 'direction', 'category', 'operation', 'currency', 'match', 'description', 'connector_id', 'min_amount', 'max_amount', 'counterparty', 'optional_prefix'}
-MATCH_MODES = {'exact', 'original', 'contains', 'prefix', 'terms', 'suffix'}
+MATCH_MODES = {'exact', 'original', 'contains', 'prefix', 'literal_prefix', 'terms', 'suffix'}
 
 
 _CANONICAL_JSON = json.JSONEncoder(sort_keys=True, ensure_ascii=True, separators=(',',':'))
@@ -305,11 +305,13 @@ def matches(conditions, facts, normalized=None):
         return text == expected
     if mode == 'prefix':
         return text == expected or text.startswith(expected+' ')
+    if mode == 'literal_prefix':
+        return text.startswith(expected)
     if mode == 'suffix':
         return text == expected or text.endswith(' '+expected)
     if mode == 'contains':
         return ' '+expected+' ' in ' '+text+' '
-    return set(expected.split()) <= set(text.split())
+    return mode == 'terms' and set(expected.split()) <= set(text.split())
 
 
 def _native(id, name, nature, direction, pattern, *, review='CONFIRMED', **extra):
@@ -393,7 +395,7 @@ def policy_cutoff(db):
 
 def preserves_fixed_income(rule, native_decision):
     return bool(native_decision and native_decision.get('rule_id') == 'itau-fixed-income'
-                and rule['conditions']['match'] in {'prefix','contains','terms','suffix'}
+                and rule['conditions']['match'] in {'prefix','literal_prefix','contains','terms','suffix'}
                 and rule['result']['nature'] == 'INVESTMENT_INCOME'
                 and rule['result'].get('provent') != 'fixed_income')
 

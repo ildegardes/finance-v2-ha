@@ -152,6 +152,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
       return valid&&rejectsSuffix;
     }),true);
     assert.equal(await dialog.locator('input[name=extract_asset]').isChecked(),false);
+    await dialog.getByLabel('Correspondência').selectOption('literal_prefix');
+    await dialog.getByText(/Prefixo literal aceita texto colado/).waitFor();
     await dialog.getByLabel('Aplicação',{exact:true}).selectOption('both');
     await shot('criacao-de-regra');
     await dialog.getByRole('button',{name:'Salvar regra'}).click();

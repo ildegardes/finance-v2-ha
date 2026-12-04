@@ -1,5 +1,5 @@
 {
-  "version": "0.1.47-open-finance.1",
+  "version": "0.1.48-open-finance.1",
   "management_contract": "FINANCE-MCP-MANAGEMENT/1",
   "legacy_tools": [
     {
@@ -2500,11 +2500,13 @@
                     "enum": [
                       "contains",
                       "exact",
+                      "literal_prefix",
                       "original",
                       "prefix",
                       "suffix",
                       "terms"
-                    ]
+                    ],
+                    "description": "prefix ends at a word boundary. literal_prefix also accepts concatenated text."
                   },
                   "description": {
                     "type": "string",

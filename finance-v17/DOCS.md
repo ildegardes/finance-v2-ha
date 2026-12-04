@@ -1,4 +1,8 @@
-# Finance V17 0.1.47-open-finance.1
+# Finance V17 0.1.48-open-finance.1
+
+O editor de regras aceita prefixos com ou sem limite de palavra. A modalidade literal requer seleção explícita. Consulte [diferenças, validação e rollback](../docs/FINANCE_V17_PREFIXO_LITERAL_RELATORIO.md).
+
+## Finance V17 0.1.47-open-finance.1
 
 Correções e homologação complementar da Fase 3.3. Schema 20. A correção de inferência vale para observações que entram depois da migração. Use a prévia e a confirmação explícitas para corrigir um movimento histórico. [Relatório de correções e roteiro](../docs/FINANCE_V17_FASE_3_3_CORRECOES_RELATORIO.md).
 

@@ -1,3 +1,8 @@
+## 0.1.48-open-finance.1 — prefixo literal de classificação
+
+- Adiciona o modo opt-in `literal_prefix` ao domínio, REST, MCP e editor de regras.
+- Mantém o prefixo por palavra e a aplicação explícita ao histórico. Schema 20.
+
 ## 0.1.47-open-finance.1 — correções da Fase 3.3
 
 - Reconhecimento, validação e seleção explícita de tickers alfanuméricos como B3SA3. As mudanças de inferência passam a valer em novas importações.

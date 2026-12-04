@@ -18,7 +18,7 @@ export const reviewNames={CONFIRMED:'Confirmada',SUGGESTED:'Sugerida',CONFLICT:'
 const directionNames={incoming:'Entrada',outgoing:'Saída',unknown:'Direção não estabelecida'};
 const batchNames={apply:'Alteráveis',manual:'Decisões manuais protegidas',conflict:'Conflitos',unchanged:'Já classificadas',ineligible:'Revisão necessária'};
 const actionNames={MANUAL:'Classificação manual',BATCH:'Aplicação em lote',UNDO:'Reversão'};
-const matchNames={exact:'Texto normalizado igual',original:'Texto original igual',contains:'Contém expressão',prefix:'Começa com',terms:'Todos os termos',suffix:'Termina com'};
+const matchNames={exact:'Texto normalizado igual',original:'Texto original igual',contains:'Contém expressão',prefix:'Prefixo por palavra',literal_prefix:'Prefixo literal',terms:'Todos os termos',suffix:'Termina com'};
 const participationNames={DEFAULT:'Política padrão',INCLUDE:'Incluir explicitamente',EXCLUDE:'Ignorar explicitamente'};
 export const proventNames={dividend:'Dividendos',interest_equity:'Juros sobre capital próprio',distribution:'Rendimentos',
   fund_distribution:'Rendimentos de FIIs',fixed_income:'Rendimentos de renda fixa',automatic:'Aplicação automática',other:'Outros proventos'};
@@ -332,7 +332,8 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       '<label>Movimentos de<select name="product">'+opt('BANK','Contas')+opt('CREDIT','Cartões')+'</select></label>'+
       '<label>Direção<select name="direction">'+opt('','Todas')+choices(directionNames)+'</select></label>'+
       '<label>Moeda<input name="currency" maxlength="3" pattern="[A-Z]{3}" value="'+esc(source.currency||row?.currency||getScope().currency||'BRL')+'"></label>'+
-      '<label>Correspondência<select name="match">'+choices(matchNames)+'</select></label>'+
+      '<label>Correspondência<select name="match" aria-describedby="of-match-help">'+choices(matchNames)+'</select>'+
+      '<small id="of-match-help">Prefixo por palavra exige espaço ou fim após o trecho. Prefixo literal aceita texto colado. Use um trecho específico e confira a prévia.</small></label>'+
       '<label>Descrição a comparar<input name="description" required maxlength="600" value="'+esc(source.description||row?.description_original||row?.description||'')+'"></label>'+
       '<label>Valor mínimo<input inputmode="decimal" name="min_amount" data-money-input value="'+esc(source.min_amount||'')+'"></label>'+
       '<label>Valor máximo<input inputmode="decimal" name="max_amount" data-money-input value="'+esc(source.max_amount||'')+'"></label>'+

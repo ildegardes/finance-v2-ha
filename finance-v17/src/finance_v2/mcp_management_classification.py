@@ -27,7 +27,9 @@ RULE_SCOPE = obj({**PERIOD, "currency": CURRENCY, "history": BOOL}, ("start", "e
 RETROACTIVE = {"id": string(80), "revision": REVISION, "scope": RULE_SCOPE, "projection": PROJECTION}
 RULE_FIELDS = {"name": string(120), "description": string(400, 0), "priority": {"type": "integer", "minimum": 0, "maximum": 999},
                "enabled": BOOL, "prospective": BOOL,
-               "conditions": obj({"connection_id": CONNECTION, "match": choices(*sorted(MATCH_MODES)),
+               "conditions": obj({"connection_id": CONNECTION,
+                                  "match": {**choices(*sorted(MATCH_MODES)),
+                                            "description": "prefix ends at a word boundary. literal_prefix also accepts concatenated text."},
                                   "description": string(600), "account_id": string(200), "category": string(200),
                                   "currency": CURRENCY, "min_amount": DECIMAL, "max_amount": DECIMAL,
                                   "operation": string(256), "connector_id": string(10), "counterparty": string(256),
