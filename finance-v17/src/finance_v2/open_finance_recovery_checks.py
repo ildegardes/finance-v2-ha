@@ -45,7 +45,7 @@ def _classification_schema(version):
 
 def schema_check(c,expected,*,registry=False):
     version=c.execute('PRAGMA user_version').fetchone()[0]
-    require(version in ((12,13,14,15,16,17,18,19) if registry else (11,)),
+    require(version in ((12,13,14,15,16,17,18,19,20) if registry else (11,)),
             'UNSUPPORTED_REGISTRY_SCHEMA' if registry else 'SCHEMA_NOT_11')
     all_tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     of_tables={n for n in all_tables if n.startswith('of_')}
@@ -85,7 +85,9 @@ def schema_check(c,expected,*,registry=False):
                 continue
             if name in extra and (name,fk[2]) in (
                 ('of_classification_events','of_resource_records'),('of_classification_import_order','of_sync_runs'),
-                ('of_portfolio_snapshots','of_sync_runs')
+                ('of_portfolio_snapshots','of_sync_runs'),
+                ('of_classification_prospective_events','of_resource_records'),
+                ('of_classification_prospective_events','of_sync_runs')
             ):
                 continue
             inbound+=fk[2] in TABLES

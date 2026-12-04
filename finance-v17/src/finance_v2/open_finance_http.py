@@ -519,8 +519,11 @@ def openapi_paths():
                 selection = {'type':'array','minItems':1,'maxItems':100,'items':{
                     'type':'object','required':['identity','event'],
                     'properties':{'identity':ident,'event':{'type':['integer','null']}}}}
-                batch = {'selection':selection,'decision':{'type':'object'}}
+                from .open_finance_classification import TICKER_SCHEMA
+                decision = {'type':'object','properties':{'asset':TICKER_SCHEMA}}
+                batch = {'selection':selection,'decision':decision}
                 new_requests = {
+                    'classification_manual':{'identity':ident,'event':{'type':['integer','null']},'decision':decision},
                     'classification_batch_preview':batch,
                     'classification_batch_apply':{**batch,'digest':{'type':'string','pattern':'^[a-f0-9]{64}$'},
                                                   'confirmed':{'type':'boolean','enum':[True]}},
@@ -533,6 +536,10 @@ def openapi_paths():
                 body_schema = {'type':'object'}
                 if fields:
                     body_schema.update(properties=fields,required=list(fields),additionalProperties=False)
+                if op=='classification_manual':
+                    body_schema['properties']['partial']={'type':'boolean'}
+                if op=='classification_rule':
+                    body_schema['properties']={'rule':{'type':'object','properties':{'result':decision}}}
                 if op in ('classification_batch_preview','classification_batch_apply'):
                     body_schema['properties'].update(projection={'type':'object'},replace={'type':'boolean'})
                     if op=='classification_batch_apply':

@@ -22,14 +22,14 @@ PROJECTION = obj({**FILTERS, "category_id": string(19), "subcategory_id": string
                   "history": choices("0", "1")}, ("start", "end"))
 _CLASSIFICATION = ("version identity nature legacy_nature state included participation exclusion_reason "
                    "direction date status currency amount category category_id subcategory subcategory_id "
-                   "origin review rule_id rule_revision event eligible_event asset investment provent principal_only").split()
+                   "origin review rule_id rule_revision event eligible_event asset investment provent principal_only asset_review").split()
 _RUN = ("id connection_id state error_code started_at finished_at date_from date_to inserted_count "
         "updated_count page_count").split()
 _DESCRIPTION_PII = re.compile(
     r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?<!\w)\+?\d(?:[ .()/\-]*\d){5,}(?!\w)"
 )
 _FREE_TEXT = frozenset({"description", "note", "evidence", "reason", "reversal_reason", "exclusion_reason",
-                       "institution", "label", "category", "subcategory", "name", "counterparty", "pattern"})
+                       "institution", "label", "category", "subcategory", "name", "counterparty", "pattern", "condition"})
 _ID_FIELDS = frozenset({"account_id", "card_id", "external_id", "transaction_id", "parent_id", "instrument_id"})
 
 

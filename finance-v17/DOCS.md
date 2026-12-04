@@ -1,4 +1,8 @@
-# Finance V17 0.1.46-open-finance.1
+# Finance V17 0.1.47-open-finance.1
+
+Correções e homologação complementar da Fase 3.3. Schema 20. A correção de inferência vale para observações que entram depois da migração. Use a prévia e a confirmação explícitas para corrigir um movimento histórico. [Relatório de correções e roteiro](../docs/FINANCE_V17_FASE_3_3_CORRECOES_RELATORIO.md).
+
+## Finance V17 0.1.46-open-finance.1
 
 Pré-release de homologação MCP Management da Fase 3.3, schema 19. Consulte os escopos, a cobertura e a restauração no [relatório da Fase 3.3](../docs/FINANCE_V17_FASE_3_3_RELATORIO.md).
 

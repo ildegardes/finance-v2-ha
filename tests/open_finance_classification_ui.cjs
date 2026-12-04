@@ -142,6 +142,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     await dialog.getByLabel('Código de ativo').fill('ABCD3');
     await dialog.getByRole('button',{name:'Criar regra',exact:true}).click();
     assert.equal(await dialog.locator('input[name=asset]').inputValue(),'');
+    const tickerInput=dialog.locator('input[name=asset]');
+    assert.equal(await tickerInput.evaluate(element=>{
+      element.value='B3SA3';
+      const valid=element.checkValidity();
+      element.value='B3SA3X';
+      const rejectsSuffix=!element.checkValidity();
+      element.value='';
+      return valid&&rejectsSuffix;
+    }),true);
     assert.equal(await dialog.locator('input[name=extract_asset]').isChecked(),false);
     await dialog.getByLabel('Aplicação',{exact:true}).selectOption('both');
     await shot('criacao-de-regra');

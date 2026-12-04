@@ -22,12 +22,16 @@ def _batch(service, c, config, run_id, token, batch, *, in_transaction=False):
                   'run_id=excluded.run_id,state=excluded.state,page_count=0,record_count=0,omitted_field_count=0,error_code=NULL,observed_at=excluded.observed_at '
                   'WHERE of_resource_coverage.run_id<>excluded.run_id', (config.id, resource, parent, run_id, stamp))
         omitted_total = 0
+        observations = []
+        track = resource == 'transactions' and c.execute('PRAGMA user_version').fetchone()[0] >= 20
+        if track:
+            sequence = c.execute('SELECT sequence FROM of_classification_import_order WHERE run_id=?',(run_id,)).fetchone()[0]
         for raw in batch['rows']:
             payload, encoded, digest, omitted = project(resource, raw)
             omitted_total += omitted
             external = raw.get('resourceId') if resource == 'resources' else raw['id']
             identity = (config.id, resource, parent, external)
-            old = c.execute('SELECT payload_hash,state FROM of_resource_records WHERE connection_id=? AND resource=? AND parent_id=? AND external_id=?', identity).fetchone()
+            old = c.execute('SELECT payload_hash,state,first_run_id FROM of_resource_records WHERE connection_id=? AND resource=? AND parent_id=? AND external_id=?', identity).fetchone()
             c.execute('INSERT INTO of_resource_records(connection_id,resource,parent_id,external_id,payload_json,payload_hash,state,first_run_id,last_run_id,observed_at) '
                       "VALUES(?,?,?,?,?,?,'PRESENT',?,?,?) ON CONFLICT(connection_id,resource,parent_id,external_id) DO UPDATE SET "
                       "payload_json=excluded.payload_json,payload_hash=excluded.payload_hash,state='PRESENT',last_run_id=excluded.last_run_id,observed_at=excluded.observed_at",
@@ -35,6 +39,16 @@ def _batch(service, c, config, run_id, token, batch, *, in_transaction=False):
             if old is None or old['payload_hash'] != digest or old['state'] != 'PRESENT':
                 c.execute('INSERT INTO of_resource_revisions(connection_id,resource,parent_id,external_id,run_id,observed_at,payload_json,payload_hash,state) '
                           "VALUES(?,?,?,?,?,?,?,?,'PRESENT')", identity + (run_id, stamp, encoded, digest))
+                if track:
+                    first_sequence = sequence
+                    if old is not None:
+                        first = c.execute('SELECT sequence FROM of_classification_import_order WHERE run_id=?',
+                                          (old['first_run_id'],)).fetchone()
+                        first_sequence = first[0] if first else 0
+                    observations.append((external,encoded,digest,first_sequence))
+        if observations:
+            from .open_finance_prospective import record_observations
+            record_observations(c, config, parent, run_id, stamp, observations)
         state = batch['state']
         c.execute('UPDATE of_resource_coverage SET page_count=page_count+1,record_count=record_count+?,omitted_field_count=omitted_field_count+?,state=?,observed_at=? '
                   'WHERE connection_id=? AND resource=? AND parent_id=? AND run_id=?',

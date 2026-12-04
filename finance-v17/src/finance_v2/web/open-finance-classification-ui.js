@@ -16,7 +16,7 @@ export const natureNames={
 export const originNames={MANUAL:'Manual',CUSTOM:'Regra personalizada',NATIVE:'Regra nativa',PROVIDER:'Provedor',UNCLASSIFIED:'Sem classificação'};
 export const reviewNames={CONFIRMED:'Confirmada',SUGGESTED:'Sugerida',CONFLICT:'Em conflito',UNCLASSIFIED:'A revisar'};
 const directionNames={incoming:'Entrada',outgoing:'Saída',unknown:'Direção não estabelecida'};
-const batchNames={apply:'Alteráveis',manual:'Decisões manuais protegidas',conflict:'Conflitos',unchanged:'Já classificadas'};
+const batchNames={apply:'Alteráveis',manual:'Decisões manuais protegidas',conflict:'Conflitos',unchanged:'Já classificadas',ineligible:'Revisão necessária'};
 const actionNames={MANUAL:'Classificação manual',BATCH:'Aplicação em lote',UNDO:'Reversão'};
 const matchNames={exact:'Texto normalizado igual',original:'Texto original igual',contains:'Contém expressão',prefix:'Começa com',terms:'Todos os termos',suffix:'Termina com'};
 const participationNames={DEFAULT:'Política padrão',INCLUDE:'Incluir explicitamente',EXCLUDE:'Ignorar explicitamente'};
@@ -207,7 +207,7 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       '<label>Subcategoria<input name="subcategory" maxlength="80" value="'+esc(result.subcategory||'')+'"></label>'+
       '<label>Produto de investimento<input name="investment" maxlength="80" value="'+esc(result.investment||'')+'"></label>'+
       '<label>Tipo de provento<select name="provent">'+opt('','Não informado')+choices(proventNames)+'</select></label>'+
-      '<label>Código de ativo<input name="asset" maxlength="6" value="'+esc(result.asset||'')+'" placeholder="Ex.: ABCD3"></label>'+
+      '<label>Código de ativo<input name="asset" maxlength="6" pattern="'+esc(classificationCatalog.ticker_pattern||'.{5,6}')+'" value="'+esc(result.asset||'')+'" placeholder="Ex.: B3SA3"></label>'+
       '<label>Observação<input name="note" maxlength="256" value="'+esc(result.note||'')+'"></label>'+
       '<label class="of-history-choice"><input type="checkbox" name="principal_only" '+(result.principal_only?'checked':'')+'> Confirmo que este resgate contém somente principal</label>'+
       (extra?'<label><input type="checkbox" name="extract_asset" '+(result.extract_asset?'checked':'')+'> Extrair ticker da descrição</label>'+
@@ -216,7 +216,7 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
   function outcome(form){
     const result={category:form.elements.category.value,nature:form.elements.nature.value};
     for(const name of ['subcategory','investment','provent','asset','note','review']){
-      if(form.elements[name]?.value)result[name]=form.elements[name].value;
+      if(form.elements[name]?.value)result[name]=name==='asset'?form.elements[name].value.toUpperCase():form.elements[name].value;
     }
     for(const name of ['category_id','subcategory_id']){
       if(form.elements[name]?.value)result[name]=Number(form.elements[name].value);
@@ -564,10 +564,17 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
         esc(dateBR(batch.scope.start))+' a '+esc(dateBR(batch.scope.end))+' · '+esc(batch.scope.currency))+'</span><button type="button" class="quiet" data-reverse-batch="'+esc(batch.id)+'">Reverter lote</button></li>').join('');
       const events=data.events.map(event=>'<li><strong>'+esc(actionNames[event.action])+'</strong> · '+esc(dateBR(event.recorded_at))+' · '+esc(institutionName(catalog.connections.find(item=>item.id===event.connection_id)?.institution))+
         ' · Proprietário<small>'+esc(event.previous?.category||'Classificação automática / original')+' → '+esc(event.decision?.category||'Classificação automática / original')+'</small></li>').join('');
+      const prospective=(data.prospective_events||[]).map(event=>{
+        const decision=event.decision||{};
+        const outcome=decision.state==='CLASSIFIED'?(decision.asset||decision.category):'Revisão necessária';
+        return '<li>'+esc(dateBR(event.recorded_at))+' · '+esc(decision.rule_id)+' · revisão '+esc(decision.rule_revision)+
+          ' · '+esc(outcome||'Classificação registrada')+'</li>';
+      }).join('');
       const revisions=data.rules.map(rule=>'<li>'+esc(rule.definition.name||rule.definition.native_id)+' · revisão '+esc(rule.revision)+' · '+esc(dateBR(rule.recorded_at))+'</li>').join('');
       manager.innerHTML='<h4>Auditoria e reversão</h4><details open><summary>Operações em lote</summary>'+(batches?'<ul class="of-category-list">'+batches+'</ul>':'<p>Nenhum lote registrado.</p>')+
         '</details><details><summary>Histórico das decisões</summary><ul class="of-category-list">'+events+'</ul>'+(data.before?'<button type="button" class="quiet" data-more-audit>Ver registros anteriores</button>':'')+
-        '</details><details><summary>Revisões de regras</summary><ul class="of-category-list">'+revisions+'</ul></details>';
+        '</details><details><summary>Revisões de regras</summary><ul class="of-category-list">'+revisions+'</ul></details>'+
+        (prospective?'<details><summary>Classificações na importação</summary><ul class="of-category-list">'+prospective+'</ul></details>':'');
       manager.onclick=async event=>{
         const button=event.target.closest('button');
         if(button?.matches('[data-more-audit]'))showAudit(data.before);

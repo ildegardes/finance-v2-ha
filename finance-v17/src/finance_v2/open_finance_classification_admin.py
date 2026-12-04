@@ -13,7 +13,8 @@ from .idempotency import IdempotencyStore, canonical_payload_hash
 from .open_finance import OpenFinanceService, SyncError
 from .open_finance_classification import (
     Classifier, Facts, NATURES, PROVENTS, custom_decision, encode, invalid, matches,
-    ITAU, classification_contract, connector_evidence, native_catalog, normalize, result_definition, rule_definition, string,
+    TICKER_PATTERN, bank_name, classification_contract, connector_evidence, native_catalog, normalize,
+    policy_cutoff, preserves_fixed_income, result_definition, rule_definition, string,
 )
 from .open_finance_query import civil, read_view
 from .open_finance_registry import connection_views
@@ -264,10 +265,10 @@ class ClassificationAdmin:
         if db.execute('PRAGMA user_version').fetchone()[0]<17:
             return {}
         views = connection_views(db,self.service.settings)
-        return {'contract_version':2, 'categories':[dict(row) for row in db.execute('SELECT id,name,active FROM categories ORDER BY name')],
+        return {'contract_version':2, 'ticker_pattern':TICKER_PATTERN,'categories':[dict(row) for row in db.execute('SELECT id,name,active FROM categories ORDER BY name')],
                 'subcategories':[dict(row) for row in db.execute('SELECT id,category_id,name,active FROM of_finance_subcategories ORDER BY name')],
                 'itau_connections':[cid for cid,(_,name,_) in connector_evidence(db,views).items()
-                                    if views[cid].enabled and ITAU.fullmatch(normalize(name))]}
+                                    if views[cid].enabled and bank_name(name)=='Itaú']}
 
     def subcategory(self,db,body,actor,correlation_id):
         _required(body,('category_id','name'))
@@ -296,7 +297,7 @@ class ClassificationAdmin:
         cid = string(body['connection_id'],64)
         view = connection_views(db,self.service.settings).get(cid)
         connector = connector_evidence(db,{cid}).get(cid)
-        if not view or not view.enabled or not connector or not ITAU.fullmatch(normalize(connector[1])):
+        if not view or not view.enabled or not connector or bank_name(connector[1])!='Itaú':
             raise SyncError('CLASSIFICATION_SCOPE_UNAVAILABLE',409)
         created = []
         for key,description,direction,nature,category,subcategory,prefix in SEEDS:
@@ -526,7 +527,7 @@ class ClassificationAdmin:
         counts = Counter()
         categories = Counter()
         natures = Counter()
-        samples = {state:[] for state in ('apply','manual','conflict','unchanged')}
+        samples = {state:[] for state in ('apply','manual','conflict','unchanged','ineligible')}
         target = custom_decision(id,revision,rule)
         impact = []
         connector = classifier.scope(cid)
@@ -555,6 +556,8 @@ class ClassificationAdmin:
                         and (r['priority']>rule['priority'] or r['result']!=rule['result'])]
             if classification['origin']=='MANUAL':
                 state = 'manual'
+            elif proposal.get('asset_review') or preserves_fixed_income(rule,classification):
+                state = 'ineligible'
             elif proposed or (classification['origin']=='CUSTOM' and classification.get('priority',-1)>rule['priority']):
                 state = 'conflict'
             elif raw==encoded_target:
@@ -710,7 +713,16 @@ class ClassificationAdmin:
         if db.execute('PRAGMA user_version').fetchone()[0]>=17:
             batches.extend({**dict(row),'manual':True,'scope':{}}
                            for row in db.execute('SELECT id,recorded_at AS created_at,actor,applied_count FROM of_classification_manual_batches ORDER BY rowid DESC LIMIT 50'))
-        return {'events':events,'batches':batches,'rules':rules,'before':events[-1]['id'] if len(events)==50 else None}
+        prospective = []
+        if policy_cutoff(db) is not None:
+            rows = db.execute('SELECT id,connection_id,account_id,transaction_id,run_id,recorded_at,decision_json '
+                              'FROM of_classification_prospective_events ORDER BY id DESC LIMIT 50')
+            for row in rows:
+                item = dict(row)
+                item['decision'] = json.loads(item.pop('decision_json'))
+                prospective.append(item)
+        return {'events':events,'batches':batches,'rules':rules,'prospective_events':prospective,
+                'before':events[-1]['id'] if len(events)==50 else None}
 
 
 def dispatch(app,operation,identity,body,query):

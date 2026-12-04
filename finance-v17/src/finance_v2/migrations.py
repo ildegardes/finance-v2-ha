@@ -47,6 +47,7 @@ MIGRATIONS = (
     Migration(17, "open_finance_classification_contract", MIGRATIONS_DIR / "017_open_finance_classification_contract.sql", "de56d12ae2881738e44c55151e52eba4fe6c47ca0d1c068fc2130d157ce920f8"),
     Migration(18, "finance_projection_links", MIGRATIONS_DIR / "018_finance_projection_links.sql", "57d6b39e3be61ba7c8d4fd8a55077ac70243eb99de662f3742b2ac14dc3b2202"),
     Migration(19, "mcp_management_scopes", MIGRATIONS_DIR / "019_mcp_management_scopes.sql", "07935e1c7459041d179bf0539f3a52f7853e98d672fb0dd12fb88047861e674e"),
+    Migration(20, "prospective_classification_audit", MIGRATIONS_DIR / "020_prospective_classification_audit.sql", "9d1494cfdb80a636f70154ed261b0fc6800ec1149cf41fa2b39427e80a42f0c4"),
 )
 
 

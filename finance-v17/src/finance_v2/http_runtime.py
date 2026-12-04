@@ -28,7 +28,10 @@ class ConcurrentWSGIServer(ThreadingMixIn, WSGIServer):
         if not self._slots.acquire(blocking=False):
             try:
                 request.settimeout(.1)
-                request.sendall(b'HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+                body = b'{"error":{"code":"SERVER_BUSY","message":"Request capacity reached"}}'
+                request.sendall(b'HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\n'
+                                b'Cache-Control: no-store\r\nRetry-After: 1\r\nConnection: close\r\n'
+                                + f'Content-Length: {len(body)}\r\n\r\n'.encode('ascii') + body)
             except OSError:
                 pass  # A disconnected peer has no application response to receive.
             finally:

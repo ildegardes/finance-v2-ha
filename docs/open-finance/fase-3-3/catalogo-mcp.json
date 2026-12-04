@@ -1,5 +1,5 @@
 {
-  "version": "0.1.46-open-finance.1",
+  "version": "0.1.47-open-finance.1",
   "management_contract": "FINANCE-MCP-MANAGEMENT/1",
   "legacy_tools": [
     {
@@ -2662,7 +2662,7 @@
                   },
                   "asset": {
                     "type": "string",
-                    "pattern": "[A-Za-z]{4}[0-9]{1,2}"
+                    "pattern": "^[A-Za-z][A-Za-z0-9]{3}[0-9]{1,2}$"
                   },
                   "principal_only": {
                     "type": "boolean"
@@ -2857,7 +2857,7 @@
               },
               "asset": {
                 "type": "string",
-                "pattern": "[A-Za-z]{4}[0-9]{1,2}"
+                "pattern": "^[A-Za-z][A-Za-z0-9]{3}[0-9]{1,2}$"
               },
               "principal_only": {
                 "type": "boolean"
@@ -3145,7 +3145,7 @@
               },
               "asset": {
                 "type": "string",
-                "pattern": "[A-Za-z]{4}[0-9]{1,2}"
+                "pattern": "^[A-Za-z][A-Za-z0-9]{3}[0-9]{1,2}$"
               },
               "principal_only": {
                 "type": "boolean"

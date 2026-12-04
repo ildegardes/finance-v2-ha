@@ -65,7 +65,7 @@ def build(folder):
         report = source.tool("get_adjusted_projection", {**PERIOD, "view": "cards"})
         with closing(connect(source.settings.database_path)) as db, closing(sqlite3.connect(folder / DATABASE)) as target:
             db.backup(target)
-        marker = {"fixture": MARKER, "database": DATABASE, "schema": 19, "period": PERIOD,
+        marker = {"fixture": MARKER, "database": DATABASE, "schema": 20, "period": PERIOD,
                   "expected": {"contract": report["contract"], "local_revenue": revenue["id"], "manual_invoice": 900,
                                "open_finance_link": link["id"], "currencies": report["currencies"],
                                "pending_movement": "fixture-pending"}}
@@ -76,7 +76,7 @@ def build(folder):
 
 def serve(folder):
     marker = json.loads((folder / "fixture.json").read_text(encoding="utf-8"))
-    if marker.get("fixture") != MARKER or marker.get("database") != DATABASE or marker.get("schema") != 19:
+    if marker.get("fixture") != MARKER or marker.get("database") != DATABASE or marker.get("schema") != 20:
         raise SystemExit("Only the Stage 3.3 synthetic fixture is supported")
     db = folder / DATABASE
     if db.is_symlink() or not db.is_file():

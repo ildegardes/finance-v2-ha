@@ -99,7 +99,27 @@ def connector_evidence(db, connection_ids):
 
 
 ITAU = re.compile(r'itau(?: (?:unibanco|itau|personnalite|banco itau|unibanco s a))?')
-TICKER = re.compile(r'(?<![A-Z0-9])[A-Z]{4}[0-9]{1,2}(?![A-Z0-9])')
+LEGACY_NATIVE_TICKER = r'[a-z]{4}[0-9]{1,2}'
+LEGACY_TICKER = re.compile(r'(?<![A-Z0-9])[A-Z]{4}[0-9]{1,2}(?![A-Z0-9])')
+TICKER_PATTERN = r'[A-Za-z][A-Za-z0-9]{3}[0-9]{1,2}'
+TICKER_SCHEMA = {'type':'string','pattern':'^'+TICKER_PATTERN+'$'}
+TICKER_TOKEN = re.compile(r'(?<!\w)'+TICKER_PATTERN+r'(?!\w)')
+ITAU_BRANDS = re.compile(r'(?:banco )?itau(?: (?:unibanco(?: s a)?|itau|personnalite|banco itau|empresas|pf|pj|personal|business))?')
+SANTANDER_BRANDS = re.compile(r'(?:banco )?santander(?: (?:brasil(?: s a)?|empresas|pf|pj|personal|business))?')
+
+
+def bank_name(value):
+    name = normalize(value or '')
+    if ITAU_BRANDS.fullmatch(name):
+        return 'Itaú'
+    if SANTANDER_BRANDS.fullmatch(name):
+        return 'Santander'
+    return None
+
+
+def imported_tickers(description):
+    return {asset.upper() for asset in TICKER_TOKEN.findall(description)}
+
 
 
 def participation(decision):
@@ -117,7 +137,10 @@ def classification_contract(decision, facts):
     quality = facts.direction == 'unknown' or facts.amount is None or not isinstance(facts.currency,str) or not re.fullmatch(r'[A-Z]{3}',facts.currency) or not facts.date or facts.status not in ('POSTED','PENDING')
     pending = decision['review'] != 'CONFIRMED' or nature == 'UNKNOWN'
     if decision['origin'] == 'NATIVE' and not (
-        facts.connector_id and ITAU.fullmatch(normalize(facts.connector_name or ''))
+        facts.connector_id and (
+            bank_name(facts.connector_name) if decision.get('rule_revision',1) >= 2
+            else ITAU.fullmatch(normalize(facts.connector_name or ''))
+        )
     ):
         pending = True
         if mode == 'DEFAULT':
@@ -151,9 +174,9 @@ def result_definition(raw):
     if result.get('provent') and (result['nature'] != 'INVESTMENT_INCOME' or result['provent'] not in PROVENTS):
         invalid()
     if 'asset' in result:
-        result['asset'] = result['asset'].upper()
-        if not re.fullmatch(r'[A-Z]{4}[0-9]{1,2}', result['asset']):
+        if not re.fullmatch(TICKER_PATTERN, result['asset']):
             invalid()
+        result['asset'] = result['asset'].upper()
     if 'participation' in raw:
         if raw['participation'] not in ('DEFAULT','INCLUDE','EXCLUDE'):
             invalid()
@@ -314,43 +337,71 @@ NATIVE_RULES = (
     _native('itau-b3','Operações de investimento','INVESTMENT_SETTLEMENT','outgoing',
             r'(?:saida )?cor operacoes b3',review='SUGGESTED',note='A descrição não discrimina os componentes da liquidação.'),
     _native('itau-distribution','Rendimentos de investimentos','INVESTMENT_INCOME','incoming',
-            r'(?:entrada )?cor rendimentos?(?: (?P<asset>[a-z]{4}[0-9]{1,2}))?',provent='distribution'),
+            rf'(?:entrada )?cor rendimentos?(?: (?P<asset>{LEGACY_NATIVE_TICKER}))?',provent='distribution'),
     _native('itau-dividend','Dividendos','INVESTMENT_INCOME','incoming',
-            r'(?:entrada )?cor dividendos?(?: (?P<asset>[a-z]{4}[0-9]{1,2}))?',provent='dividend'),
+            rf'(?:entrada )?cor dividendos?(?: (?P<asset>{LEGACY_NATIVE_TICKER}))?',provent='dividend'),
     _native('itau-jscp','Juros sobre capital próprio','INVESTMENT_INCOME','incoming',
-            r'(?:entrada )?cor (?:jscp|jcp|juros sobre capital proprio)(?: (?P<asset>[a-z]{4}[0-9]{1,2}))?',
+            rf'(?:entrada )?cor (?:jscp|jcp|juros sobre capital proprio)(?: (?P<asset>{LEGACY_NATIVE_TICKER}))?',
             provent='interest_equity'),
     _native('itau-fixed-income','Rendimentos de renda fixa','INVESTMENT_INCOME','incoming',
             r'(?:entrada )?cor (?:juros|cupom|rendimentos?) (?:renda fixa|tesouro direto)',provent='fixed_income'),
     _native('itau-capital-return','Restituição de capital','CAPITAL_RETURN','incoming',
-            r'(?:entrada )?cor (?:amortizacao|restituicao de capital)(?: (?P<asset>[a-z]{4}[0-9]{1,2}))?'),
+            rf'(?:entrada )?cor (?:amortizacao|restituicao de capital)(?: (?P<asset>{LEGACY_NATIVE_TICKER}))?'),
 )
-NATIVE_VERSION = 1
+NATIVE_VERSION = 2
+REVISED_NATIVE_RULES = tuple(
+    (id,direction,re.compile(pattern.pattern.replace(LEGACY_NATIVE_TICKER,TICKER_PATTERN)),result)
+    for id,direction,pattern,result in NATIVE_RULES
+)
+SANTANDER_RULE = _native('santander-automatic-income','Rendimentos de aplicação automática',
+                        'INVESTMENT_INCOME','incoming',r'remuneracao aplicacao automatica',
+                        provent='automatic',investment=AUTOMATIC)
 
 
 def native_catalog():
-    return [{'id':id,'direction':direction,'bank':'Itaú','pattern':pattern.pattern,'revision':NATIVE_VERSION,
-             'result':result} for id,direction,pattern,result in NATIVE_RULES]
+    return [{'id':id,'direction':direction,'bank':'Santander' if id==SANTANDER_RULE[0] else 'Itaú',
+             'pattern':pattern.pattern,'revision':NATIVE_VERSION,'result':result}
+            for id,direction,pattern,result in (*REVISED_NATIVE_RULES,SANTANDER_RULE)]
 
 
-def native(facts, normalize_text=normalize):
+def native(facts, normalize_text=normalize, *, revised=True):
     if facts.product != 'BANK' or facts.currency != 'BRL':
         return None
     provider_name = normalize_text(facts.connector_name or '')
-    if not (ITAU.fullmatch(provider_name) or ITAU.fullmatch(normalize_text(facts.institution))):
+    if revised and bank_name(provider_name)=='Santander':
+        rules = (SANTANDER_RULE,)
+    elif (bank_name(provider_name)=='Itaú' if revised else ITAU.fullmatch(provider_name)) or (
+            bank_name(facts.institution)=='Itaú' if revised else ITAU.fullmatch(normalize_text(facts.institution))):
+        rules = REVISED_NATIVE_RULES if revised else NATIVE_RULES
+    else:
         return None
-    for id,direction,pattern,result in NATIVE_RULES:
+    for id,direction,pattern,result in rules:
         match = pattern.fullmatch(facts.normalized) if direction == facts.direction else None
         if match:
             asset = match.groupdict().get('asset')
-            return {**result, 'origin':'NATIVE','rule_id':id,'rule_revision':NATIVE_VERSION,
+            if revised and asset and asset.upper() not in imported_tickers(facts.description):
+                return None
+            return {**result, 'origin':'NATIVE','rule_id':id,'rule_revision':NATIVE_VERSION if revised else 1,
                     'condition':facts.normalized, **({'asset':asset.upper()} if asset else {})}
-    return None
+
+
+def policy_cutoff(db):
+    if db.execute('PRAGMA user_version').fetchone()[0] < 20:
+        return None
+    return db.execute('SELECT after_run FROM of_classification_policy_cutoff WHERE singleton=1').fetchone()[0]
+
+
+def preserves_fixed_income(rule, native_decision):
+    return bool(native_decision and native_decision.get('rule_id') == 'itau-fixed-income'
+                and rule['conditions']['match'] in {'prefix','contains','terms','suffix'}
+                and rule['result']['nature'] == 'INVESTMENT_INCOME'
+                and rule['result'].get('provent') != 'fixed_income')
 
 
 class Classifier:
     def __init__(self, db, connection_ids, *, normalize_text=normalize, decode_decision=json.loads):
         self.normalize_text = normalize_text
+        self.cutoff = policy_cutoff(db)
         scope = encode(list(connection_ids))
         self.overrides = {tuple(row[k] for k in ('connection_id','account_id','transaction_id')):
                           (row['id'], decode_decision(row['decision_json']) if row['decision_json'] else None)
@@ -383,6 +434,7 @@ class Classifier:
         event, override = self.overrides.get(facts.key,(None,None))
         if override is not None:
             return {**override,'event':event}
+        revised = self.cutoff is not None and facts.sequence > self.cutoff
         candidates = []
         for id, history in self.rules.get(facts.key[0],{}).items():
             version = next((v for v in history if facts.sequence > v[0]),None)
@@ -393,6 +445,10 @@ class Classifier:
                     matches(rule['conditions'],facts,normalized)):
                     candidates.append((rule['priority'],id,revision,rule))
         inferred = None
+        if candidates and revised and facts.connector_id and bank_name(facts.connector_name)=='Itaú':
+            income = native(facts,self.normalize_text)
+            if income and income['rule_id'] not in self.disabled_natives:
+                candidates = [row for row in candidates if not preserves_fixed_income(row[3],income)]
         if candidates:
             ranked = sorted(candidates,key=lambda candidate:(-candidate[0],candidate[1]))
             priority,id,revision,winner = ranked[0]
@@ -401,9 +457,9 @@ class Classifier:
                 inferred = {'category':None,'nature':'UNKNOWN','origin':'CUSTOM','review':'CONFLICT',
                             'conflicts':[candidate[1] for candidate in tied]}
             else:
-                inferred = custom_decision(id,revision,winner,facts)
+                inferred = custom_decision(id,revision,winner,facts,revised=revised)
         else:
-            item = native(facts,self.normalize_text)
+            item = native(facts,self.normalize_text,revised=revised)
             if item and item['rule_id'] not in self.disabled_natives:
                 inferred = item
         return {**(inferred or {'category':None,'nature':'UNKNOWN',
@@ -411,12 +467,15 @@ class Classifier:
                                'review':'UNCLASSIFIED'}), 'event':event}
 
 
-def custom_decision(id, revision, rule, facts=None):
+def custom_decision(id, revision, rule, facts=None, *, revised=True):
     result = dict(rule['result'])
     if result.get('extract_asset') and facts:
-        assets = set(TICKER.findall(facts.description.upper()))
+        assets = imported_tickers(facts.description) if revised else set(LEGACY_TICKER.findall(facts.description.upper()))
         if len(assets)==1:
             result['asset'] = assets.pop()
+        elif revised:
+            result = {'category':None,'nature':'UNKNOWN','review':'UNCLASSIFIED',
+                      'asset_review':'ASSET_AMBIGUOUS' if assets else 'ASSET_NOT_IDENTIFIED'}
     return {**result,'origin':'CUSTOM','rule_id':id,'rule_revision':revision,
             'condition':rule['conditions']['description'],
             'priority':rule['priority']}

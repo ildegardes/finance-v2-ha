@@ -1,3 +1,10 @@
+## 0.1.47-open-finance.1 — correções da Fase 3.3
+
+- Reconhecimento, validação e seleção explícita de tickers alfanuméricos como B3SA3. As mudanças de inferência passam a valer em novas importações.
+- Auditoria de regras aplicadas na importação e pendência explícita quando a extração de ticker é inconclusiva. Preservação de decisões manuais e das regras existentes.
+- Catálogo com aliases verificados da Pluggy para Itaú, reconhecimento de remuneração automática do Santander e erro HTTP estruturado quando a capacidade do servidor está ocupada.
+- Migração aditiva 020 com fronteira de importação e auditoria prospectiva. A visão ajustada conserva o contrato FINANCE-ADJUSTED/1.
+
 ## 0.1.46-open-finance.1 — pré-release Fase 3.3
 
 - Catálogo MCP Management com descoberta por escopo e preservação dos 17 contratos anteriores.

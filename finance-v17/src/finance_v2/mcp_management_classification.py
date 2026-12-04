@@ -8,7 +8,7 @@ from .mcp_management_contract import (BOOL, CURRENCY, DIGEST, ID, KEY, REVISION,
 from .mcp_management_manual import PERIOD
 from .mcp_management_open_finance import CONNECTION, NATURE, PROJECTION, pick, safe_output
 from .open_finance import OpenFinanceService
-from .open_finance_classification import MATCH_MODES, PROVENTS
+from .open_finance_classification import MATCH_MODES, PROVENTS, TICKER_SCHEMA
 from .open_finance_classification_admin import ClassificationAdmin
 from .open_finance_reconciliation import BASIS_FIELDS, LINK_KINDS, execute as reconcile
 
@@ -20,7 +20,7 @@ DECIMAL = {"type": "string", "maxLength": 64, "pattern": r"^[0-9]+(?:\.[0-9]+)?$
 DECISION = {"category": string(120), "nature": NATURE, "participation": choices("DEFAULT", "INCLUDE", "EXCLUDE"),
             "exclusion_reason": string(256), "category_id": ID, "subcategory_id": ID,
             "subcategory": string(80), "investment": string(80), "note": string(256, 0),
-            "provent": choices(*sorted(PROVENTS)), "asset": {"type": "string", "pattern": "[A-Za-z]{4}[0-9]{1,2}"},
+            "provent": choices(*sorted(PROVENTS)), "asset": TICKER_SCHEMA,
             "principal_only": BOOL}
 BATCH = {"selection": array(SELECTION, 100, 1), "decision": obj(DECISION), "projection": PROJECTION, "replace": BOOL}
 RULE_SCOPE = obj({**PERIOD, "currency": CURRENCY, "history": BOOL}, ("start", "end", "currency", "history"))
