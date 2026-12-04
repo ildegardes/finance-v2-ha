@@ -431,10 +431,19 @@ def native(facts, normalize_text=normalize, *, revised=True, operational=False):
                     'condition':facts.normalized, **({'asset':asset.upper()} if asset else {})}
 
 
+def _policy_cutoffs(db):
+    schema = db.execute('PRAGMA user_version').fetchone()[0]
+    if schema>=21:
+        return tuple(db.execute("""SELECT base.after_run,operational.after_run
+            FROM of_classification_policy_cutoff base JOIN of_classification_operational_cutoff operational
+            USING(singleton) WHERE base.singleton=1""").fetchone())
+    if schema==20:
+        return db.execute('SELECT after_run FROM of_classification_policy_cutoff WHERE singleton=1').fetchone()[0],None
+    return None,None
+
+
 def policy_cutoff(db):
-    if db.execute('PRAGMA user_version').fetchone()[0] < 20:
-        return None
-    return db.execute('SELECT after_run FROM of_classification_policy_cutoff WHERE singleton=1').fetchone()[0]
+    return _policy_cutoffs(db)[0]
 
 
 def preserves_fixed_income(rule, native_decision):
@@ -447,11 +456,7 @@ def preserves_fixed_income(rule, native_decision):
 class Classifier:
     def __init__(self, db, connection_ids, *, normalize_text=normalize, decode_decision=json.loads):
         self.normalize_text = normalize_text
-        self.cutoff = policy_cutoff(db)
-        operational = db.execute("SELECT 1 FROM sqlite_schema WHERE name='of_classification_operational_cutoff'").fetchone()
-        self.operational_cutoff = db.execute(
-            'SELECT after_run FROM of_classification_operational_cutoff WHERE singleton=1'
-        ).fetchone()[0] if operational else None
+        self.cutoff,self.operational_cutoff = _policy_cutoffs(db)
         scope = encode(list(connection_ids))
         self.overrides = {tuple(row[k] for k in ('connection_id','account_id','transaction_id')):
                           (row['id'], decode_decision(row['decision_json']) if row['decision_json'] else None)

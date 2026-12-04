@@ -39,7 +39,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
       page.waitForURL(url=>url.pathname==='/app/'),
       page.getByRole('button',{name:'Entrar'}).click(),
     ]);
-    await page.goto(origin+'/app/#open-finance');
+    await page.locator('#view h1').waitFor();
+    await page.getByRole('link',{name:'Open Finance',exact:true}).click();
     const overview=page.locator('#of-panel-overview');
     await overview.locator('input[name=start]').fill('2026-10-01');
     await overview.locator('input[name=end]').fill('2026-10-31');

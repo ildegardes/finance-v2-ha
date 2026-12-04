@@ -4,8 +4,12 @@ from dataclasses import replace
 from datetime import date
 from hashlib import sha256
 import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
+from finance_v2 import migrations
 from finance_v2.db import connect
 from finance_v2.domain.catalog import create_card
 from finance_v2.domain.invoices import close_invoice, effective_total, get_or_create_open_invoice
@@ -31,6 +35,31 @@ class OperationalTests(unittest.TestCase):
             self.assertEqual(schema['type'],'object')
         schema = paths['/api/v2/recurring-occurrences/{id}/due-date-confirm']['post']['requestBody']['content']['application/json']['schema']
         self.assertIn('digest',schema['required'])
+
+    def test_schema_21_failure_rolls_back_and_retries_without_changing_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'upgrade.sqlite3'
+            migration = migrations.MIGRATIONS[-1]
+            with patch.object(migrations,'MIGRATIONS',migrations.MIGRATIONS[:-1]):
+                self.assertEqual(migrations.migrate(path)[-1],20)
+            with closing(connect(path)) as db:
+                db.execute("INSERT INTO categories(name,normalized_name,active) VALUES('Fixture 021','fixture 021',1)")
+            faulty_path = Path(directory)/migration.path.name
+            faulty_sql = migration.path.read_bytes()+b"\nINSERT INTO missing_table VALUES(1);\n"
+            faulty_path.write_bytes(faulty_sql)
+            faulty = replace(migration,path=faulty_path,expected_sha256=sha256(faulty_sql).hexdigest())
+            with patch.object(migrations,'MIGRATIONS',(*migrations.MIGRATIONS[:-1],faulty)):
+                with self.assertRaises(migrations.MigrationError):
+                    migrations.migrate(path)
+            with closing(connect(path)) as db:
+                self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],20)
+                self.assertIsNone(db.execute("SELECT name FROM sqlite_schema WHERE name='of_classification_operational_cutoff'").fetchone())
+            self.assertEqual(migrations.migrate(path),[21])
+            self.assertEqual(migrations.migrate(path),[])
+            with closing(connect(path)) as db:
+                self.assertEqual(db.execute('SELECT name FROM categories').fetchone()[0],'Fixture 021')
+                self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0],'ok')
+                self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])
 
     def test_native_recognition_requires_product_direction_and_verified_connector(self):
         examples = (

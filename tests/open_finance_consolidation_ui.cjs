@@ -30,7 +30,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
       page.waitForURL(url=>url.pathname==='/app/'),
       page.getByRole('button',{name:'Entrar'}).click(),
     ]);
-    await page.goto(origin+'/app/#open-finance');
+    await page.locator('#view h1').waitFor();
+    await page.getByRole('link',{name:'Open Finance',exact:true}).click();
     const overview=page.locator('#of-panel-overview');
     const tab=name=>page.getByRole('tab',{name});
     const header=overview.getByRole('form',{name:'Filtros da visão geral'});

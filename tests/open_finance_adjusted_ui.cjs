@@ -22,7 +22,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(process.env.US
       page.waitForURL(url=>url.pathname==='/app/'),
       page.getByRole('button',{name:'Entrar'}).click(),
     ]);
-    await page.goto(origin+'/app/#dashboard');
+    await page.locator('#view h1').waitFor();
     const legacy=page.getByRole('link',{name:'Financeira ajustada',exact:true});
     await legacy.click();
     const base=page.locator('#view');

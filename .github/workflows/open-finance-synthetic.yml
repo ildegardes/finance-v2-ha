@@ -154,3 +154,10 @@ jobs:
             --mount type=bind,source="$PWD/docs",target=/work/docs,readonly \
             -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/opt/finance-v2/src:/work/tests \
             finance-v17-synthetic -c "import finance_v2, unittest; assert finance_v2.__file__.startswith('/opt/finance-v2/src/'); unittest.main(module=None, argv=['unittest', 'test_open_finance_bulk', 'test_open_finance_operational', 'test_open_finance_prospective', 'test_mcp_management', 'test_open_finance_adjusted'])"
+      - name: Verify packaged concurrent collection and SQLite admission
+        run: |
+          docker run --rm --network none --entrypoint python \
+            --mount type=bind,source="$PWD/tests",target=/work/tests,readonly \
+            -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/opt/finance-v2/src:/work/tests \
+            -e VALIDATION_FIXTURE_ROOT=/tmp/finance-validation \
+            finance-v17-synthetic -c "import finance_v2, unittest; assert finance_v2.__file__.startswith('/opt/finance-v2/src/'); unittest.main(module=None, argv=['unittest', 'test_gate_c6r'])"
