@@ -1,0 +1,63 @@
+PACKAGED_RUNTIME 0.1.47-open-finance.1
+EE
+======================================================================
+ERROR: test_bulk_preview_audit_concurrency_and_undo (test_open_finance_classification.ClassificationTest.test_bulk_preview_audit_concurrency_and_undo)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/tests/test_open_finance_classification.py", line 142, in test_bulk_preview_audit_concurrency_and_undo
+    results=list(executor.map(lambda _:self.request('apply',body),range(2)))
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 619, in result_iterator
+    yield _result_or_cancel(fs.pop())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 317, in _result_or_cancel
+    return fut.result(timeout)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 456, in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/concurrent/futures/_base.py", line 401, in __get_result
+    raise self._exception
+  File "/usr/local/lib/python3.12/concurrent/futures/thread.py", line 58, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/tests/test_open_finance_classification.py", line 142, in <lambda>
+    results=list(executor.map(lambda _:self.request('apply',body),range(2)))
+                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/tests/test_open_finance_classification.py", line 73, in request
+    return self.admin.dispatch(action,body,query,OWNER)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/finance-v2/src/finance_v2/open_finance_classification_admin.py", line 236, in dispatch
+    with closing(self.service._db()) as db, self.service._write(db):
+                                            ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "/opt/finance-v2/src/finance_v2/open_finance_write.py", line 69, in staging_transaction
+    with queue.turn(timeout_ms, check) as deadline:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "/opt/finance-v2/src/finance_v2/open_finance_write.py", line 35, in turn
+    raise sqlite3.OperationalError('database is locked')
+sqlite3.OperationalError: database is locked
+
+======================================================================
+ERROR: test_large_history_and_no_materialization_on_read (test_open_finance_classification.ClassificationTest.test_large_history_and_no_materialization_on_read)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/tests/test_open_finance_classification.py", line 256, in test_large_history_and_no_materialization_on_read
+    report=self.report({'center':['1']})
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/tests/test_open_finance_classification.py", line 77, in report
+    return analytics(db,self.settings,{**QUERY,**(query or {})},today='2026-10-01')
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/finance-v2/src/finance_v2/open_finance_analytics.py", line 468, in analytics
+    raise SyncError('QUERY_BUDGET_EXCEEDED',503)
+finance_v2.open_finance.SyncError: QUERY_BUDGET_EXCEEDED
+
+----------------------------------------------------------------------
+Ran 2 tests in 18.864s
+
+FAILED (errors=2)

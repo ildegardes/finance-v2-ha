@@ -32,7 +32,7 @@ Para avaliar a regra em movimentações anteriores, use a prévia financeira e c
 | Upgrade e rollback ARM64 | A imagem 0.1.47 iniciou a base sintética em schema 20. A 0.1.48 iniciou duas vezes no mesmo volume, sem migrações. As 79 tabelas comparadas, o histórico, a integridade, a configuração e os resultados legados foram preservados. Restaurar o backup anterior em outro volume reproduziu os resultados da 0.1.47. |
 | Prévia e confirmação | Um teste sintético demonstrou que o modo por palavra encontrou duas descrições e o literal as três. A aplicação histórica preservou a decisão manual, registrou dois movimentos e aumentou o consumo ajustado em R$ 40,00, exatamente como na prévia. O replay preservou o lote e o undo restaurou o indicador. |
 
-O pacote de evidências inclui os logs de regressão e a comparação do upgrade e rollback.
+O pacote de evidências inclui os logs de regressão e a comparação do upgrade e rollback. A primeira rodada comparativa de limite deixou que os testes carregassem o checkout montado ao iniciar o Python. Os arquivos `arm64-comparative-*` desse pacote inicial estão substituídos, como evidência comparativa, pelos retestes abaixo. Cada reteste carregou e verificou o pacote instalado na imagem antes dos imports dos testes. Os dois limites se repetiram nas duas imagens, com a mesma exceção de fila SQLite e o mesmo código de orçamento. A qualificação da versão e o ensaio de atualização continuam associados às respectivas imagens empacotadas. [Reteste ARM64 da 0.1.47](open-finance/fase-3-3-prefixo-evidencias/arm64-packaged-0.1.47.txt) · [Reteste ARM64 da 0.1.48](open-finance/fase-3-3-prefixo-evidencias/arm64-packaged-0.1.48.txt)
 
 ## Atualização e rollback
 
