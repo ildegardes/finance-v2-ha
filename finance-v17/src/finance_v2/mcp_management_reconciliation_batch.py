@@ -13,10 +13,12 @@ from .open_finance_reconciliation import LINK_KINDS
 
 INDEX = {"type":"integer","minimum":0,"maximum":domain.LIMIT-1}
 SCOPE = obj({"start":DATE,"end":DATE})
+CHARGE = obj({'amount':DECIMAL,'currency':CURRENCY},('amount','currency'))
 BATCH_PROPOSAL = obj({**PROPOSAL['properties'],'kind':choices(*sorted(LINK_KINDS)),
                       'destination_amount':DECIMAL,'destination_currency':CURRENCY,
                       'owner_attested':choices(True),'intermediary':string(120),
-                      'card_credit':PROPOSAL['properties']['left']},PROPOSAL['required'])
+                      'card_credit':PROPOSAL['properties']['left'],'identified_fees':CHARGE,
+                      'identified_taxes':CHARGE},PROPOSAL['required'])
 PREVIEW = obj({"proposals":array(BATCH_PROPOSAL,domain.LIMIT,1),"selection":array(INDEX,domain.LIMIT,1),
                "scope":SCOPE,"detail_offset":INDEX},("proposals",))
 UNDO = obj({"ids":array(HEX_ID,domain.LIMIT,1),"reason":string(500),"scope":SCOPE,"detail_offset":INDEX},("ids","reason"))
@@ -31,6 +33,7 @@ def _confirm_schema(request):
 
 
 GROUPS = obj({**OPERATIONAL_SUGGESTIONS['properties'],"own_cards":OPERATIONAL_SUGGESTIONS['properties']['own_accounts'],
+              "order":choices("date","amount","status"),
               "kind":choices("OWN_TRANSFER","BILL_PAYMENT","REVERSAL","SALARY_PORTABILITY")})
 SCHEMAS = {"groups":GROUPS,"preview":PREVIEW,"confirm":_confirm_schema(PREVIEW),
            "result":RESULT,"undo_preview":UNDO,"undo_confirm":_confirm_schema(UNDO)}

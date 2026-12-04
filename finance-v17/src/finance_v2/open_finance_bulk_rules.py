@@ -1,6 +1,7 @@
 """Explicit, revision-bound batch management of prospective rules."""
 from collections import Counter
 from contextlib import closing
+from decimal import Decimal
 from hashlib import sha256
 import json
 
@@ -20,6 +21,38 @@ VERSION = 'FINANCE-BULK-CLASSIFICATION-RULES/1'
 
 def _definition(rule):
     return {key:value for key,value in rule.items() if key not in ('binding','revision','archived')}
+
+
+def _proven_overlap(first,second):
+    common = ('connection_id','account_id','product','direction','category','operation','currency','connector_id')
+    if any(key in first and key in second and first[key]!=second[key] for key in common):
+        return False
+    if first.get('counterparty') and second.get('counterparty') and normalize(first['counterparty'])!=normalize(second['counterparty']):
+        return False
+    if any('min_amount' in left and 'max_amount' in right
+           and Decimal(left['min_amount'])>Decimal(right['max_amount'])
+           for left,right in ((first,second),(second,first))):
+        return False
+    if first.get('optional_prefix')!=second.get('optional_prefix'):
+        return False
+    modes = (first['match'],second['match'])
+    if 'original' in modes:
+        return False
+    texts = (normalize(first['description']),normalize(second['description']))
+    if modes[0]==modes[1] and texts[0]==texts[1]:
+        return True
+
+    def accepts(mode,expected,text):
+        if mode=='exact':
+            return expected==text
+        if mode=='prefix':
+            return expected==text or text.startswith(expected+' ')
+        if mode=='literal_prefix':
+            return text.startswith(expected)
+        return False
+
+    return ('exact' in modes or all(mode in ('prefix','literal_prefix') for mode in modes)) and any(
+        accepts(modes[0],texts[0],text) and accepts(modes[1],texts[1],text) for text in texts)
 
 
 def _undo_requests(db, request, actor):
@@ -98,6 +131,8 @@ def _plan(db, admin, request, undo, actor=None):
             term = normalize(condition['description'])
             possible = [(other,old,normalize(old['conditions']['description'])) for other,old in existing.items()
                         if other!=id and old['enabled'] and old['conditions']['connection_id']==connection]
+            potential = {other for other,old,_ in possible if rule['enabled'] and old['result']!=rule['result']
+                         and old['priority']==rule['priority'] and _proven_overlap(condition,old['conditions'])}
             observed = Counter()
             for movement in movements:
                 facts = movement.facts
@@ -116,9 +151,12 @@ def _plan(db, admin, request, undo, actor=None):
                             competing.add(other)
                 evidence.update(encode([index,facts.key,movement.fingerprint,movement.protected]).encode())
             finding.update(observed=dict(observed),native_patterns=sorted(natives),shadowed_by=sorted(shadowed),
+                           potential_overlaps=sorted(potential),
                            overlaps=sorted(competing))
             if competing and not undo:
                 finding.update(state='REJECTED',reason='OBSERVED_RULE_CONFLICT')
+            elif potential and not undo:
+                finding.update(state='REJECTED',reason='PROSPECTIVE_RULE_OVERLAP')
     cutoff = db.execute('SELECT coalesce(max(sequence),0) FROM of_classification_import_order').fetchone()[0]
     digest = sha256(encode([VERSION,request,cutoff,active,findings,evidence.hexdigest()]).encode()).hexdigest()
     states = Counter(item['state'] for item in findings)

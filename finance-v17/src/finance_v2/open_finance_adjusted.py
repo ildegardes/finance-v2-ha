@@ -110,6 +110,8 @@ class Totals:
     def add(self,fact):
         self.counts[fact.disposition] += 1
         self.by_disposition[(fact.disposition,fact.source.direction)] += fact.amount
+        if fact.rule=='EXTERNAL_BALANCE_TRANSFER':
+            self.breakdown['external_balance_'+fact.source.direction] += fact.amount
         if fact.disposition=='included':
             self.groups[fact.group] += fact.amount
             if fact.group=='consumption':

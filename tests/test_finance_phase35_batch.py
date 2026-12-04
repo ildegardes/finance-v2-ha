@@ -212,6 +212,40 @@ class BatchTests(unittest.TestCase):
         self.assertFalse(self.tool('preview_bulk_reconciliation',request)['confirmable'])
         self.assertEqual(result['count'],1)
 
+    def test_multiple_card_refunds_fully_offset_the_original_without_extra_cash(self):
+        bill = self.fixture.bill('refund-bill','100')
+        original = self.fixture.transaction('original-card','100','EXPENSE',account='account-CREDIT',
+                                            category='Viagens',bill=bill[-1])
+        proposals = []
+        for index,amount in enumerate(('12','23','25','40')):
+            credit = self.fixture.transaction(f'refund-{index}',amount,'REVERSAL','CREDIT','2026-10-09',
+                                              account='account-CREDIT',bill=bill[-1])
+            proposals.append({'kind':'REVERSAL','left':credit,'right':original,'amount':amount,'currency':'BRL',
+                              'evidence':'Synthetic installment refund identifier'})
+        before = self.fixture.totals()
+        body = {'proposals':proposals}
+        preview = self.tool('preview_bulk_reconciliation',body)
+        result = self.tool('confirm_bulk_reconciliation',self._confirmed(body,preview))
+        self.assertEqual(self.fixture.totals()['net_consumption'],'0')
+        self.assertEqual(self.fixture.totals()['effective_income'],'0')
+        self.assertEqual(self.fixture.totals()['breakdown']['consumption_credits'],'100')
+        ids = [item['id'] for item in self.tool('get_bulk_reconciliation_result',{'id':result['id']})['items']]
+        undo = {'ids':ids,'reason':'Synthetic evidence revision'}
+        preview = self.tool('preview_bulk_reconciliation_undo',undo)
+        self.tool('confirm_bulk_reconciliation_undo',self._confirmed(undo,preview,'phase35-aggregate-undo'))
+        self.assertEqual(self.fixture.totals(),before)
+
+    def test_nested_prospective_prefixes_conflict_without_historical_rows(self):
+        rules = []
+        for name,category,mode in (('Loja sintética','Serviços','prefix'),
+                                   ('Loja sintética sem histórico','Alimentação','literal_prefix')):
+            rule = self.case.customize(name,category,'EXPENSE')
+            rule['conditions'].update(direction='outgoing',match=mode)
+            rules.append({'revision':0,'rule':rule})
+        preview = self.tool('preview_bulk_classification_rules',{'rules':rules})
+        self.assertFalse(preview['confirmable'])
+        self.assertTrue(all(row['reason']=='PROSPECTIVE_RULE_OVERLAP' for row in preview['items']))
+
     def test_remittances_require_broker_cash_and_keep_original_currencies(self):
         self.case.write("""INSERT INTO st_connections(id,institution,brokerage,provider_state,observed_at)
             VALUES ('broker','Corretora sintética','SYNTHETIC','active','2026-10-01')""")
@@ -227,6 +261,7 @@ class BatchTests(unittest.TestCase):
              'intermediary':'Intermediário sintético','evidence':'Synthetic bilateral proof'}
             for name,amount,target in (('brl-one','68758.39','cash-one'),('brl-two','64912.40','cash-two'))
         ]
+        proposals[0]['identified_fees'] = {'amount':'15','currency':'BRL'}
         invalid = {**proposals[0],'right':['ST_ACTIVITY','broker-account','security-buy']}
         self.assertFalse(self.tool('preview_bulk_reconciliation',{'proposals':[invalid]})['confirmable'])
         request = {'proposals':proposals}
@@ -239,6 +274,7 @@ class BatchTests(unittest.TestCase):
         facts = [item for item in self.fixture.read()['items'] if item['rule']=='CONFIRMED_EXTERNAL_CONTRIBUTION']
         self.assertEqual(sum(Decimal(item['amount']) for item in facts),Decimal('133670.79'))
         audited = self.tool('get_bulk_reconciliation_result',{'id':result['id']})
+        self.assertEqual(audited['items'][0]['link']['identified_fees'],{'amount':'15','currency':'BRL'})
         undo = {'ids':[item['id'] for item in audited['items']],'reason':'Synthetic reversal'}
         staged = self.tool('preview_bulk_reconciliation_undo',undo)
         self.assertTrue(staged['confirmable'])
@@ -254,6 +290,27 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(entry['reason'],'OWN_TRANSFER_COUNTERPART_UNOBSERVED')
         self.assertEqual(entry['context_evidence']['source'],application)
         self.assertNotIn('proposal',entry)
+
+    def test_external_balance_preserves_classification_and_requires_explicit_partial_evidence(self):
+        proposals = []
+        for name,amount,direction,nature in (('travel-balance','4784.35','DEBIT','OWN_TRANSFER'),
+                                             ('deposit','6000','DEBIT','INTERNAL'),
+                                             ('withdrawal','12401.21','CREDIT','REVERSAL')):
+            origin = self.fixture.transaction(name,amount,nature,direction)
+            proposals.append({'kind':'EXTERNAL_BALANCE_TRANSFER','left':origin,'amount':amount,'currency':'BRL',
+                              'owner_attested':True,'intermediary':'Intermediário sintético',
+                              'evidence':'Identificação do saldo externo pelo titular, extrato externo indisponível'})
+        before = self.case.sql('SELECT decision_json FROM of_classification_events ORDER BY id')
+        body = {'proposals':proposals}
+        preview = self.tool('preview_bulk_reconciliation',body)
+        self.assertTrue(preview['confirmable'],preview['items'])
+        self.assertTrue(all(row['external_coverage']=='PARTIAL_BANK_SIDE_ONLY' for row in preview['items']))
+        self.tool('confirm_bulk_reconciliation',self._confirmed(body,preview))
+        report = self.fixture.read(diagnostics='1')
+        self.assertEqual(report['currencies']['BRL']['effective_income'],'0')
+        self.assertEqual(report['currencies']['BRL']['net_consumption'],'0')
+        self.assertEqual(report['quality']['by_reason']['EXTERNAL_BALANCE_PARTIAL_COVERAGE'],3)
+        self.assertEqual(self.case.sql('SELECT decision_json FROM of_classification_events ORDER BY id'),before)
 
     def test_one_sided_and_two_sided_payroll_have_one_effective_receipt(self):
         self.fixture.resource('accounts','','bank-2',{'type':'BANK','currencyCode':'BRL'})

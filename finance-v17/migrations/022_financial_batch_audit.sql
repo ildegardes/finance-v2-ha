@@ -8,7 +8,7 @@ CREATE TABLE finance_projection_link_events (
     revision INTEGER NOT NULL CHECK(revision IN (1,2)),
     state TEXT NOT NULL CHECK(state IN ('CONFIRMED','REVERSED')),
     previous_revision INTEGER,
-    kind TEXT NOT NULL CHECK(kind IN ('MANUAL_IMPORT','OWN_TRANSFER','BILL_PAYMENT','BILL_BASIS','REVERSAL','SALARY_PORTABILITY','CROSS_CURRENCY_TRANSFER')),
+    kind TEXT NOT NULL CHECK(kind IN ('MANUAL_IMPORT','OWN_TRANSFER','BILL_PAYMENT','BILL_BASIS','REVERSAL','SALARY_PORTABILITY','CROSS_CURRENCY_TRANSFER','EXTERNAL_BALANCE_TRANSFER')),
     left_ref TEXT NOT NULL CHECK(json_valid(left_ref) AND json_type(left_ref)='array'),
     right_ref TEXT CHECK(right_ref IS NULL OR (json_valid(right_ref) AND json_type(right_ref)='array')),
     definition TEXT NOT NULL CHECK(json_valid(definition) AND json_type(definition)='object'),
@@ -19,7 +19,8 @@ CREATE TABLE finance_projection_link_events (
     FOREIGN KEY(link_id,previous_revision) REFERENCES finance_projection_link_events(link_id,revision),
     CHECK((revision=1 AND state='CONFIRMED' AND previous_revision IS NULL AND confirmation_digest IS NOT NULL)
        OR (revision=2 AND state='REVERSED' AND previous_revision=1 AND confirmation_digest IS NULL)),
-    CHECK((kind='BILL_BASIS' AND right_ref IS NULL) OR (kind<>'BILL_BASIS' AND right_ref IS NOT NULL))
+    CHECK((kind IN ('BILL_BASIS','EXTERNAL_BALANCE_TRANSFER') AND right_ref IS NULL)
+       OR (kind NOT IN ('BILL_BASIS','EXTERNAL_BALANCE_TRANSFER') AND right_ref IS NOT NULL))
 );
 
 INSERT INTO finance_projection_link_events

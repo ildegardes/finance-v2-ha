@@ -131,7 +131,8 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     catalog.finance_categories=data.finance_categories||[];
     return data;
   }
-  const categoryOptions=()=>opt('','Categoria textual')+(classificationCatalog.categories||[])
+  const categoryOptions=(current=null)=>opt('','Categoria textual')+(classificationCatalog.categories||[])
+    .filter(row=>row.active||row.id===current)
     .map(row=>opt(row.id,row.name+(row.active?'':' (inativa)'))).join('');
   function impactMarkup(data){
     return '<p>Impacto direto na seleção. Faturas e conciliação serão avaliadas na projeção financeira.</p>'+
@@ -207,7 +208,7 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     const names=[...new Set([...((catalog.finance_categories)||[]),'Pagamento de fatura','Aplicação financeira','Salário','Rendimentos de investimentos'])];
     return '<label>Participação nos indicadores<select name="participation">'+choices(participationNames)+'</select></label>'+
       '<label>Motivo da exclusão<input name="exclusion_reason" maxlength="256" value="'+esc(result.exclusion_reason||'')+'"></label>'+
-      '<label>Categoria do catálogo<select name="category_id">'+categoryOptions()+'</select></label>'+
+      '<label>Categoria do catálogo<select name="category_id">'+categoryOptions(result.category_id)+'</select></label>'+
       '<label>Categoria Finance V17<input required maxlength="120" list="of-finance-categories" name="category" value="'+esc(result.category||'')+'"></label>'+
       '<datalist id="of-finance-categories">'+names.map(name=>opt(name,name)).join('')+'</datalist>'+
       '<label>Natureza financeira<select name="nature">'+choices(natureNames)+'</select></label>'+
@@ -242,7 +243,8 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     const refreshSubcategories=()=>{
       const cid=Number(form.elements.category_id.value);
       form.elements.subcategory_id.innerHTML=opt('','Subcategoria textual')+(classificationCatalog.subcategories||[])
-        .filter(row=>row.category_id===cid).map(row=>opt(row.id,row.name)).join('');
+        .filter(row=>row.category_id===cid&&(row.active||row.id===result?.subcategory_id))
+        .map(row=>opt(row.id,row.name+(row.active?'':' (inativa)'))).join('');
     };
     form.elements.category_id.onchange=()=>{
       const category=(classificationCatalog.categories||[]).find(row=>String(row.id)===form.elements.category_id.value);

@@ -19,7 +19,7 @@ MAX_TOLERANCE = 7
 
 def _request(body, *, enhanced=False):
     optional = ('start','end','own_accounts','tolerance_days','offset','limit','kind')
-    fields(body,(),(*optional,'own_cards') if enhanced else optional)
+    fields(body,(),(*optional,'own_cards','order') if enhanced else optional)
     start,end = body.get('start','0001-01-01'),body.get('end','9999-12-31')
     if not all(isinstance(day,str) and len(day)==10 and civil(day)==day for day in (start,end)) or start>end:
         invalid('INVALID_PERIOD')
@@ -109,6 +109,8 @@ def _transfer_suggestions(sources, labels, accounts, allocated, days, enhanced):
         elif pairs:
             reason = 'OWN_TRANSFER_AMBIGUOUS'
         entry = _item('OWN_TRANSFER',status,reason,source,pairs,proposal)
+        if enhanced and not pairs:
+            entry['counterpart_coverage'] = 'NOT_OBSERVED_IN_CONNECTED_ACCOUNTS'
         if enhanced and not pairs and source.direction=='incoming':
             followups = [application for day in _days(source.date,days) if day>source.date
                          for application in applications[source.ref[1:3],source.currency,source.amount,day]]
@@ -292,8 +294,13 @@ def suggestions(snapshot,body,*,enhanced=False):
         entries.extend(_reversal_suggestions(sources,labels,books,enhanced))
     if enhanced and kind in (None,'SALARY_PORTABILITY'):
         entries.extend(_salary_suggestions(sources,labels,accounts,allocated,days))
+    order = body.get('order','date')
+    if not isinstance(order,str) or order not in ('amount','status','date'):
+        invalid()
     ordered = sorted((entry for entry in entries if start<=entry['date']<=end),
-                     key=lambda entry:(entry['date'],entry['kind'],entry['source']))
+                     key={'date':lambda entry:(entry['date'],entry['kind'],entry['source']),
+                          'amount':lambda entry:(entry['currency'],-Decimal(entry['amount']),entry['source']),
+                          'status':lambda entry:(entry['status'],entry['date'],entry['source'])}[order])
     items = ordered[offset:offset+limit]
     eligible = [entry for entry in items if 'proposal' in entry]
     if eligible:

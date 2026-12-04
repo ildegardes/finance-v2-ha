@@ -192,12 +192,13 @@ def build(snapshot,overrides=None,*,diagnose=False):
     reversal_links = defaultdict(list)
     portability = {}
     remittances = {}
+    external_balances = {}
     manual = []
     for link in links:
         kind = link['kind']
         if kind=='BILL_BASIS':
             continue
-        left,right = tuple(link['left']),tuple(link['right'])
+        left,right = tuple(link['left']),tuple(link.get('right',()))
         if kind=='OWN_TRANSFER':
             transfers[left],transfers[right] = (right,link['link_id']),(left,link['link_id'])
         elif kind=='MANUAL_IMPORT':
@@ -208,6 +209,8 @@ def build(snapshot,overrides=None,*,diagnose=False):
             portability[right] = (left,link['link_id'])
         elif kind=='CROSS_CURRENCY_TRANSFER':
             remittances[left] = (right,link['link_id'])
+        elif kind=='EXTERNAL_BALANCE_TRANSFER':
+            external_balances[left] = link['link_id']
         else:
             payments[left].append((right,link))
     for s in snapshot.sources.values():
@@ -273,6 +276,13 @@ def build(snapshot,overrides=None,*,diagnose=False):
             items.append(Fact(s,s.amount,'contributions','CONFIRMED_EXTERNAL_CONTRIBUTION','included',
                               'BROKER_CASH_TRANSFER_VERIFIED',(target,),link_id))
             continue
+        if s.ref in external_balances:
+            excluded = _classification_reason(s)
+            items.append(Fact(s,s.amount,'adjustment_'+s.direction,'EXTERNAL_BALANCE_TRANSFER',
+                              'excluded' if excluded else 'included','EXTERNAL_STATEMENT_NOT_OBSERVED',
+                              link=external_balances[s.ref]))
+            _issue(issues,s,'EXTERNAL_BALANCE_PARTIAL_COVERAGE')
+            continue
         if s.nature=='OWN_TRANSFER' and s.classification.get('state')=='CLASSIFIED':
             _issue(issues,s,'OWN_TRANSFER_COUNTERPART_UNOBSERVED')
         amount = s.amount-used[s.ref]
@@ -295,6 +305,8 @@ def build(snapshot,overrides=None,*,diagnose=False):
                                 link=link['link_id'],group=group)
         if not amount:
             continue
+        if s.nature=='REVERSAL':
+            _issue(issues,s,'REVERSAL_COUNTERPART_UNPROVEN',amount=decimal_text(amount))
         for bill,link in payments.get(s.ref,()):
             capacity = budgets.get(bill,ZERO)
             covered = min(money(link['amount']),capacity,amount)

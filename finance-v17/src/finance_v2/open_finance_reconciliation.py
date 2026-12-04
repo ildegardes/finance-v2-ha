@@ -17,7 +17,7 @@ OFFICIAL = {'EXPENSE_PAYMENT','REVENUE_RECEIPT','LOCAL_CARD'}
 SOURCE_TYPES = OFFICIAL | {'OF_TRANSACTION','OF_BILL','LOCAL_INVOICE','ST_ACTIVITY'}
 BASIS_FIELDS = ('previous_balance','refinanced_principal','new_charges','credits')
 LEGACY_LINK_KINDS = {'MANUAL_IMPORT','OWN_TRANSFER','BILL_PAYMENT','BILL_BASIS'}
-LINK_KINDS = LEGACY_LINK_KINDS | {'REVERSAL','SALARY_PORTABILITY','CROSS_CURRENCY_TRANSFER'}
+LINK_KINDS = LEGACY_LINK_KINDS | {'REVERSAL','SALARY_PORTABILITY','CROSS_CURRENCY_TRANSFER','EXTERNAL_BALANCE_TRANSFER'}
 
 
 def invalid(code='PROJECTION_INVALID', status=422):
@@ -52,7 +52,8 @@ def amount_text(raw, *, zero=False):
 
 def definition(body):
     fx_fields = ('destination_amount','destination_currency','owner_attested','intermediary')
-    fields(body,('kind','left','currency','evidence'),('right','amount','components','card_credit',*fx_fields))
+    fields(body,('kind','left','currency','evidence'),
+           ('right','amount','components','card_credit','identified_fees','identified_taxes',*fx_fields))
     kind = body['kind']
     if not isinstance(kind,str) or kind not in LINK_KINDS or not currency_code(body['currency']):
         invalid()
@@ -65,11 +66,29 @@ def definition(body):
         result.update(destination_amount=amount_text(body['destination_amount']),
                       destination_currency=body['destination_currency'],owner_attested=True,
                       intermediary=string(body['intermediary'],120).strip())
+        for field in ('identified_fees','identified_taxes'):
+            if field in body:
+                charge = body[field]
+                fields(charge,('amount','currency'))
+                if not currency_code(charge['currency']):
+                    invalid()
+                result[field] = {'amount':amount_text(charge['amount']),'currency':charge['currency']}
+    elif kind=='EXTERNAL_BALANCE_TRANSFER':
+        if (left[0]!='OF_TRANSACTION' or body.get('owner_attested') is not True
+            or 'right' in body or 'amount' not in body or 'components' in body or 'card_credit' in body
+            or 'destination_currency' in body or 'destination_amount' in body
+            or 'identified_fees' in body or 'identified_taxes' in body):
+            invalid()
+        return {**result,'amount':amount_text(body['amount']),'owner_attested':True,
+                'intermediary':string(body.get('intermediary'),120).strip(),
+                'external_coverage':'PARTIAL_BANK_SIDE_ONLY'}
     elif kind in ('BILL_PAYMENT','OWN_TRANSFER','SALARY_PORTABILITY') and body.get('owner_attested') is True:
         if (set(fx_fields)-{'owner_attested'})&body.keys():
             invalid()
         result['owner_attested'] = True
     elif set(fx_fields)&body.keys():
+        invalid()
+    if kind!='CROSS_CURRENCY_TRANSFER' and ('identified_fees' in body or 'identified_taxes' in body):
         invalid()
     if 'card_credit' in body:
         credit = reference(body['card_credit'])
@@ -129,6 +148,17 @@ class Allocations:
             self.basis[left] = item
             return None
         source = snapshot.sources.get(left)
+        if kind=='EXTERNAL_BALANCE_TRANSFER':
+            amount = money(item['amount'])
+            if (not source or not source.valid or not source.is_bank or source.currency!=currency
+                or source.nature not in ('OWN_TRANSFER','INTERNAL','UNKNOWN','REVERSAL')
+                or source.amount!=amount or source.reversed_on):
+                return 'EXTERNAL_BALANCE_TRANSFER_UNPROVEN'
+            if not self._available(left,source.amount,amount,kind):
+                return 'ALLOCATION_EXCEEDS_SOURCE'
+            self.used[left]+=amount
+            self.kinds[left]=kind
+            return None
         if kind=='CROSS_CURRENCY_TRANSFER':
             target = snapshot.broker_transfers.get(right)
             amount,received = money(item['amount']),money(item['destination_amount'])
@@ -369,6 +399,10 @@ def execute(app, op, actor, body, query, *, scoped_replay=False):
         invalid('NOT_FOUND',404)
     if op!='reconciliation_links' and query:
         invalid()
+    if op in ('reconciliation_preview','reconciliation_confirm'):
+        item = body.get('proposal',{}) if op=='reconciliation_confirm' else body
+        if isinstance(item,dict) and isinstance(item.get('kind'),str) and item['kind'] in LINK_KINDS-LEGACY_LINK_KINDS:
+            invalid()
     service = OpenFinanceService(app.settings,app.clock)
     today = service.clock.today()
     with closing(app.db()) as db, localcontext() as context:

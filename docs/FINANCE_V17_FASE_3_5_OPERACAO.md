@@ -20,6 +20,8 @@ Em **Cadastrar regras em massa**, informe as definições do contrato MCP com a 
 
 Para uma remessa, informe a movimentação bancária, a atividade de caixa da corretora, os valores e moedas originais e a evidência bilateral. A taxa efetiva divide a origem pelo destino. A apropriação considera a remessa confirmada como aporte externo. A negociação subsequente continua no histórico da carteira.
 
+Em **Informar contrapartidas e evidências**, use o contrato de propostas para uma remessa, uma atribuição composta de estorno ou uma transferência de saldo externo. Para o saldo externo, a indicação de cobertura parcial registra apenas a perna bancária e preserva a classificação anterior. O saldo do intermediário, a despesa realizada e o lucro continuam indeterminados até a revisão de um extrato ou comprovante correspondente.
+
 Em **Patrimônio → Proventos internacionais**, revise os dividendos observados, retenções identificadas, ajustes, taxas e movimentos ainda indeterminados. A taxa de câmbio e a data de apresentação são independentes dos montantes originais. A coincidência percentual, por si só, não identifica imposto.
 
 ## Categorias

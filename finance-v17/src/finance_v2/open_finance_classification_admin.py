@@ -279,11 +279,21 @@ class ClassificationAdmin:
                 **self.contract_catalog(db)}
 
     def contract_catalog(self,db):
-        if db.execute('PRAGMA user_version').fetchone()[0]<17:
+        version = db.execute('PRAGMA user_version').fetchone()[0]
+        if version<17:
             return {}
         views = connection_views(db,self.service.settings)
-        return {'contract_version':2, 'ticker_pattern':TICKER_PATTERN,'categories':[dict(row) for row in db.execute('SELECT id,name,active FROM categories ORDER BY name')],
-                'subcategories':[dict(row) for row in db.execute('SELECT id,category_id,name,active FROM of_finance_subcategories ORDER BY name')],
+        categories = 'SELECT c.id,c.name,c.active FROM categories c'
+        subcategories = 'SELECT c.id,c.category_id,c.name,c.active FROM of_finance_subcategories c'
+        if version>=22:
+            categories+=' LEFT JOIN finance_taxonomy_order t ON t.category_id=c.id ORDER BY coalesce(t.position,0),c.name'
+            subcategories+=' LEFT JOIN finance_taxonomy_order t ON t.subcategory_id=c.id ORDER BY coalesce(t.position,0),c.name'
+        else:
+            categories+=' ORDER BY c.name'
+            subcategories+=' ORDER BY c.name'
+        return {'contract_version':2, 'ticker_pattern':TICKER_PATTERN,
+                'categories':[dict(row) for row in db.execute(categories)],
+                'subcategories':[dict(row) for row in db.execute(subcategories)],
                 'itau_connections':[cid for cid,(_,name,_) in connector_evidence(db,views).items()
                                     if views[cid].enabled and bank_name(name)=='Itaú']}
 

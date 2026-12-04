@@ -6,7 +6,7 @@ const paths={reconciliation:'/open-finance/reconciliation/bulk/',rules:'/open-fi
   taxonomy:'/open-finance/classification/taxonomy/'};
 const kinds={OWN_TRANSFER:'Transferência própria',BILL_PAYMENT:'Pagamento de fatura',REVERSAL:'Estorno',
   SALARY_PORTABILITY:'Portabilidade salarial',BILL_BASIS:'Base da fatura',MANUAL_IMPORT:'Vínculo com lançamento manual',
-  CROSS_CURRENCY_TRANSFER:'Remessa entre moedas'};
+  CROSS_CURRENCY_TRANSFER:'Remessa entre moedas',EXTERNAL_BALANCE_TRANSFER:'Transferência de saldo externo'};
 
 export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog,getScope,reload,onRulesChanged}){
   const request=(type,action,body)=>api(paths[type]+action,{method:'POST',body});
@@ -34,6 +34,7 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
         item.rule?.result?.category,
         item.proposal?.left?source(item.proposal.left)+' → '+source(item.proposal.right):'',
         item.effective_source_per_destination,
+        item.external_coverage==='PARTIAL_BANK_SIDE_ONLY'?'Cobertura parcial do saldo externo':'',
         item.state,item.reason,
         item.observed?Object.entries(item.observed).map(([status,total])=>status+' '+countBR.format(total)).join(', '):'',
       ].filter(Boolean).join(' · '))).join('')+'</ul>'+
@@ -146,6 +147,7 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
         if(current!==revision)return;
         const result=await request('taxonomy','confirm',proof);
         node.textContent='Evento '+result.event+' registrado.';
+        onRulesChanged();
         reload();
         list.requestSubmit();
       });
@@ -176,7 +178,9 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
     const box=dialog('Conciliação financeira em massa',
       '<form data-candidates class="form-grid"><label>Modalidade<select name="kind"><option value="">Todas</option>'+
       Object.entries(kinds).slice(0,4).map(([stored,label])=>'<option value="'+stored+'">'+esc(label)+'</option>').join('')+
-      '</select></label><label>Tolerância em dias<input type="number" name="days" min="0" max="7" value="2" required></label>'+
+      '</select></label><label>Ordenação<select name="order"><option value="date">Data</option><option value="amount">Valor na moeda</option>'+
+      '<option value="status">Elegibilidade</option></select></label>'+
+      '<label>Tolerância em dias<input type="number" name="days" min="0" max="7" value="2" required></label>'+
       '<details><summary>Contas e cartões de mesma titularidade</summary>'+ownerAccounts+'</details>'+
       '<div class="actions"><button type="submit">Consultar candidatos</button>'+close+'</div></form>'+
       '<div data-candidate-items></div><details><summary>Informar contrapartidas e evidências</summary>'+
@@ -230,7 +234,7 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
       const values=new FormData(form),declared=values.getAll('owned').map(index=>accounts[Number(index)]);
       const refs=type=>declared.filter(account=>account.type===type)
         .map(account=>({connection_id:account.connection_id,account_id:account.external_id}));
-      query={own_accounts:refs('BANK'),own_cards:refs('CREDIT'),tolerance_days:Number(values.get('days')),
+      query={own_accounts:refs('BANK'),own_cards:refs('CREDIT'),order:values.get('order'),tolerance_days:Number(values.get('days')),
         ...(values.get('kind')?{kind:values.get('kind')}:{}),...period};
       selected.clear();offset=0;revision++;node.replaceChildren();await page();
     });

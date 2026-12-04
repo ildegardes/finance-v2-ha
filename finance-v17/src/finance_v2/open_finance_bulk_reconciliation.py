@@ -48,6 +48,8 @@ def _prospective(snapshot, canonical, ids, token):
             source and (source.nature not in ('OWN_TRANSFER','UNKNOWN','INTERNAL')
                         or PAYROLL.search(normalize(source.description or '')))
             for source in (snapshot.sources.get(ref) for ref in refs))
+        if item['kind']=='EXTERNAL_BALANCE_TRANSFER' and refs[0] in snapshot.sources:
+            protected = bool(PAYROLL.search(normalize(snapshot.sources[refs[0]].description or '')))
         cross_bill = item['kind']=='BILL_PAYMENT' and refs[1][0]=='OF_BILL' and refs[0][1]!=refs[1][1]
         credit_ref = tuple(item.get('card_credit',()))
         source = snapshot.sources.get(refs[0])
@@ -74,7 +76,7 @@ def _prospective(snapshot, canonical, ids, token):
             amount = money(item['amount'])
             item.update(source_date=snapshot.sources[refs[0]].date,destination_date=target.date,
                         brokerage=target.institution,effective_source_per_destination=decimal_text(amount/target.amount))
-        context = {key:item[key] for key in ('source_date','destination_date','brokerage',
+        context = {key:item[key] for key in ('source_date','destination_date','brokerage','external_coverage',
                                             'effective_source_per_destination') if key in item}
         items.append({'position':index,'proposal':proposal,'state':'ELIGIBLE' if reason is None else 'EXCLUDED'
                       if reason=='NOT_SELECTED' else 'REJECTED','reason':reason,**context})
