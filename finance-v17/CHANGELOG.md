@@ -1,3 +1,10 @@
+## 0.1.49-open-finance.1 — classificação em massa e revisão operacional
+
+- Central com grupos paginados, cobertura de regras, prévia multicategoria, efetivação atômica e reversão dos eventos elegíveis.
+- Catálogo MCP e API com classificação em massa, sugestões de conciliação e correção do vencimento de uma ocorrência.
+- Reconhecimento prospectivo de variações de fatura, liquidações B3 e estornos com evidência de instituição. Migração aditiva 021.
+- Candidatos de transferências próprias com titularidade declarada, verificação mútua e proteção de salários. Pagamentos de fatura com crédito pendente ou sem cobertura detalhada continuam identificáveis.
+
 ## 0.1.48-open-finance.1 — prefixo literal de classificação
 
 - Adiciona o modo opt-in `literal_prefix` ao domínio, REST, MCP e editor de regras.

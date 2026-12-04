@@ -10,6 +10,7 @@ from .mcp_management_open_finance import CONNECTION, NATURE, PROJECTION, pick, s
 from .open_finance import OpenFinanceService
 from .open_finance_classification import MATCH_MODES, PROVENTS, TICKER_SCHEMA
 from .open_finance_classification_admin import ClassificationAdmin
+from .open_finance_bulk import CONFIDENCE, MAX_LIMIT, PAGE_LIMIT, MAX_MATCHES
 from .open_finance_reconciliation import BASIS_FIELDS, LINK_KINDS, execute as reconcile
 
 IDENTITY = obj({"connection_id": CONNECTION, "account_id": string(200), "transaction_id": string(200)},
@@ -48,6 +49,24 @@ REVERSE = {"id": HEX_ID, "revision": choices(1), "reason": string(500)}
 PROOF = {"confirmation_token": TOKEN, "digest": DIGEST, "confirmed": choices(True)}
 FINANCIAL_PROOF = {**PROOF, "financial_digest": DIGEST}
 HISTORY = obj({"before": ID})
+BULK_SCOPE = obj({**PERIOD,"connection_id":CONNECTION,"account_id":string(200),
+                  "product":choices("BANK","CREDIT"),"direction":choices("incoming","outgoing","unknown"),
+                  "status":choices("POSTED","PENDING"),"currency":CURRENCY})
+BULK_PAGE = {"offset":{"type":"integer","minimum":0,"maximum":MAX_MATCHES},
+             "limit":{"type":"integer","minimum":1,"maximum":PAGE_LIMIT}}
+BULK_READ = obj({"scope":BULK_SCOPE,"group":DIGEST,**BULK_PAGE,"order":choices("count","amount","confidence"),
+                 "confidence":choices(*CONFIDENCE),"nature":NATURE})
+BULK_REQUEST = obj({"scope":BULK_SCOPE,"groups":array(obj({"id":DIGEST,"decision":obj(DECISION)},("id",)),MAX_LIMIT),
+                    "exclude":array(IDENTITY,MAX_LIMIT),"confidence":choices(*CONFIDENCE,"ALL"),
+                    "category":string(120),"nature":NATURE,
+                    "max_items":{"type":"integer","minimum":1,"maximum":MAX_LIMIT}},("groups",))
+BULK_APPLY = obj({"request":BULK_REQUEST,"digest":DIGEST,"financial_digest":DIGEST,"confirmed":choices(True)},
+                 ("request","digest","financial_digest","confirmed"))
+BULK_RESULT = obj({"id":HEX_ID,**BULK_PAGE},("id",))
+OPERATIONAL_SUGGESTIONS = obj({**PERIOD,**BULK_PAGE,
+    "kind":choices("OWN_TRANSFER","BILL_PAYMENT","REVERSAL"),
+    "own_accounts":array(obj({"connection_id":CONNECTION,"account_id":string(200)},("connection_id","account_id")),100),
+    "tolerance_days":{"type":"integer","minimum":0,"maximum":7}})
 
 
 def _admin(app):
@@ -98,6 +117,21 @@ def _undo_preview(app, identity, arguments, request_id):
     payload = _admin(app).preview_undo(arguments["id"])
     proof = issue_confirmation(app, identity, "undo", arguments, payload["digest"])
     return {**safe_output(app, payload), **proof}
+
+
+def _bulk_preview(app, identity, arguments, request_id):
+    result = _admin(app).dispatch("bulk_preview", arguments, {}, identity.client_id)
+    evidence = [result["digest"],result["financial_digest"]]
+    proof = issue_confirmation(app,identity,"bulk",arguments,evidence)
+    return {**safe_output(app,result),**proof,"digest":evidence[0],"financial_digest":evidence[1]}
+
+
+def _bulk_confirm(app, identity, arguments, request_id):
+    body = {key:value for key,value in arguments.items() if key!="confirmation_token"}
+    evidence = [body["digest"],body["financial_digest"]]
+    check_confirmation(app,identity,"bulk",body["request"],evidence,arguments["confirmation_token"])
+    result = _admin(app).dispatch("bulk_apply",body,{},identity.client_id)
+    return safe_output(app,result)
 
 
 def _undo_confirm(app, identity, arguments, request_id):
@@ -161,6 +195,23 @@ def tool(name, scope, description, schema, execute, *, domain="classification", 
 
 
 TOOLS = (
+    tool("get_bulk_classification_groups", OPEN_FINANCE_READ,
+         "Summarize OPEN Finance classification reviews. Supply group to expand only that group. Account and dates are optional.",
+         BULK_READ,_classification_read("bulk_groups"),canonical="open_finance_classification_bulk_groups"),
+    tool("get_bulk_classification_coverage", OPEN_FINANCE_READ,
+         "Simulate coverage of current rules over pending observations. Returns matching and unused rules by count.",
+         BULK_READ,_classification_read("bulk_coverage"),canonical="open_finance_classification_bulk_coverage"),
+    tool("preview_bulk_classification", CLASSIFICATION_WRITE,
+         "Preview one atomic historical batch across groups and categories. Empty groups selects high confidence by default. "
+         "PENDING bank observations and previously confirmed decisions are protected. Preserve the original arguments.",
+         BULK_REQUEST,_bulk_preview,phase="preview",canonical="open_finance_classification_bulk_preview"),
+    tool("confirm_bulk_classification", CLASSIFICATION_WRITE,
+         "Confirm the original bulk request with both digests and the preview token after user authorization.",
+         obj({**BULK_APPLY["properties"],"confirmation_token":TOKEN},(*BULK_APPLY["required"],"confirmation_token")),
+         _bulk_confirm,write=True,destructive=True,phase="confirm",canonical="open_finance_classification_bulk_apply"),
+    tool("get_bulk_classification_result", OPEN_FINANCE_READ,
+         "Read the result of an atomic batch and its paginated individual classification and undo events.",
+         BULK_RESULT,_classification_read("bulk_result"),canonical="open_finance_classification_bulk_result"),
     tool("get_classification_catalog", OPEN_FINANCE_READ, "Read current classifications, categories, subcategories and rule revisions.",
          obj(), _classification_read("catalog"), canonical="open_finance_classification_catalog"),
     tool("get_classification_audit", OPEN_FINANCE_READ, "Read classification events and recent rule and batch revisions.",
@@ -201,6 +252,11 @@ TOOLS = (
     tool("find_reconciliation_candidates", OPEN_FINANCE_READ, "Find matching manual records for one imported transaction.",
          obj({"source": REFERENCE}, ("source",)), _reconciliation_read("reconciliation_candidates"),
          domain="reconciliation", canonical="open_finance_reconciliation_candidates"),
+    tool("get_reconciliation_suggestions", OPEN_FINANCE_READ,
+         "Review paginated bill payments, reversals, and OWN_TRANSFER between accounts explicitly declared to share a holder. "
+         "Eligible proposals still require the regular reconciliation preview and confirmation.",
+         OPERATIONAL_SUGGESTIONS,_reconciliation_read("reconciliation_suggestions"),domain="reconciliation",
+         canonical="open_finance_reconciliation_suggestions"),
     tool("preview_reconciliation", RECONCILIATION_WRITE, "Preview one explicit link and validate available amounts and evidence.",
          obj({"proposal": PROPOSAL}, ("proposal",)), _reconciliation_preview, domain="reconciliation",
          phase="preview", canonical="open_finance_reconciliation_preview"),

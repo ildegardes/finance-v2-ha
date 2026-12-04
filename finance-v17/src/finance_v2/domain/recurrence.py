@@ -200,7 +200,7 @@ def end_series_idempotent(connection: sqlite3.Connection, *, series_id: int, cut
 
 
 def create_occurrence_override(connection: sqlite3.Connection, *, expense_id: int, reason: str, actor: str, correlation_id: str, clock: Clock) -> int:
-    with immediate_transaction(connection):
+    with nullcontext() if connection.in_transaction else immediate_transaction(connection):
         expense = require_row(connection, "SELECT * FROM expenses WHERE id=?", (expense_id,), "expense")
         if expense["recurring_version_id"] is None:
             raise ValidationError("only recurring occurrences support override")
@@ -276,7 +276,7 @@ def change_occurrence_payment_method(connection, *, expense_id, payment_method, 
 
 
 def remove_occurrence_override(connection: sqlite3.Connection, *, override_id: int, reason: str, actor: str, correlation_id: str, clock: Clock) -> None:
-    with immediate_transaction(connection):
+    with nullcontext() if connection.in_transaction else immediate_transaction(connection):
         override = require_row(connection, "SELECT * FROM occurrence_overrides WHERE id=?", (override_id,), "override")
         if override["removed_at"] is not None:
             raise Conflict("override already removed")

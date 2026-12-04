@@ -3,6 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 import json
 import re
 import unicodedata
@@ -109,7 +110,12 @@ SANTANDER_BRANDS = re.compile(r'(?:banco )?santander(?: (?:brasil(?: s a)?|empre
 
 
 def bank_name(value):
-    name = normalize(value or '')
+    return _bank_name(value if isinstance(value,str) else '')
+
+
+@lru_cache(maxsize=128)
+def _bank_name(value):
+    name = normalize(value)
     if ITAU_BRANDS.fullmatch(name):
         return 'Itaú'
     if SANTANDER_BRANDS.fullmatch(name):
@@ -136,6 +142,7 @@ def classification_contract(decision, facts):
     mode, excluded = participation(decision)
     quality = facts.direction == 'unknown' or facts.amount is None or not isinstance(facts.currency,str) or not re.fullmatch(r'[A-Z]{3}',facts.currency) or not facts.date or facts.status not in ('POSTED','PENDING')
     pending = decision['review'] != 'CONFIRMED' or nature == 'UNKNOWN'
+    review = decision['review']
     if decision['origin'] == 'NATIVE' and not (
         facts.connector_id and (
             bank_name(facts.connector_name) if decision.get('rule_revision',1) >= 2
@@ -143,11 +150,13 @@ def classification_contract(decision, facts):
         )
     ):
         pending = True
+        if nature=='CARD_PAYMENT':
+            review = 'SUGGESTED'
         if mode == 'DEFAULT':
             excluded = False
     reason = decision.get('exclusion_reason') or ('Política padrão da natureza financeira' if excluded else None)
     cid, account, transaction = facts.key
-    return {**decision, 'version':2, 'nature':nature, 'legacy_nature':decision['nature'],
+    return {**decision, 'version':2, 'nature':nature, 'legacy_nature':decision['nature'], 'review':review,
             'identity':{'connection_id':cid,'account_id':account,'transaction_id':transaction,'resource':'transactions'},
             'institution':facts.institution,'connector_id':facts.connector_id,'product':facts.product,
             'source':{'provider':'PLUGGY','observation_run':facts.observation,'category_key':facts.category},
@@ -358,15 +367,50 @@ REVISED_NATIVE_RULES = tuple(
 SANTANDER_RULE = _native('santander-automatic-income','Rendimentos de aplicação automática',
                         'INVESTMENT_INCOME','incoming',r'remuneracao aplicacao automatica',
                         provent='automatic',investment=AUTOMATIC)
+OPERATIONAL_RULES = (
+    ('Itaú','BANK',_native('itau-card-variants','Pagamento de fatura','CARD_PAYMENT','outgoing',
+        r'(?:debito (?:automatico|aut) (?:fatura |fat )?(?:cartao )?'
+        r'(?:personnalite the one|azul infinite|master card|amex)'
+        r'|pagamento de fatura fatura paga azul itau in(?:finite)?)')),
+    ('Santander','BANK',_native('santander-card-variants','Pagamento de fatura','CARD_PAYMENT','outgoing',
+        r'debito (?:automatico|aut) (?:fatura |fat )?cartao (?:master card|mastercard|amex)')),
+    ('Itaú','BANK',_native('itau-b3-entry','Operações de investimento','INVESTMENT_SETTLEMENT','incoming',
+        rf'(?:entrada )?cor (?:operacoes b3|fracao acoes)(?: (?P<asset>{TICKER_PATTERN}))?',
+        review='SUGGESTED',note='A descrição não discrimina os componentes da liquidação.')),
+    ('Itaú','BANK',_native('itau-b3-exit','Operações de investimento','INVESTMENT_SETTLEMENT','outgoing',
+        rf'(?:saida )?cor operacoes b3 (?P<asset>{TICKER_PATTERN})',
+        review='SUGGESTED',note='A descrição não discrimina os componentes da liquidação.')),
+    *((bank,'CREDIT',_native(f'{code}-card-credit','Pagamento de fatura','CARD_PAYMENT','incoming',
+        r'(?:pagamento recebido|pagamento debito automatico|pagamento (?:de )?fatura)'))
+      for bank,code in (('Itaú','itau'),('Santander','santander'))),
+    *((bank,product,_native(f'{code}-{product.lower()}-reversal','Estorno','REVERSAL','incoming',
+        r'(?:estorno (?:de )?(?:pix|compra|anuidade)|devolucao (?:de )?pix|cancelamento de compra)(?: .+)?'))
+      for bank,code in (('Itaú','itau'),('Santander','santander')) for product in ('BANK','CREDIT')),
+)
+OPERATIONAL_BY_CONTEXT = defaultdict(list)
+for _institution,_product,_rule in OPERATIONAL_RULES:
+    OPERATIONAL_BY_CONTEXT[_institution,_product,_rule[1]].append(_rule)
 
 
 def native_catalog():
     return [{'id':id,'direction':direction,'bank':'Santander' if id==SANTANDER_RULE[0] else 'Itaú',
              'pattern':pattern.pattern,'revision':NATIVE_VERSION,'result':result}
-            for id,direction,pattern,result in (*REVISED_NATIVE_RULES,SANTANDER_RULE)]
+            for id,direction,pattern,result in (*REVISED_NATIVE_RULES,SANTANDER_RULE)]+[
+            {'id':id,'direction':direction,'bank':bank,'product':product,
+             'pattern':pattern.pattern,'revision':3,'result':result}
+            for bank,product,(id,direction,pattern,result) in OPERATIONAL_RULES]
 
 
-def native(facts, normalize_text=normalize, *, revised=True):
+def native(facts, normalize_text=normalize, *, revised=True, operational=False):
+    if operational and facts.currency=='BRL' and facts.connector_id:
+        institution = bank_name(facts.connector_name)
+        for id,_,pattern,result in OPERATIONAL_BY_CONTEXT.get((institution,facts.product,facts.direction),()):
+            match = pattern.fullmatch(facts.normalized)
+            if match:
+                asset = match.groupdict().get('asset')
+                assets = imported_tickers(facts.description) if asset else set()
+                return {**result,'origin':'NATIVE','rule_id':id,'rule_revision':3,'condition':facts.normalized,
+                        **({'asset':asset.upper()} if asset and assets=={asset.upper()} else {})}
     if facts.product != 'BANK' or facts.currency != 'BRL':
         return None
     provider_name = normalize_text(facts.connector_name or '')
@@ -404,6 +448,10 @@ class Classifier:
     def __init__(self, db, connection_ids, *, normalize_text=normalize, decode_decision=json.loads):
         self.normalize_text = normalize_text
         self.cutoff = policy_cutoff(db)
+        operational = db.execute("SELECT 1 FROM sqlite_schema WHERE name='of_classification_operational_cutoff'").fetchone()
+        self.operational_cutoff = db.execute(
+            'SELECT after_run FROM of_classification_operational_cutoff WHERE singleton=1'
+        ).fetchone()[0] if operational else None
         scope = encode(list(connection_ids))
         self.overrides = {tuple(row[k] for k in ('connection_id','account_id','transaction_id')):
                           (row['id'], decode_decision(row['decision_json']) if row['decision_json'] else None)
@@ -431,6 +479,21 @@ class Classifier:
 
     def scope(self, connection_id):
         return self.connectors.get(connection_id,(None,None,self.bindings.get(connection_id)))
+
+    def history_candidates(self, facts):
+        """Evaluate current rules explicitly for a historical simulation."""
+        candidates = []
+        protected = native(facts,self.normalize_text)
+        if protected and protected['rule_id'] in self.disabled_natives:
+            protected = None
+        for rule_id, revisions in self.rules.get(facts.key[0],{}).items():
+            _, revision, rule, term = revisions[0]
+            if (rule['enabled'] and not rule.get('archived')
+                and (not rule.get('binding') or rule['binding']==facts.binding)
+                and matches(rule['conditions'],facts,term)
+                and not preserves_fixed_income(rule,protected)):
+                candidates.append((rule['priority'],rule_id,revision,rule))
+        return sorted(candidates,key=lambda candidate:(-candidate[0],candidate[1]))
 
     def classify(self, facts, provider_category):
         event, override = self.overrides.get(facts.key,(None,None))
@@ -461,7 +524,8 @@ class Classifier:
             else:
                 inferred = custom_decision(id,revision,winner,facts,revised=revised)
         else:
-            item = native(facts,self.normalize_text,revised=revised)
+            operational = self.operational_cutoff is not None and facts.sequence>self.operational_cutoff
+            item = native(facts,self.normalize_text,revised=revised,operational=operational)
             if item and item['rule_id'] not in self.disabled_natives:
                 inferred = item
         return {**(inferred or {'category':None,'nature':'UNKNOWN',

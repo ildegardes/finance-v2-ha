@@ -1,0 +1,88 @@
+name: Finance V17 release images
+
+on:
+  push:
+    tags: ['v0.*-open-finance.*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Qualify ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify packaged version
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          test "$(sed -n 's/^version: "\(.*\)"/\1/p' finance-v17/config.yaml)" = "$version"
+          image="finance-v17:$version-$ARCH"
+          docker build --platform "linux/$ARCH" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            -t "$image" finance-v17
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
+          test "$(docker image inspect --format '{{index .Config.Labels "io.hass.version"}}' "$image")" = "$version"
+          docker run --rm --network none --entrypoint python "$image" -m pip check
+          docker run --rm --network none --entrypoint python \
+            --mount "type=bind,source=$PWD/tests,target=/work/tests,readonly" \
+            --mount "type=bind,source=$PWD/docs,target=/work/docs,readonly" \
+            -e PYTHONPATH=/opt/finance-v2/src:/work/tests -e FINANCE_RELEASE_VERSION="$version" "$image" \
+            -c "import os, finance_v2, unittest; assert finance_v2.__file__.startswith('/opt/finance-v2/src/'); assert finance_v2.__version__ == os.environ['FINANCE_RELEASE_VERSION']; unittest.main(module=None, argv=['unittest', 'test_open_finance_bulk', 'test_open_finance_operational', 'test_open_finance_prospective', 'test_mcp_management', 'test_open_finance_adjusted'])"
+          docker save "$image" | gzip -n > "finance-v17-$version-$ARCH.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finance-v17-${{ matrix.arch }}
+          path: finance-v17-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish and verify registry manifests
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: finance-v17-*
+          merge-multiple: true
+      - name: Publish tested images and multi-architecture index
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          version="${GITHUB_REF_NAME#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$version"
+          for arch in arm64 amd64; do
+            docker load --input "finance-v17-$version-$arch.tar.gz"
+            docker tag "finance-v17:$version-$arch" "$image-$arch"
+            docker push "$image-$arch"
+          done
+          docker buildx imagetools create --tag "$image" "$image-arm64" "$image-amd64"
+          docker buildx imagetools inspect "$image" > REGISTRY_IMAGES.txt
+          docker buildx imagetools inspect --raw "$image" > REGISTRY_INDEX.json
+          jq -e '[.manifests[].platform.architecture] | sort == ["amd64","arm64"]' REGISTRY_INDEX.json
+          cat REGISTRY_IMAGES.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finance-v17-registry
+          path: REGISTRY_*
+          if-no-files-found: error

@@ -26,7 +26,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     }
     await page.goto(origin+'/app/unlock');
     await page.locator('input[name=token]').fill('synthetic-owner-only');
-    await page.getByRole('button',{name:'Entrar'}).click();
+    await Promise.all([
+      page.waitForURL(url=>url.pathname==='/app/'),
+      page.getByRole('button',{name:'Entrar'}).click(),
+    ]);
     await page.goto(origin+'/app/#open-finance');
     const overview=page.locator('#of-panel-overview');
     const tab=name=>page.getByRole('tab',{name});

@@ -265,7 +265,7 @@ class Migration19Tests(unittest.TestCase):
                            ("a"*64, RESOURCE, "b"*42+"A"))
                 history = [tuple(row) for row in db.execute("SELECT * FROM _finance_v2_schema_migrations")]
                 db.backup(target)
-            self.assertEqual(migrations.migrate(active), [19, 20])
+            self.assertEqual(migrations.migrate(active), [19, 20, 21])
             with closing(connect(active)) as db:
                 self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])

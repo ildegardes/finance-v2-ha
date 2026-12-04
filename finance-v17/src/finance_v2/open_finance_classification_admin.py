@@ -204,6 +204,23 @@ class ClassificationAdmin:
     def dispatch(self, action, body, query, actor, *, scoped_replay=False):
         if query and (action not in ('audit',) or set(query) != {'before'}):
             invalid()
+        if action.startswith('bulk_'):
+            from . import open_finance_bulk as bulk
+            from .open_finance_adjusted_sources import PROJECTION_SECONDS
+            with closing(self.service._db()) as db:
+                if action=='bulk_apply':
+                    return bulk.apply(self,db,body,actor)
+                with read_view(db,seconds=PROJECTION_SECONDS) as deadline:
+                    if action=='bulk_preview':
+                        return bulk.preview(self,db,body,deadline)[0]
+                    if action=='bulk_result':
+                        return bulk.result(db,body)
+                    if action in ('bulk_groups','bulk_coverage'):
+                        result = bulk.read(db,self.service.settings,action,body)
+                        if time.monotonic()>deadline:
+                            raise SyncError('QUERY_BUDGET_EXCEEDED',503)
+                        return result
+            raise SyncError('NOT_FOUND',404)
         if action in ('catalog','audit','preview','batch_preview','financial_preview'):
             from .open_finance_adjusted_sources import PROJECTION_SECONDS
             seconds = PROJECTION_SECONDS if action=='financial_preview' or action=='batch_preview' and 'projection' in body else None
@@ -637,16 +654,21 @@ class ClassificationAdmin:
             'SELECT 1 FROM of_classification_manual_batches WHERE id=?',(id,)).fetchone()
         if not manual and not db.execute("SELECT 1 FROM of_classification_batches WHERE id=?",(id,)).fetchone():
             raise SyncError('RESOURCE_NOT_FOUND',404)
-        query = ("SELECT * FROM of_classification_events WHERE manual_batch_id=? AND action='MANUAL' ORDER BY id" if manual
-                 else "SELECT * FROM of_classification_events WHERE batch_id=? AND action='BATCH' ORDER BY id")
-        return bool(manual), db.execute(query,(id,)).fetchall()
+        column,action = ('manual_batch_id','MANUAL') if manual else ('batch_id','BATCH')
+        query = f"""SELECT e.*,c.id AS current_event,c.decision_json AS current_json,
+                    EXISTS(SELECT 1 FROM of_classification_events u WHERE u.reverses_event=e.id) AS restored
+            FROM of_classification_events e
+            LEFT JOIN of_classification_events c ON c.id=(SELECT max(r.id) FROM of_classification_events r
+                WHERE r.connection_id=e.connection_id AND r.account_id=e.account_id AND r.transaction_id=e.transaction_id)
+            WHERE e.{column}=? AND e.action=? ORDER BY e.id"""
+        return bool(manual), db.execute(query,(id,action)).fetchall()
 
     def _undo_preview(self, db, id):
         _, events = self._undo_events(db, id)
         revisions, sample = [], []
         for event in events:
             key = tuple(event[field] for field in ('connection_id','account_id','transaction_id'))
-            current, _ = _last(db,key)
+            current = event['current_event']
             revisions.append([event['id'],current])
             if len(sample) < 50:
                 sample.append({'identity':dict(zip(('connection_id','account_id','transaction_id'),key)),
@@ -671,22 +693,25 @@ class ClassificationAdmin:
             if self._undo_preview(db,id)['digest']!=digest:
                 raise SyncError('CLASSIFICATION_STALE',409)
             _, stamp = self.service._time()
-            return {'id':id,'replayed':False,**self.undo(db,{'id':id,'confirmed':True},actor,stamp)}
+            return {'id':id,'replayed':False,**self.undo(db,{'id':id,'confirmed':True},actor,stamp,preview_bound=True)}
 
-    def undo(self,db,body,actor,stamp):
+    def undo(self,db,body,actor,stamp,*,preview_bound=False):
         _required(body,('id','confirmed'))
         id = string(body['id'],40)
         if body['confirmed'] is not True:
             invalid('CLASSIFICATION_CONFIRMATION_REQUIRED')
         manual, events = self._undo_events(db,id)
+        if manual and not preview_bound and db.execute("""SELECT 1 FROM of_classification_manual_batches
+                WHERE id=? AND json_type(request_json,'$.bulk')='object'""",(id,)).fetchone():
+            invalid('CLASSIFICATION_CONFIRMATION_REQUIRED')
         counts = Counter()
         for event in events:
             key = tuple(event[field] for field in ('connection_id','account_id','transaction_id'))
-            current, raw = _last(db,key)
+            current, raw = event['current_event'],event['current_json']
             if current==event['id']:
                 _append(db,key,'UNDO',stamp,actor,event['previous_json'],current,raw,batch=None if manual else id,reverses=current,manual_batch=id if manual else None)
                 counts['restored']+=1
-            elif db.execute("SELECT 1 FROM of_classification_events WHERE reverses_event=?",(event['id'],)).fetchone():
+            elif event['restored']:
                 counts['already_restored']+=1
             else:
                 counts['conflicts']+=1
@@ -712,7 +737,9 @@ class ClassificationAdmin:
                 row['definition'].pop('binding',None)
         if db.execute('PRAGMA user_version').fetchone()[0]>=17:
             batches.extend({**dict(row),'manual':True,'scope':{}}
-                           for row in db.execute('SELECT id,recorded_at AS created_at,actor,applied_count FROM of_classification_manual_batches ORDER BY rowid DESC LIMIT 50'))
+                           for row in db.execute("""SELECT id,recorded_at AS created_at,actor,applied_count,
+                               coalesce(json_type(request_json,'$.bulk')='object',0) AS bulk
+                               FROM of_classification_manual_batches ORDER BY rowid DESC LIMIT 50"""))
         prospective = []
         if policy_cutoff(db) is not None:
             rows = db.execute('SELECT id,connection_id,account_id,transaction_id,run_id,recorded_at,decision_json '
@@ -730,6 +757,16 @@ def dispatch(app,operation,identity,body,query):
     if identity.role!='UI' or identity.client_id!='UI:local' or not identity.csrf:
         raise SyncError('FORBIDDEN',403)
     try:
-        return ClassificationAdmin(OpenFinanceService(app.settings,app.clock)).dispatch(action,body,query,identity.client_id),200
+        admin = ClassificationAdmin(OpenFinanceService(app.settings,app.clock))
+        if action=='bulk_undo_preview':
+            _required(body,('id',))
+            return admin.preview_undo(string(body['id'],40)),200
+        if action=='bulk_undo_confirm':
+            _required(body,('id','digest','confirmed','idempotency_key'))
+            if body['confirmed'] is not True:
+                invalid('CLASSIFICATION_CONFIRMATION_REQUIRED')
+            return admin.undo_confirmed(string(body['id'],40),string(body['digest'],64),identity.client_id,
+                                        string(body['idempotency_key'],128),'web-classification-undo'),200
+        return admin.dispatch(action,body,query,identity.client_id),200
     except sqlite3.Error:
         raise SyncError('CLASSIFICATION_STORAGE_UNAVAILABLE',503) from None

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import date, timedelta
 import sqlite3
 from typing import Any
@@ -249,9 +250,9 @@ def reverse_invoice_payment_idempotent(connection: sqlite3.Connection, *, paymen
     return int(response.get("payment_id", response.get("resource_id"))), replayed
 
 
-def move_card_expense(connection: sqlite3.Connection, *, expense_id: int, target_invoice_id: int, actor: str, correlation_id: str, clock: Clock) -> None:
+def move_card_expense(connection: sqlite3.Connection, *, expense_id: int, target_invoice_id: int, actor: str, correlation_id: str, clock: Clock, preserve_empty_source: bool = False) -> None:
     """Explicit historical correction preserving both invoice snapshots via revisions."""
-    with immediate_transaction(connection):
+    with nullcontext() if connection.in_transaction else immediate_transaction(connection):
         expense = require_row(connection, "SELECT * FROM expenses WHERE id=?", (expense_id,), "expense")
         if expense["planned_payment_method"] != "CREDIT_CARD": raise ValidationError("only card items can move between invoices")
         source = require_row(connection, "SELECT * FROM invoices WHERE id=?", (expense["invoice_id"],), "source invoice")
@@ -267,7 +268,8 @@ def move_card_expense(connection: sqlite3.Connection, *, expense_id: int, target
         if target["state"] == "CLOSED":
             connection.execute("INSERT INTO invoice_total_revisions(invoice_id,previous_total_cents,new_total_cents,reason_code,correlation_id,actor,created_at) VALUES(?,?,?,?,?,?,?)", (target["id"], target_before, target_after, "ITEM_MOVED_IN", correlation_id, actor, now))
         connection.execute("UPDATE expenses SET invoice_id=?,updated_at=? WHERE id=?", (target_invoice_id, now, expense_id))
-        if source["state"] == "CLOSED": normalize_invoice_state(connection, source["id"], clock)
+        if source["state"] == "CLOSED" and (source_after or not preserve_empty_source):
+            normalize_invoice_state(connection, source["id"], clock)
         if target["state"] == "CLOSED": normalize_invoice_state(connection, target["id"], clock)
         audit_event(connection, "EXPENSE", expense_id, "INVOICE_ITEM_MOVED", actor, correlation_id, clock, {"expense_id": expense_id, "from_invoice_id": source["id"], "to_invoice_id": target["id"], "amount_cents": expense["amount_cents"], "from_total": source_before, "to_total": target_before})
 

@@ -382,7 +382,35 @@ def query_report(db,settings,query,today):
         return report(snapshot,filters)
 
 
-def financial_preview(db, settings, today, scope, plan, filters=None, deadline=None, *, token_only=False):
+def _affected_dates(snapshot, plan):
+    selected = {('OF_TRANSACTION',*entry[0]) for entry in plan}
+    related = set(selected)
+    related.update(snapshot.sources[ref].bill for ref in selected if ref in snapshot.sources and snapshot.sources[ref].bill)
+    for row in snapshot.links:
+        link = row['definition']
+        refs = {tuple(link[side]) for side in ('left','right') if side in link}
+        if selected & refs:
+            related.update(refs)
+    bills = related & snapshot.bills.keys()
+    for row in snapshot.links:
+        link = row['definition']
+        if link['kind']=='BILL_PAYMENT' and tuple(link['right']) in bills:
+            related.add(tuple(link['left']))
+    dates = set()
+    for ref in related:
+        source = snapshot.sources.get(ref) or snapshot.bills.get(ref)
+        if source and source.date:
+            dates.add(source.date)
+    # Represented bill principal can affect bank payments whose fallback is
+    # pending allocation in that currency, including payments on another day.
+    bill_currencies = {snapshot.bills[ref].currency for ref in bills}
+    dates.update(source.date for source in snapshot.sources.values() if source.date and source.is_bank
+                 and source.nature=='CARD_PAYMENT' and source.currency in bill_currencies)
+    return dates
+
+
+def financial_preview(db, settings, today, scope, plan, filters=None, deadline=None, *, token_only=False,
+                      include_affected_dates=False):
     """Two evaluations over the very same observations and allocation history."""
     values = {'start':scope['start'],'end':scope['end'],'currency':'all' if scope['currency']=='ALL' else scope['currency'],
               'history':'1' if scope['history'] else '0'}
@@ -395,6 +423,10 @@ def financial_preview(db, settings, today, scope, plan, filters=None, deadline=N
     filters = Filters.from_query({key:[value] for key,value in values.items()})
     overrides = {} if token_only else {entry[0]:json.loads(entry[-1]) for entry in plan}
     snapshot = load_snapshot(db,settings,today,deadline,retain_facts=overrides)
+    if include_affected_dates:
+        days = _affected_dates(snapshot,plan) | {filters.start,filters.end}
+        values.update(start=min(days),end=max(days))
+        filters = Filters.from_query({key:[value] for key,value in values.items()})
     result = {'basis':'ADJUSTED_PROJECTION','snapshot':snapshot_token(snapshot),'filters':values}
     if not token_only:
         result.update(before=report(snapshot,filters,include_detail=False),

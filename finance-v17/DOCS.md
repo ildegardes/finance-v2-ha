@@ -1,4 +1,8 @@
-# Finance V17 0.1.48-open-finance.1
+# Finance V17 0.1.49-open-finance.1
+
+A classificação em massa está na Central de Classificação do Open Finance. Consulte a cobertura, revise os grupos e confirme somente após conferir a prévia financeira. A migração 021 registra a fronteira de importação dos novos padrões. [Operação, API, MCP, atualização e rollback](../docs/FINANCE_V17_FASE_3_4_OPERACAO.md)
+
+## Finance V17 0.1.48-open-finance.1
 
 O editor de regras aceita prefixos com ou sem limite de palavra. A modalidade literal requer seleção explícita. Consulte [diferenças, validação e rollback](../docs/FINANCE_V17_PREFIXO_LITERAL_RELATORIO.md).
 

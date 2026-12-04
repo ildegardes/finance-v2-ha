@@ -70,6 +70,13 @@ OPERATIONS = (
     ('POST','classification/undo','classification_undo'),
     ('POST','classification/batch-preview','classification_batch_preview'),
     ('POST','classification/batch-apply','classification_batch_apply'),
+    ('POST','classification/bulk/groups','classification_bulk_groups'),
+    ('POST','classification/bulk/coverage','classification_bulk_coverage'),
+    ('POST','classification/bulk/preview','classification_bulk_preview'),
+    ('POST','classification/bulk/apply','classification_bulk_apply'),
+    ('POST','classification/bulk/result','classification_bulk_result'),
+    ('POST','classification/bulk/undo-preview','classification_bulk_undo_preview'),
+    ('POST','classification/bulk/undo-confirm','classification_bulk_undo_confirm'),
     ('POST','classification/subcategory','classification_subcategory'),
     ('POST','classification/seed','classification_seed'),
     ('GET','portfolio','portfolio'),
@@ -83,6 +90,7 @@ OPERATIONS = (
     ('GET','adjusted','adjusted'),
     ('GET','reconciliation/links','reconciliation_links'),
     ('POST','reconciliation/candidates','reconciliation_candidates'),
+    ('POST','reconciliation/suggestions','reconciliation_suggestions'),
     ('POST','reconciliation/preview','reconciliation_preview'),
     ('POST','reconciliation/confirm','reconciliation_confirm'),
     ('POST','reconciliation/reverse','reconciliation_reverse'),
@@ -553,6 +561,16 @@ def openapi_paths():
                 if op=='classification_financial_preview':
                     body_schema['properties']['projection']={'type':'object'}
                     spec['description']+=' Prévia direta e ajustada sobre o mesmo snapshot, sem escrita.'
+                if op.startswith('classification_bulk_'):
+                    from .mcp_management_classification import BULK_APPLY, BULK_READ, BULK_REQUEST, BULK_RESULT, HEX_ID, KEY, DIGEST
+                    body_schema = {
+                        'groups':BULK_READ, 'coverage':BULK_READ, 'preview':BULK_REQUEST,
+                        'apply':BULK_APPLY, 'result':BULK_RESULT,
+                        'undo_preview':{'type':'object','properties':{'id':HEX_ID},'required':['id'],'additionalProperties':False},
+                        'undo_confirm':{'type':'object','properties':{'id':HEX_ID,'digest':DIGEST,
+                            'confirmed':{'const':True},'idempotency_key':KEY},
+                            'required':['id','digest','confirmed','idempotency_key'],'additionalProperties':False},
+                    }[op.removeprefix('classification_bulk_')]
                 spec['requestBody']={'required':True,'content':{'application/json':{'schema':body_schema}}}
             if op=='classification_audit':
                 parameters=[{'name':'before','in':'query','required':False,'schema':integer}]
@@ -574,10 +592,15 @@ def openapi_paths():
             spec['description']='Vínculos explícitos e auditáveis para a projeção ajustada. Requer sessão do proprietário.'
             if method=='POST':
                 parameters=[{'name':'X-CSRF-Token','in':'header','required':True,'schema':text}]
-                keys={'reconciliation_candidates':['source'],'reconciliation_preview':['kind','left','currency','evidence'],
-                      'reconciliation_confirm':['proposal','digest','confirmed'],
-                      'reconciliation_reverse':['id','revision','reason','confirmed']}[op]
-                spec['requestBody']={'required':True,'content':{'application/json':{'schema':{'type':'object','required':keys}}}}
+                if op=='reconciliation_suggestions':
+                    from .mcp_management_classification import OPERATIONAL_SUGGESTIONS
+                    body_schema = OPERATIONAL_SUGGESTIONS
+                else:
+                    keys={'reconciliation_candidates':['source'],'reconciliation_preview':['kind','left','currency','evidence'],
+                          'reconciliation_confirm':['proposal','digest','confirmed'],
+                          'reconciliation_reverse':['id','revision','reason','confirmed']}[op]
+                    body_schema = {'type':'object','required':keys}
+                spec['requestBody']={'required':True,'content':{'application/json':{'schema':body_schema}}}
             else:
                 parameters=[{'name':'before','in':'query','required':False,'schema':integer}]
             schema={'type':'object'}

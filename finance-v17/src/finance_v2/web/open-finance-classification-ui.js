@@ -29,6 +29,8 @@ const message=error=>({
   CLASSIFICATION_SCOPE_UNAVAILABLE:'A conexão está fora do escopo selecionado.',
   QUERY_BUDGET_EXCEEDED:'A simulação excedeu o prazo. A proposta continua disponível para nova tentativa.',
   CLASSIFICATION_LIMIT:'A operação excedeu o limite. Reduza o intervalo ou revise as regras.',
+  CLASSIFICATION_EMPTY_SELECTION:'A seleção não contém movimentações POSTED alteráveis.',
+  CLASSIFICATION_DECISION_REQUIRED:'Informe a natureza e a categoria para o grupo sem sugestão.',
   CLASSIFICATION_INVALID:'Revise os campos informados.',
   CLASSIFICATION_CONFIRMATION_REQUIRED:'Confirme explicitamente a operação.',
   FORBIDDEN:'Entre com uma sessão do proprietário.',
@@ -61,8 +63,14 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
   const section=document.createElement('section');
   section.hidden=!anchor;
   section.className='panel of-class-center';
-  section.innerHTML='<h3>Classificação financeira</h3><div class="actions"><button type="button" class="quiet" data-rules>Gerenciar regras</button><button type="button" class="quiet" data-audit>Auditoria e reversão</button><button type="button" class="quiet" data-edit-selection disabled>Classificar selecionadas</button><button type="button" class="quiet" data-subcategories>Nova subcategoria</button></div><div data-class-status aria-live="polite"></div><div data-class-groups></div><div data-class-management></div>';
+  section.innerHTML='<h3>Classificação financeira</h3><div class="actions"><button type="button" class="quiet" data-rules>Gerenciar regras</button><button type="button" class="quiet" data-audit>Auditoria e reversão</button><button type="button" data-bulk>Classificação em massa</button><button type="button" class="quiet" data-edit-selection disabled>Classificar selecionadas</button><button type="button" class="quiet" data-subcategories>Nova subcategoria</button></div><div data-class-status aria-live="polite"></div><div data-class-groups></div><div data-class-management></div>';
   (anchor||panel.querySelector('[data-flow-result]')).before(section);
+  const operational=document.createElement('button');
+  operational.type='button';
+  operational.className='quiet';
+  operational.textContent='Sugestões de conciliação';
+  operational.onclick=showOperationalReconciliation;
+  section.querySelector('.actions').append(operational);
   const status=section.querySelector('[data-class-status]');
   const groupPanel=section.querySelector('[data-class-groups]');
   const manager=section.querySelector('[data-class-management]');
@@ -451,6 +459,245 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       });
     });
   }
+  function showBulk(){
+    const initial=getScope(), pageSize=20;
+    const confidenceNames={HIGH:'Alta',MEDIUM:'Média',LOW:'Baixa'};
+    const reasons={HISTORICAL_RULE:'Regra atual aplicada em simulação histórica',NATIVE_PATTERN:'Padrão nativo',
+      CONFIRMED_HISTORY:'Histórico confirmado',HISTORICAL_RULE_CONFLICT:'Regras históricas conflitantes',
+      PROSPECTIVE_RULE_CONFLICT:'Regras prospectivas conflitantes',HISTORY_CONFLICT:'Histórico conflitante',
+      GENERIC_DESCRIPTION:'Descrição genérica',NO_EVIDENCE:'Evidência insuficiente',
+      ASSET_NOT_IDENTIFIED:'Ativo ausente',ASSET_AMBIGUOUS:'Ativo ambíguo',RULE_REQUIRES_REVIEW:'Regra requer revisão'};
+    const box=dialog('Classificação em massa','<form class="form-grid"><label>De<input type="date" name="start" value="'+
+      esc(initial.start||'')+'"></label><label>Até<input type="date" name="end" value="'+esc(initial.end||'')+
+      '"></label><label>Instituição<select name="connection_id">'+opt('','Todas')+
+      catalog.connections.map(item=>opt(item.id,institutionName(item.institution))).join('')+
+      '</select></label><label>Produto<select name="product">'+choices({'':'Todos',BANK:'Conta bancária',CREDIT:'Cartão'})+
+      '</select></label><label>ID da conta ou cartão<input name="account_id" maxlength="200"></label>'+
+      '<label>Natureza<select name="nature">'+opt('','Todas')+choices(natureNames)+'</select></label>'+
+      '<label>Confiança<select name="confidence">'+opt('','Todas')+choices(confidenceNames)+'</select></label>'+
+      '<label>Ordenar por<select name="order">'+choices({count:'Quantidade',amount:'Valor por moeda',confidence:'Confiança'})+
+      '</select></label><div class="actions"><button type="submit">Consultar pendências</button>'+
+      '<button type="button" class="quiet" data-close-editor>Fechar</button></div></form>'+
+      '<div data-bulk-content></div><div data-bulk-preview></div>');
+    const form=box.querySelector('form'),content=box.querySelector('[data-bulk-content]'),target=box.querySelector('[data-bulk-preview]');
+    const selected=new Map(),excluded=new Map();
+    let query,offset=0,revision=0;
+    function clearPreview(){revision++;target.replaceChildren();}
+    form.addEventListener('input',()=>{
+      selected.clear();excluded.clear();content.replaceChildren();clearPreview();
+    });
+    function compactCounts(counts){
+      return '<p>'+countBR.format(counts.POSTED||0)+' POSTED · '+countBR.format(counts.PENDING||0)+' PENDING · '+
+        countBR.format(counts.protected||0)+' protegidas · '+countBR.format(counts.covered||0)+' compatíveis com regras</p>';
+    }
+    async function loadPage(){
+      const generation=revision;
+      const data=await post('bulk/groups',{...query,offset,limit:pageSize});
+      if(!box.open||generation!==revision)return;
+      content.innerHTML=compactCounts(data.counts)+'<div class="actions">'+
+        '<button type="button" data-bulk-coverage>Ver cobertura das regras</button>'+
+        '<button type="button" data-bulk-high>Simular alta confiança</button>'+
+        '<button type="button" data-bulk-selected>Simular grupos selecionados</button></div>'+
+        '<div data-bulk-rules></div><ul class="of-category-list">'+data.items.map(item=>
+          '<li><label><input type="checkbox" data-select-group="'+esc(item.id)+'" '+(selected.has(item.id)?'checked':'')+
+          '> '+esc(item.description)+'</label> · '+countBR.format(item.count)+' · '+financial(item.amount,item.currency,esc)+
+          '<p>'+esc(institutionName(item.institution))+' · '+esc(confidenceNames[item.confidence])+
+          ' · '+esc(reasons[item.reason]||item.reason)+'</p>'+
+          '<label>Natureza<select data-group-nature="'+esc(item.id)+'">'+opt('','Usar sugestão')+choices(natureNames)+
+          '</select></label><label>Categoria<input maxlength="120" data-group-category="'+esc(item.id)+'" value="'+
+          esc(selected.get(item.id)?.decision?.category||item.decision?.category||'')+'"></label>'+
+          '<button type="button" class="quiet" data-expand-group="'+esc(item.id)+'">Movimentações</button>'+
+          '<div data-group-items></div></li>').join('')+'</ul>'+
+        '<div class="actions"><button type="button" data-bulk-prev '+(!offset?'disabled':'')+'>Anterior</button>'+
+        '<button type="button" data-bulk-next '+(offset+pageSize>=data.total?'disabled':'')+'>Próxima</button></div>';
+      for(const entry of selected.values()){
+        const select=content.querySelector('[data-group-nature="'+entry.id+'"]');
+        if(select)select.value=entry.decision?.nature||'';
+      }
+    }
+    async function expand(item,node,start=0){
+      const generation=revision;
+      const data=await post('bulk/groups',{scope:query.scope,group:item,offset:start,limit:pageSize});
+      if(!box.open||generation!==revision)return;
+      node.innerHTML='<ul class="of-category-list">'+data.items.map((entry,index)=>
+        '<li><label><input type="checkbox" data-exclude-group-item="'+index+'" '+(excluded.has(JSON.stringify(entry.identity))?'checked':'')+
+        '> Excluir</label> '+esc(entry.description)+' · '+esc(dateBR(entry.previous.date))+' · '+esc(entry.previous.status)+'</li>').join('')+
+        '</ul><div class="actions">'+(start?'<button type="button" data-detail-prev>Anterior</button>':'')+
+        (start+pageSize<data.group.count?'<button type="button" data-detail-next>Próxima</button>':'')+'</div>';
+      node.querySelectorAll('[data-exclude-group-item]').forEach(input=>input.onchange=()=>{
+        const entry=data.items[Number(input.dataset.excludeGroupItem)].identity,key=JSON.stringify(entry);
+        if(input.checked)excluded.set(key,entry);else excluded.delete(key);
+        clearPreview();
+      });
+      for(const [selector,position] of [['[data-detail-prev]',start-pageSize],['[data-detail-next]',start+pageSize]]){
+        const button=node.querySelector(selector);
+        if(button)button.onclick=()=>expand(item,node,position).catch(error=>report(message(error),true));
+      }
+    }
+    async function coverage(start=0){
+      const generation=revision,rules=content.querySelector('[data-bulk-rules]');
+      const data=await post('bulk/coverage',{scope:query.scope,offset:start,limit:pageSize});
+      if(!box.open||generation!==revision)return;
+      rules.innerHTML='<ul class="of-category-list">'+data.items.map(rule=>
+        '<li>'+esc(rule.name)+' · '+countBR.format(rule.count)+' · prioridade '+esc(rule.priority)+'</li>').join('')+'</ul>'+
+        '<div class="actions">'+(start?'<button type="button" data-rules-prev>Anterior</button>':'')+
+        (start+pageSize<data.total?'<button type="button" data-rules-next>Próxima</button>':'')+'</div>';
+      for(const [selector,position] of [['[data-rules-prev]',start-pageSize],['[data-rules-next]',start+pageSize]]){
+        const button=rules.querySelector(selector);
+        if(button)button.onclick=()=>coverage(position).catch(error=>report(message(error),true));
+      }
+    }
+    async function simulate(high){
+      if(!high&&!selected.size){report('Selecione ao menos um grupo.',true);return;}
+      clearPreview();
+      const generation=revision;
+      const request={scope:query.scope,groups:high?[]:[...selected.values()],exclude:[...excluded.values()],
+        ...(high&&query.nature?{nature:query.nature}:{})};
+      const data=await post('bulk/preview',request);
+      if(!box.open||generation!==revision)return;
+      target.innerHTML='<p>'+countBR.format(data.eligible)+' movimentações em '+countBR.format(data.group_count)+' grupos.</p>'+
+        '<ul class="of-category-list">'+Object.entries(data.counts.category).map(([category,count])=>
+          '<li>'+esc(category)+' · '+countBR.format(count)+'</li>').join('')+'</ul>'+
+        impactMarkup(data.impact)+financialPreviewSummary(data.adjusted,esc)+
+        '<form><label><input type="checkbox" required> Confirmo as decisões e o impacto do lote.</label>'+
+        '<button type="submit">Aplicar lote</button></form>';
+      dialogSubmit(box,target.querySelector('form'),async()=>{
+        const result=await post('bulk/apply',{request,digest:data.digest,financial_digest:data.financial_digest,confirmed:true});
+        selected.clear();excluded.clear();reload();
+        await renderResult(result.id);
+      });
+    }
+    async function renderResult(id,start=0){
+      const data=await post('bulk/result',{id,offset:start,limit:pageSize});
+      if(!box.open)return;
+      target.innerHTML='<p>Lote '+esc(id)+' · '+countBR.format(data.applied)+' decisões gravadas</p>'+
+        '<ul class="of-category-list">'+data.items.map(item=>
+          '<li>'+esc(actionNames[item.action]||item.action)+' · '+esc(item.decision?.category||'Sem categoria')+'</li>').join('')+
+        '</ul>'+(data.next_offset!=null?'<button type="button" data-audit-next>Mais eventos</button>':'')+
+        '<button type="button" data-bulk-undo>Simular reversão</button><div data-undo-result></div>';
+      const next=target.querySelector('[data-audit-next]');
+      if(next)next.onclick=()=>renderResult(id,data.next_offset).catch(error=>report(message(error),true));
+      target.querySelector('[data-bulk-undo]').onclick=async()=>{
+        try{await bulkUndo(box,target.querySelector('[data-undo-result]'),id,()=>renderResult(id));}
+        catch(error){report(message(error),true);}
+      };
+    }
+    content.addEventListener('change',event=>{
+      const input=event.target,id=input.dataset.selectGroup||input.dataset.groupNature||input.dataset.groupCategory;
+      if(!id)return;
+      const row=input.closest('li'),chosen=row.querySelector('[data-select-group]');
+      if(chosen.checked){
+        const category=row.querySelector('[data-group-category]').value.trim();
+        const nature=row.querySelector('[data-group-nature]').value;
+        const decision={...(category?{category}:{}),...(nature?{nature}:{})};
+        selected.set(id,{id,...(Object.keys(decision).length?{decision}:{})});
+      }else selected.delete(id);
+      clearPreview();
+    });
+    content.addEventListener('click',async event=>{
+      const button=event.target.closest('button');
+      if(!button)return;
+      try{
+        if(button.dataset.expandGroup)await expand(button.dataset.expandGroup,button.nextElementSibling);
+        if(button.matches('[data-bulk-next],[data-bulk-prev]')){
+          offset+=button.matches('[data-bulk-next]')?pageSize:-pageSize;
+          await loadPage();
+        }
+        if(button.matches('[data-bulk-coverage]'))await coverage();
+        if(button.matches('[data-bulk-high],[data-bulk-selected]'))await simulate(button.matches('[data-bulk-high]'));
+      }catch(error){report(message(error),true);}
+    });
+    dialogSubmit(box,form,async()=>{
+      clearPreview();offset=0;selected.clear();excluded.clear();
+      const {order,nature,confidence,...scope}=Object.fromEntries([...new FormData(form)].filter(([,value])=>value));
+      query={scope,order,...(nature?{nature}:{}),...(confidence?{confidence}:{})};
+      await loadPage();
+    });
+    form.requestSubmit();
+  }
+  async function bulkUndo(box,node,id,after){
+    const undo=await post('bulk/undo-preview',{id});
+    if(!box.open)return;
+    node.innerHTML='<p>'+countBR.format(undo.eligible)+' alterações reversíveis · '+countBR.format(undo.protected_or_changed)+
+      ' protegidas ou alteradas</p><form><label><input type="checkbox" required> Confirmo a reversão das decisões elegíveis.</label>'+
+      '<button type="submit" '+(!undo.eligible?'disabled':'')+'>Reverter lote</button></form>';
+    const key=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+    dialogSubmit(box,node.querySelector('form'),async()=>{
+      await post('bulk/undo-confirm',{id,digest:undo.digest,confirmed:true,idempotency_key:key});
+      reload();await after();
+    });
+  }
+  function showOperationalReconciliation(){
+    const scope=getScope(),accounts=catalog.accounts.filter(account=>account.type==='BANK'&&
+      catalog.connections.some(connection=>connection.id===account.connection_id&&connection.enabled&&!connection.historical));
+    const endpoint='/open-finance/reconciliation/';
+    const request=(path,body)=>api(endpoint+path,{method:'POST',body});
+    const box=dialog('Sugestões de conciliação','<form class="form-grid"><label>Tipo<select name="kind">'+
+      choices({BILL_PAYMENT:'Pagamento de fatura',OWN_TRANSFER:'Transferência própria',REVERSAL:'Estorno'})+
+      '</select></label><label>Tolerância em dias<input type="number" name="days" min="0" max="7" value="2" required></label>'+
+      '<fieldset hidden><legend>Contas bancárias da mesma titularidade</legend><p>Marque apenas contas que compartilham a titularidade.</p>'+
+      accounts.map((account,index)=>'<label><input type="checkbox" value="'+index+'" name="account">'+
+        esc(account.name||account.external_id)+'</label>').join('')+'</fieldset>'+
+      '<div class="actions"><button type="submit">Consultar</button><button type="button" class="quiet" data-close-editor>Fechar</button></div>'+
+      '</form><div data-operational-results></div><div data-operational-preview></div>');
+    const form=box.querySelector('form'),target=box.querySelector('[data-operational-results]'),
+      detail=box.querySelector('[data-operational-preview]');
+    const labels={PAYMENT_COUNTERPART_PENDING:'Crédito no cartão ainda pendente',
+      CARD_LEDGER_AND_BILL_CONFIRMED:'Crédito e fatura identificados',
+      CARD_LEDGER_CONFIRMED_DETAIL_ABSENT:'Pagamento identificado. Detalhamento das compras ausente',
+      PAYMENT_FALLBACK_UNPROVEN:'Evidência de pagamento insuficiente',PAYMENT_COUNTERPART_AMBIGUOUS:'Créditos ambíguos',
+      PAYMENT_BILL_AMBIGUOUS:'Faturas ambíguas',PAYMENT_EXCEEDS_BILL:'Pagamento excede o saldo conciliável',
+      PAYMENT_BILL_UNPROVEN:'Fatura correspondente sem comprovação',
+      OWNER_DECLARED_ACCOUNTS_UNIQUE_COUNTERPART:'Titularidade declarada e contrapartida única',
+      OWN_TRANSFER_COUNTERPART_UNOBSERVED:'Contrapartida ainda indisponível',OWN_TRANSFER_AMBIGUOUS:'Contrapartidas ambíguas',
+      REVERSAL_EXACT_MATCH:'Possível estorno integral',REVERSAL_PARTIAL_MATCH:'Possível estorno parcial',
+      REVERSAL_COUNTERPART_AMBIGUOUS:'Possíveis compras de origem ambíguas',
+      REVERSAL_COUNTERPART_UNPROVEN:'Compra de origem sem comprovação'};
+    let revision=0,offset=0,query;
+    form.addEventListener('input',()=>{
+      form.querySelector('fieldset').hidden=form.elements.kind.value!=='OWN_TRANSFER';
+      revision++;target.replaceChildren();detail.replaceChildren();
+    });
+    async function search(){
+      const current=revision,data=await request('suggestions',{...query,offset,limit:20});
+      if(!box.open||current!==revision)return;
+      target.innerHTML='<p>'+countBR.format(data.total)+' candidatos.</p><ul class="of-category-list">'+data.items.map((item,index)=>
+        '<li>'+esc(item.description)+' · '+esc(dateBR(item.date))+' · '+financial(item.amount,item.currency,esc)+
+        '<p>'+esc(labels[item.reason]||item.reason)+'</p>'+
+        (item.proposal?'<button type="button" data-prepare-link="'+index+'">Simular vínculo</button>':'')+'</li>').join('')+
+        '</ul><div class="actions">'+(offset?'<button type="button" data-link-prev>Anterior</button>':'')+
+        (offset+20<data.total?'<button type="button" data-link-next>Próxima</button>':'')+'</div>';
+      for(const [selector,step] of [['[data-link-prev]',-20],['[data-link-next]',20]]){
+        const button=target.querySelector(selector);
+        if(button)button.onclick=()=>{offset+=step;detail.replaceChildren();search().catch(error=>report(message(error),true));};
+      }
+      target.querySelectorAll('[data-prepare-link]').forEach(button=>button.onclick=async()=>{
+        try{
+          const item=data.items[Number(button.dataset.prepareLink)],review=await request('preview',item.proposal);
+          if(!box.open||current!==revision)return;
+          if(!review.valid){detail.textContent=message({code:review.reason});return;}
+          detail.innerHTML='<p>'+esc(item.description)+' · '+financial(item.amount,item.currency,esc)+'</p>'+
+            '<form><label><input type="checkbox" required> Confirmo a conciliação deste vínculo.</label>'+
+            '<button type="submit">Conciliar</button></form>';
+          dialogSubmit(box,detail.querySelector('form'),async()=>{
+            await request('confirm',{proposal:review.proposal,digest:review.digest,confirmed:true});
+            detail.replaceChildren();reload();await search();
+          });
+        }catch(error){report(message(error),true);}
+      });
+    }
+    dialogSubmit(box,form,async()=>{
+      const formData=new FormData(form),kind=formData.get('kind');
+      query={kind,tolerance_days:Number(formData.get('days')),
+        ...(scope.start?{start:scope.start}:{}),...(scope.end?{end:scope.end}:{}),
+        ...(kind==='OWN_TRANSFER'?{own_accounts:formData.getAll('account').map(index=>{
+          const account=accounts[Number(index)];
+          return {connection_id:account.connection_id,account_id:account.external_id};
+        })}:{})};
+      revision++;offset=0;detail.replaceChildren();await search();
+    });
+    form.requestSubmit();
+  }
   async function newSubcategory(){
     acceptCatalog(await getCatalog());
     const box=dialog('Nova subcategoria','<form class="form-grid"><label>Categoria<select required name="category">'+
@@ -561,7 +808,7 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
     try{
       const data=await api(endpoint+'audit'+(before?'?before='+before:''));
       if(!query.current()||section.hidden)return;
-      const batches=data.batches.map(batch=>'<li><span>'+esc(dateBR(batch.created_at))+' · '+(batch.manual?'Seleção manual · '+esc(batch.applied_count)+' movimentos':
+      const batches=data.batches.map(batch=>'<li><span>'+esc(dateBR(batch.created_at))+' · '+(batch.manual?(batch.bulk?'Classificação em massa':'Seleção manual')+' · '+esc(batch.applied_count)+' movimentos':
         esc(dateBR(batch.scope.start))+' a '+esc(dateBR(batch.scope.end))+' · '+esc(batch.scope.currency))+'</span><button type="button" class="quiet" data-reverse-batch="'+esc(batch.id)+'">Reverter lote</button></li>').join('');
       const events=data.events.map(event=>'<li><strong>'+esc(actionNames[event.action])+'</strong> · '+esc(dateBR(event.recorded_at))+' · '+esc(institutionName(catalog.connections.find(item=>item.id===event.connection_id)?.institution))+
         ' · Proprietário<small>'+esc(event.previous?.category||'Classificação automática / original')+' → '+esc(event.decision?.category||'Classificação automática / original')+'</small></li>').join('');
@@ -579,7 +826,15 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
       manager.onclick=async event=>{
         const button=event.target.closest('button');
         if(button?.matches('[data-more-audit]'))showAudit(data.before);
-        if(!button?.dataset.reverseBatch||!window.confirm('Reverter as classificações deste lote que não foram alteradas depois?'))return;
+        if(!button?.dataset.reverseBatch)return;
+        if(data.batches.some(batch=>batch.id===button.dataset.reverseBatch&&batch.bulk)){
+          const box=dialog('Reverter classificação em massa','<div data-undo-result></div><button type="button" class="quiet" data-close-editor>Fechar</button>');
+          try{await bulkUndo(box,box.querySelector('[data-undo-result]'),button.dataset.reverseBatch,async()=>{
+            box.close();await showAudit();
+          });}catch(error){report(message(error),true);}
+          return;
+        }
+        if(!window.confirm('Reverter as classificações deste lote que não foram alteradas depois?'))return;
         button.disabled=true;
         try{
           const result=await post('undo',{id:button.dataset.reverseBatch,confirmed:true});
@@ -616,6 +871,7 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
   }
   section.querySelector('[data-rules]').onclick=showRules;
   section.querySelector('[data-audit]').onclick=()=>showAudit();
+  section.querySelector('[data-bulk]').onclick=showBulk;
   host.addEventListener('of-tab-selected',event=>{if(event.detail!=='flow'){queries.cancel();closeEditor();}});
   const openQuick=row=>editSelection(row).catch(error=>report(message(error),true));
   selectionButton.onclick=()=>openQuick();
