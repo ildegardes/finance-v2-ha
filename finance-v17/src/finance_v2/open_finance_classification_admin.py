@@ -352,7 +352,7 @@ class ClassificationAdmin:
                 self.save_rule(db, body, actor, stamp, generated_id=identifier)
         return {'id':identifier,'revision':revision,'replayed':not fresh}
 
-    def save_rule(self,db,body,actor,stamp,*,seed=False,generated_id=None):
+    def validate_rule(self,db,body,*,seed=False,generated_id=None):
         _required(body,('revision','rule'),('id','history','archived'))
         expected = _revision(body['revision'],new=True)
         id = string(body['id'],80) if 'id' in body else (generated_id or uuid4().hex)
@@ -387,6 +387,10 @@ class ClassificationAdmin:
             raise SyncError('CLASSIFICATION_SCOPE_UNAVAILABLE',409)
         if expected!=actual or (not seed and not current and 'id' in body and not id.startswith('native:')):
             raise SyncError('CLASSIFICATION_STALE',409)
+        return id,actual,definition,current
+
+    def save_rule(self,db,body,actor,stamp,*,seed=False,generated_id=None):
+        id,actual,definition,current = self.validate_rule(db,body,seed=seed,generated_id=generated_id)
         if (not current and db.execute("SELECT count(*) FROM of_classification_rules").fetchone()[0]>=MAX_RULES
             or db.execute("SELECT count(*) FROM of_classification_rule_revisions").fetchone()[0]>=MAX_REVISIONS):
             raise SyncError('CLASSIFICATION_LIMIT',409)

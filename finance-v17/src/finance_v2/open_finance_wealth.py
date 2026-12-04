@@ -217,6 +217,31 @@ def classify_activity(service,body):
     return {'state':'AVAILABLE'}
 
 
+def _cash_component(row):
+    """Classify observed cash components without using percentage or inferred sign."""
+    kind = row['kind']
+    value = Decimal(row['amount']) if row['amount'] is not None else None
+    if value is None:
+        return None
+    provider = normalize(row['provider_kind'])
+    description = normalize(row['description'] or '')
+    withheld = provider in ('withholding','tax withholding','dividend withholding','non resident tax withholding')
+    adjusted = provider in ('withholding reversal','tax withholding reversal','dividend tax adjustment')
+    if kind=='DIVIDEND' and value>0:
+        return 'DIVIDEND_CASH'
+    if kind=='FEE':
+        return 'SEPARATE_FEE'
+    if adjusted or kind=='TAX' and re.match(r'^(?:dividend )?(?:tax )?withholding (?:reversal|adjustment)(?: |$)',description):
+        return 'WITHHOLDING_ADJUSTMENT'
+    if withheld or kind=='TAX' and re.match(r'^(?:dividend |non resident )tax (?:withheld|withholding)(?: |$)',description):
+        return 'WITHHOLDING' if value<0 else 'UNVERIFIED_TAX_SIGN'
+    if kind=='TAX':
+        return 'OTHER_TAX'
+    if kind=='REVIEW':
+        return 'UNIDENTIFIED'
+    return None
+
+
 def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_classifier=None):
     instruments={(row['account_id'],row['instrument_id']):row for row in positions}
     reviewing=q.get('kind')=='OWNER_REVIEW'
@@ -224,6 +249,7 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
     items=[]
     total=0
     income=defaultdict(lambda: defaultdict(Decimal))
+    cash_components=defaultdict(lambda: defaultdict(Decimal))
     precision=4 if q.get('group')=='year' else 7
     page_size,number=q['page_size'],q['page']
     offset=(number-1)*page_size
@@ -244,7 +270,7 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
         if reviewing:
             terms.append("kind='REVIEW' AND description IS NOT NULL")
         if all_income:
-            terms.append("kind IN ('DIVIDEND','INTEREST','TAX','REVIEW')")
+            terms.append("kind IN ('DIVIDEND','INTEREST','TAX','FEE','REVIEW')")
         cursor=db.execute('SELECT * FROM st_activities WHERE '+' AND '.join(terms)+
                           ' ORDER BY date DESC,account_id,activity_id LIMIT ?',(*args,MAX_ROWS+1))
         for index,row in enumerate(cursor):
@@ -260,9 +286,14 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
             if not _scope(combined,scope):
                 continue
             label,currency,amount=combined['kind'],combined['currency'],combined['amount']
+            component = _cash_component(combined)
+            if component and currency:
+                cash_components[(row['date'][:precision],currency)][component]+=Decimal(amount)
+                combined['cash_component']=component
             if label in income_kinds and currency and amount is not None:
                 income[(row['date'][:precision],currency)][label]+=Decimal(amount)
-            if q.get('view')=='income' and label not in (*income_kinds,'REINVESTMENT'):
+            if q.get('view')=='income' and label not in (*income_kinds,'REINVESTMENT') and component not in (
+                'WITHHOLDING','WITHHOLDING_ADJUSTMENT','UNVERIFIED_TAX_SIGN'):
                 continue
             if all_income or offset<=total<offset+page_size:
                 if asset_classifier:
@@ -273,8 +304,17 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
             total+=1
     totals=[{'month':period,'currency':currency,'components':{k:_format(v) for k,v in values.items()}}
             for (period,currency),values in sorted(income.items(),reverse=True)]
+    dividends = []
+    for (period,currency),values in sorted(cash_components.items(),reverse=True):
+        gross, tax, adjustment = (values[key] for key in ('DIVIDEND_CASH','WITHHOLDING','WITHHOLDING_ADJUSTMENT'))
+        dividends.append({'period':period,'currency':currency,'dividends_observed':_format(gross),
+                          'withheld':_format(-tax),'tax_adjustments_signed':_format(adjustment),
+                          'fees_signed':_format(values['SEPARATE_FEE']),
+                          'amount_after_identified_withholding':_format(gross+tax+adjustment),
+                          'components':{key:_format(value) for key,value in values.items()},
+                          'basis':'OBSERVED_CASH_COMPONENTS'})
     return {'items':items,'total':total,'page':number,'total_pages':max(1,(total+page_size-1)//page_size),
-            'income':totals,'accounts':list(account_index.values())}
+            'income':totals,'international_income':dividends,'accounts':list(account_index.values())}
 
 
 def _history(db,q,accounts,current,fx,today,has_overlap):

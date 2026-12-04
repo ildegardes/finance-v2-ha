@@ -103,6 +103,7 @@ class Filters:
 class Totals:
     def __init__(self):
         self.groups = defaultdict(lambda:ZERO)
+        self.breakdown = defaultdict(lambda:ZERO)
         self.by_disposition = defaultdict(lambda:ZERO)
         self.counts = Counter()
 
@@ -111,6 +112,20 @@ class Totals:
         self.by_disposition[(fact.disposition,fact.source.direction)] += fact.amount
         if fact.disposition=='included':
             self.groups[fact.group] += fact.amount
+            if fact.group=='consumption':
+                self.breakdown['gross_consumption' if fact.amount>=ZERO else 'consumption_credits'] += abs(fact.amount)
+            if fact.source.nature=='TAX':
+                self.breakdown['taxes'] += fact.amount
+            if fact.source.nature=='INVESTMENT_SETTLEMENT':
+                self.breakdown['investment_settlements_'+fact.source.direction] += fact.amount
+            if fact.rule=='CONFIRMED_EXTERNAL_CONTRIBUTION':
+                self.breakdown['external_contributions'] += fact.amount
+            if fact.source.nature=='REVERSAL' and fact.group!='consumption':
+                self.breakdown['reversals_outside_consumption'] += fact.amount
+        elif fact.rule=='OWN_TRANSFER':
+            self.breakdown['reconciled_transfers_'+fact.source.direction] += fact.amount
+        elif fact.rule=='BILL_PAYMENT_DUPLICATE':
+            self.breakdown['reconciled_bill_payments'] += fact.amount
 
     def public(self):
         receipts = sum((self.groups[name] for name in EFFECTIVE),ZERO)
@@ -133,6 +148,7 @@ class Totals:
                 'net_contributions':decimal_text(contributions-self.groups['withdrawals']-self.groups['capital_returns']),
                 'investment_rate':ratio(contributions),'consumption_rate':ratio(consumption),'saving_rate':ratio(savings),
                 'rates_denominator':'effective_income','counts':dict(self.counts),
+                'breakdown':{key:decimal_text(value) for key,value in self.breakdown.items()},
                 'totals_by_disposition':{status:{direction:decimal_text(self.by_disposition[(status,direction)])
                                                for direction in ('incoming','outgoing')}
                                          for status in ('included','excluded','suppressed')},

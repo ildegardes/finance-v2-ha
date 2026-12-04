@@ -45,6 +45,8 @@ class BrowserClassification(unittest.TestCase):
         for n in range(12):
             data.tx(f'pay-{n:02}','Crédito de empregador fictício','2015.55')
         data.label('shop','EXPENSE','Mercado')
+        data.write("""INSERT INTO categories(id,name,normalized_name,active)
+            VALUES (901,'Catálogo sintético','catalogo sintetico',1)""")
         data.write("UPDATE of_accounts SET name='Conta sintética' WHERE external_id='account-BANK'")
         data.write("""UPDATE of_resource_records SET payload_json=json_set(payload_json,'$.name','Conta sintética')
             WHERE resource='accounts' AND external_id='account-BANK'""")

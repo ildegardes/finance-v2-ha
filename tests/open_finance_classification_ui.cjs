@@ -230,6 +230,33 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     await dialog.getByRole('button',{name:'Reverter lote'}).click();
     await dialog.getByText('Reversão',{exact:false}).first().waitFor();
     await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
+    await center.getByRole('button',{name:'Conciliar em massa'}).click();
+    await dialog.getByRole('heading',{name:'Conciliação financeira em massa'}).waitFor();
+    await dialog.getByRole('button',{name:'Simular vínculos selecionados'}).waitFor();
+    await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
+    await center.getByRole('button',{name:'Cadastrar regras em massa'}).click();
+    await dialog.locator('textarea[name=rules]').fill(JSON.stringify([{revision:0,rule:{
+      name:'Regra UI sintética',description:'Fixture navegador',priority:100,enabled:true,
+      conditions:{connection_id:'bank-test',account_id:'account-BANK',match:'exact',
+        description:'Estabelecimento sintético inexistente',direction:'outgoing',product:'BANK',currency:'BRL'},
+      result:{category:'Serviços',nature:'EXPENSE'},
+    }}]));
+    await dialog.getByRole('button',{name:'Simular regras'}).click();
+    await dialog.getByRole('checkbox',{name:'Confirmo a seleção e o impacto apresentados.'}).check();
+    await dialog.getByRole('button',{name:'Confirmar lote'}).click();
+    await dialog.getByRole('button',{name:'Simular reversão'}).click();
+    await dialog.getByRole('checkbox',{name:'Confirmo a seleção e o impacto apresentados.'}).check();
+    await dialog.getByRole('button',{name:'Confirmar reversão'}).click();
+    await dialog.getByText(/Lote .* · REVERSED/).waitFor();
+    await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
+    await center.getByRole('button',{name:'Organizar categorias'}).click();
+    await dialog.getByRole('button',{name:/Catálogo sintético/}).click();
+    await dialog.getByLabel('Ordem').fill('15');
+    await dialog.getByRole('button',{name:'Simular alteração'}).click();
+    await dialog.getByRole('checkbox',{name:'Confirmo esta alteração.'}).check();
+    await dialog.getByRole('button',{name:'Confirmar alteração'}).click();
+    await dialog.getByText(/Evento .* registrado/).waitFor();
+    await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
     await flow.locator('[name=participation]').selectOption('');
     await flow.locator('[name=direction]').selectOption('all');
     await flow.getByRole('button',{name:'Aplicar filtros'}).click();

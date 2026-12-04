@@ -2,6 +2,7 @@ import {bankMoney,dateBR,privacyMode} from './privacy.js';
 import {categoryLabel,countBR,institutionName} from './open-finance-labels.js';
 import {createQueryGeneration} from './query-generation.js';
 import {financialPreviewSummary} from './open-finance-adjusted.js';
+import {mountFinanceBatches} from './open-finance-batches.js';
 
 const endpoint='/open-finance/classification/';
 export const natureNames={
@@ -872,6 +873,8 @@ export function mountClassification({host,panel,api,esc,catalog,navigation,getSc
   section.querySelector('[data-rules]').onclick=showRules;
   section.querySelector('[data-audit]').onclick=()=>showAudit();
   section.querySelector('[data-bulk]').onclick=showBulk;
+  mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog,getScope,reload,
+    onRulesChanged:()=>{catalogPromise=null;}});
   host.addEventListener('of-tab-selected',event=>{if(event.detail!=='flow'){queries.cancel();closeEditor();}});
   const openQuick=row=>editSelection(row).catch(error=>report(message(error),true));
   selectionButton.onclick=()=>openQuick();

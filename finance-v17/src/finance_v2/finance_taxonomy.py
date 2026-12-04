@@ -1,0 +1,108 @@
+"""ID-preserving category and subcategory planning and audit."""
+from hashlib import sha256
+import json
+
+from .domain.idempotent import execute_financial
+from .domain.catalog import normalize_name
+from .domain.support import audit_event
+from .open_finance_classification import encode, string
+from .open_finance_reconciliation import fields, invalid
+
+CONTRACT = 'FINANCE-TAXONOMY/1'
+TABLES = {'category':'categories','subcategory':'of_finance_subcategories'}
+
+
+def _row(db, kind, id):
+    row = db.execute(f'''SELECT c.*,coalesce(o.position,0) AS display_order FROM {TABLES[kind]} c
+        LEFT JOIN finance_taxonomy_order o ON o.{kind}_id=c.id WHERE c.id=?''',(id,)).fetchone()
+    if row is None:
+        invalid('RESOURCE_NOT_FOUND',404)
+    return dict(row)
+
+
+def _counts(db, kind, id):
+    if kind=='category':
+        tables = ('expenses','revenues','recurring_series_versions','revenue_recurring_series',
+                  'revenue_recurring_series_versions','of_finance_subcategories')
+        existing = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        counts = {table:db.execute(f'SELECT count(*) FROM {table} WHERE category_id=?',(id,)).fetchone()[0]
+                  for table in tables if table in existing}
+    else:
+        counts = {}
+    key = 'category_id' if kind=='category' else 'subcategory_id'
+    counts['classification_events'] = db.execute("""SELECT count(*) FROM of_classification_events
+        WHERE json_extract(decision_json,?)=? OR json_extract(previous_json,?)=?""",
+        ('$.'+key,id,'$.'+key,id)).fetchone()[0]
+    counts['rule_revisions'] = db.execute("""SELECT count(*) FROM of_classification_rule_revisions
+        WHERE json_extract(definition_json,?)=?""",('$.result.'+key,id)).fetchone()[0]
+    return counts
+
+
+def listing(db, body):
+    fields(body,(),('limit','offset'))
+    limit,offset = body.get('limit',25),body.get('offset',0)
+    if type(limit) is not int or not 1<=limit<=50 or type(offset) is not int or not 0<=offset<=10000:
+        invalid()
+    # Category and child identifiers have independent namespaces.
+    rows = db.execute("""SELECT 'category' as kind,c.id,NULL AS category_id,c.name,c.active,coalesce(o.position,0) AS display_order
+        FROM categories c LEFT JOIN finance_taxonomy_order o ON o.category_id=c.id
+        UNION ALL SELECT 'subcategory',s.id,s.category_id,s.name,s.active,coalesce(o.position,0)
+        FROM of_finance_subcategories s LEFT JOIN finance_taxonomy_order o ON o.subcategory_id=s.id
+        ORDER BY category_id,display_order,name,id LIMIT ? OFFSET ?""",(limit+1,offset)).fetchall()
+    return {'contract':CONTRACT,'items':[dict(row) for row in rows[:limit]],
+            'next_offset':offset+limit if len(rows)>limit else None}
+
+
+def preview(db, request):
+    fields(request,('kind','id'),('name','active','display_order','reverse_event'))
+    kind,id = request['kind'],request['id']
+    if not isinstance(kind,str) or kind not in TABLES or type(id) is not int or not 0<id<2**63:
+        invalid()
+    before = _row(db,kind,id)
+    changes = {key:request[key] for key in ('name','active','display_order') if key in request}
+    latest = db.execute("""SELECT id,event_type,metadata_json FROM lifecycle_events
+        WHERE entity_type=? AND entity_id=? ORDER BY id DESC LIMIT 1""",(kind.upper(),id)).fetchone()
+    if 'reverse_event' in request:
+        if (changes or type(request['reverse_event']) is not int or not latest
+            or latest['id']!=request['reverse_event'] or latest['event_type']!='TAXONOMY_UPDATED'):
+            invalid('TAXONOMY_STALE',409)
+        recorded = json.loads(latest['metadata_json'])
+        if any(recorded['after'][key]!=before[key] for key in ('name','active','display_order')):
+            invalid('TAXONOMY_STALE',409)
+        changes = {key:recorded['before'][key] for key in ('name','active','display_order')}
+    active,order = changes.get('active',bool(before['active'])),changes.get('display_order',before['display_order'])
+    if type(active) not in (bool,int) or active not in (0,1) or type(order) is not int or not 0<=order<=100000:
+        invalid()
+    name = string(changes.get('name',before['name']),120).strip()
+    normalized = before['normalized_name'] if name==before['name'] else normalize_name(name)
+    query = f"SELECT id FROM {TABLES[kind]} WHERE normalized_name=? AND id<>?"
+    parameters = (normalized,id)
+    if kind=='subcategory':
+        query+=' AND category_id=?'
+        parameters=(*parameters,before['category_id'])
+    if db.execute(query,parameters).fetchone():
+        invalid('TAXONOMY_NAME_CONFLICT',409)
+    after = {**before,'name':name,'normalized_name':normalized,'active':int(active),'display_order':order}
+    counts = _counts(db,kind,id)
+    digest = sha256(encode([request,before,after,counts,latest['id'] if latest else None]).encode()).hexdigest()
+    return {'contract':CONTRACT,'digest':digest,'before':before,'after':after,'references':counts,
+            'confirmable':before!=after,'historical_policy':'PRESERVE_IDS_AND_STORED_DECISIONS'}
+
+
+def confirm(db, request, digest, actor, clock, key, correlation_id):
+    def effect():
+        plan = preview(db,request)
+        if digest!=plan['digest'] or not plan['confirmable']:
+            invalid('TAXONOMY_STALE',409)
+        id,kind = request['id'],request['kind']
+        after = plan['after']
+        db.execute(f'UPDATE {TABLES[kind]} SET name=?,normalized_name=?,active=? WHERE id=?',
+                   (after['name'],after['normalized_name'],after['active'],id))
+        db.execute(f'''INSERT INTO finance_taxonomy_order({kind}_id,position) VALUES (?,?)
+            ON CONFLICT({kind}_id) DO UPDATE SET position=excluded.position''',(id,after['display_order']))
+        event = audit_event(db,kind.upper(),id,'TAXONOMY_UPDATED',actor,correlation_id,clock,
+                            {'before':plan['before'],'after':after,'reverses':request.get('reverse_event')})
+        return kind.upper(),id,{'id':id,'event':event}
+    result,replayed = execute_financial(db,client_id=actor,operation='taxonomy_update',key=key,
+                                       payload={'request':request,'digest':digest},clock=clock,effect=effect)
+    return {**result,'replayed':replayed}

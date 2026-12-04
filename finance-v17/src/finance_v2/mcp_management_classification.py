@@ -11,7 +11,7 @@ from .open_finance import OpenFinanceService
 from .open_finance_classification import MATCH_MODES, PROVENTS, TICKER_SCHEMA
 from .open_finance_classification_admin import ClassificationAdmin
 from .open_finance_bulk import CONFIDENCE, MAX_LIMIT, PAGE_LIMIT, MAX_MATCHES
-from .open_finance_reconciliation import BASIS_FIELDS, LINK_KINDS, execute as reconcile
+from .open_finance_reconciliation import BASIS_FIELDS, LEGACY_LINK_KINDS, execute as reconcile
 
 IDENTITY = obj({"connection_id": CONNECTION, "account_id": string(200), "transaction_id": string(200)},
                ("connection_id", "account_id", "transaction_id"))
@@ -41,7 +41,7 @@ RULE_FIELDS = {"name": string(120), "description": string(400, 0), "priority": {
                "result": obj({**DECISION, "extract_asset": choices(True)}, ("nature",))}
 RULE = obj(RULE_FIELDS, ("name", "description", "priority", "enabled", "conditions", "result"))
 REFERENCE = array(string(200), 4, 2)
-PROPOSAL = obj({"kind": choices(*sorted(LINK_KINDS)), "left": REFERENCE, "right": REFERENCE,
+PROPOSAL = obj({"kind": choices(*sorted(LEGACY_LINK_KINDS)), "left": REFERENCE, "right": REFERENCE,
                 "evidence": string(500), "currency": CURRENCY, "amount": DECIMAL,
                 "components": obj({key: DECIMAL for key in BASIS_FIELDS}, BASIS_FIELDS)},
                ("kind", "left", "currency", "evidence"))

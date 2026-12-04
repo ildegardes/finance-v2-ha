@@ -1,0 +1,240 @@
+import {financialPreviewSummary} from './open-finance-adjusted.js';
+import {countBR} from './open-finance-labels.js';
+
+const key=()=>'finv17-'+Array.from(crypto.getRandomValues(new Uint8Array(16)),value=>value.toString(16).padStart(2,'0')).join('');
+const paths={reconciliation:'/open-finance/reconciliation/bulk/',rules:'/open-finance/classification/bulk-rules/',
+  taxonomy:'/open-finance/classification/taxonomy/'};
+const kinds={OWN_TRANSFER:'Transferência própria',BILL_PAYMENT:'Pagamento de fatura',REVERSAL:'Estorno',
+  SALARY_PORTABILITY:'Portabilidade salarial',BILL_BASIS:'Base da fatura',MANUAL_IMPORT:'Vínculo com lançamento manual',
+  CROSS_CURRENCY_TRANSFER:'Remessa entre moedas'};
+
+export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog,getScope,reload,onRulesChanged}){
+  const request=(type,action,body)=>api(paths[type]+action,{method:'POST',body});
+  const html=(tag,value)=>'<'+tag+'>'+esc(value)+'</'+tag+'>';
+  const source=ref=>Array.isArray(ref)?ref.join(' / '):'';
+  const insertion=section.querySelector('.actions');
+  for(const [label,open] of [['Conciliar em massa',openReconciliation],['Cadastrar regras em massa',openRules],
+    ['Organizar categorias',openTaxonomy]]){
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='quiet';
+    button.textContent=label;
+    button.onclick=open;
+    insertion.append(button);
+  }
+
+  async function preview(box,node,type,body,undo=false,valid=()=>true){
+    const prefix=undo?'undo-':'';
+    const data=await request(type,prefix+'preview',body);
+    if(!box.open||!valid())return;
+    node.innerHTML='<p>'+countBR.format(data.counts.ELIGIBLE||0)+' elegíveis · '+
+      countBR.format(data.counts.REJECTED||0)+' rejeitadas · '+countBR.format(data.counts.EXCLUDED||0)+' excluídas</p>'+
+      '<ul class="of-category-list">'+data.items.map(item=>html('li',[
+        item.rule?.name||kinds[item.proposal?.kind]||item.id||item.position+1,
+        item.rule?.result?.category,
+        item.proposal?.left?source(item.proposal.left)+' → '+source(item.proposal.right):'',
+        item.effective_source_per_destination,
+        item.state,item.reason,
+        item.observed?Object.entries(item.observed).map(([status,total])=>status+' '+countBR.format(total)).join(', '):'',
+      ].filter(Boolean).join(' · '))).join('')+'</ul>'+
+      (data.details_truncated?'<div class="actions"><button type="button" data-preview-prev '+
+        (!body.detail_offset?'disabled':'')+'>Anterior</button><button type="button" data-preview-next '+
+        (data.next_detail_offset==null?'disabled':'')+'>Próximos vínculos</button></div>':'')+
+      financialPreviewSummary(data.adjusted,esc)+(data.confirmable?
+        '<form><label><input type="checkbox" required> Confirmo a seleção e o impacto apresentados.</label>'+
+        '<button type="submit">'+(undo?'Confirmar reversão':'Confirmar lote')+'</button></form>':'');
+    for(const [control,offset] of [['prev',Math.max(0,(body.detail_offset||0)-50)],['next',data.next_detail_offset]]){
+      const button=node.querySelector('[data-preview-'+control+']');
+      if(button)button.onclick=()=>preview(box,node,type,{...body,detail_offset:offset},undo,valid)
+        .catch(error=>{node.textContent=error.code||'A prévia precisa ser refeita.';});
+    }
+    if(!data.confirmable)return;
+    const proof={request:body,digest:data.digest,confirmation_token:data.confirmation_token,confirmed:true,
+      idempotency_key:key(),...(data.financial_digest?{financial_digest:data.financial_digest}:{})};
+    dialogSubmit(box,node.querySelector('form'),async()=>{
+      if(!valid())return;
+      box.querySelector('[data-find-batch]').elements.id.value=proof.idempotency_key;
+      const result=await request(type,prefix+'confirm',proof);
+      if(type==='rules')onRulesChanged();
+      reload();
+      if(box.open)await audit(box,node,type,result.id);
+    });
+  }
+
+  async function audit(box,node,type,id,offset=0,picked=new Set()){
+    const data=await request(type,'result',{...(id.startsWith('finv17-')?{idempotency_key:id}:{id}),offset,limit:20});
+    if(!box.open)return;
+    if(data.state==='NOT_RECORDED'){node.textContent='Nenhuma confirmação foi registrada para esta chave.';return;}
+    node.innerHTML=html('p','Lote '+data.id+' · '+data.state+' · '+countBR.format(data.count))+
+      '<ul class="of-category-list">'+data.items.map(item=>'<li>'+
+        (type==='reconciliation'&&item.current_state==='CONFIRMED'?'<label><input type="checkbox" data-audit-key="'+esc(item.id)+'" '+
+          (picked.has(item.id)?'checked':'')+'> '+esc(item.id)+'</label>':'')+
+        html('span',[item.rule?.name,kinds[item.link?.kind],item.revision,item.current_state||item.state].filter(Boolean).join(' · '))+'</li>').join('')+'</ul>'+
+      (data.next_offset!=null?'<button type="button" data-next-batch>Mais eventos</button>':'')+
+      (data.state==='CONFIRMED'?'<form><label>Motivo da reversão<input name="reason" maxlength="500" '+
+        (type==='reconciliation'?'required':'hidden')+'></label><button type="submit">Simular reversão</button></form>':'')+
+      '<div data-review-undo></div>';
+    node.querySelectorAll('[data-audit-key]').forEach(input=>input.onchange=()=>{
+      if(input.checked)picked.add(input.dataset.auditKey);else picked.delete(input.dataset.auditKey);
+      node.querySelector('[data-review-undo]').replaceChildren();
+    });
+    const next=node.querySelector('[data-next-batch]');
+    if(next)next.onclick=()=>audit(box,node,type,id,data.next_offset,picked)
+      .catch(error=>{node.textContent=error.code||'A auditoria está indisponível.';});
+    const form=node.querySelector('form');
+    if(form)dialogSubmit(box,form,async()=>{
+      const body=type==='rules'?{id}:{ids:[...picked],reason:form.elements.reason.value.trim()};
+      await preview(box,node.querySelector('[data-review-undo]'),type,body,true);
+    });
+  }
+
+  function auditForm(box,node,type){
+    const form=box.querySelector('[data-find-batch]');
+    dialogSubmit(box,form,()=>audit(box,node,type,form.elements.id.value.trim()));
+  }
+
+  const lookup='<form data-find-batch><label>ID do lote ou chave de confirmação<input name="id" required pattern="(finv17-)?[0-9a-f]{32}"></label>'+
+    '<button type="submit">Consultar auditoria</button></form>';
+  const close='<button type="button" class="quiet" data-close-editor>Fechar</button>';
+
+  function openTaxonomy(){
+    const box=dialog('Organizar categorias e subcategorias',
+      '<form data-taxonomy-list><input type="hidden" name="offset" value="0">'+
+      '<button type="submit">Carregar categorias</button>'+close+'</form><div data-taxonomy-items></div>'+
+      '<form data-taxonomy-edit class="form-grid"><label>Tipo<select name="kind"><option value="category">Categoria</option>'+
+      '<option value="subcategory">Subcategoria</option></select></label>'+
+      '<label>ID<input name="id" type="number" min="1" required></label>'+
+      '<label>Novo nome<input name="name" maxlength="120"></label>'+
+      '<label>Situação<select name="active"><option value="">Preservar</option>'+
+      '<option value="true">Ativa</option><option value="false">Arquivada</option></select></label>'+
+      '<label>Ordem<input name="display_order" type="number" min="0" max="100000"></label>'+
+      '<label>Evento a reverter<input name="reverse_event" type="number" min="1"></label>'+
+      '<button type="submit">Simular alteração</button></form><div data-taxonomy-review></div>');
+    const list=box.querySelector('[data-taxonomy-list]'),items=box.querySelector('[data-taxonomy-items]');
+    const edit=box.querySelector('[data-taxonomy-edit]'),node=box.querySelector('[data-taxonomy-review]');
+    let revision=0;
+    edit.oninput=()=>{revision++;node.replaceChildren();};
+    dialogSubmit(box,list,async()=>{
+      const data=await request('taxonomy','list',{offset:Number(list.elements.offset.value),limit:20});
+      if(!box.open)return;
+      items.innerHTML='<ul class="of-category-list">'+data.items.map((item,index)=>'<li><button type="button" data-taxonomy-id="'+index+'">'+
+        esc(item.name+' · '+item.id+' · '+(item.active?'Ativa':'Arquivada'))+'</button></li>').join('')+'</ul>'+
+        (data.next_offset==null?'':'<button type="button" data-taxonomy-next>Mais categorias</button>');
+      items.querySelectorAll('[data-taxonomy-id]').forEach(button=>button.onclick=()=>{
+        const item=data.items[Number(button.dataset.taxonomyId)];
+        edit.reset();edit.elements.kind.value=item.kind;edit.elements.id.value=item.id;edit.oninput();
+      });
+      const next=items.querySelector('[data-taxonomy-next]');
+      if(next)next.onclick=()=>{list.elements.offset.value=data.next_offset;list.requestSubmit();};
+    });
+    dialogSubmit(box,edit,async()=>{
+      const current=revision,values=new FormData(edit),body={kind:values.get('kind'),id:Number(values.get('id'))};
+      for(const field of ['name','active','display_order','reverse_event']){
+        const value=values.get(field);
+        if(value!=='')body[field]=field==='name'?value:field==='active'?value==='true':Number(value);
+      }
+      const data=await request('taxonomy','preview',body);
+      if(!box.open||current!==revision)return;
+      node.innerHTML=html('p',[data.before.name,data.before.active?'Ativa':'Arquivada',data.before.display_order].join(' · ')+' → '+
+        [data.after.name,data.after.active?'Ativa':'Arquivada',data.after.display_order].join(' · '))+
+        html('p',Object.entries(data.references).map(([name,total])=>name+' '+countBR.format(total)).join(' · '))+
+        (data.confirmable?'<form><label><input type="checkbox" required> Confirmo esta alteração.</label>'+
+          '<button type="submit">Confirmar alteração</button></form>':'');
+      if(!data.confirmable)return;
+      const proof={request:body,digest:data.digest,confirmation_token:data.confirmation_token,confirmed:true,idempotency_key:key()};
+      dialogSubmit(box,node.querySelector('form'),async()=>{
+        if(current!==revision)return;
+        const result=await request('taxonomy','confirm',proof);
+        node.textContent='Evento '+result.event+' registrado.';
+        reload();
+        list.requestSubmit();
+      });
+    });
+    list.requestSubmit();
+  }
+
+  function openRules(){
+    const box=dialog('Cadastro de regras prospectivas em massa',
+      '<form data-edit-rules><label>Regras no formato do contrato JSON<textarea name="rules" rows="9" required></textarea></label>'+
+      '<button type="submit">Simular regras</button>'+close+'</form>'+lookup+'<div data-batch-review></div>');
+    const node=box.querySelector('[data-batch-review]'),form=box.querySelector('[data-edit-rules]');
+    let revision=0;
+    form.oninput=()=>{revision++;node.replaceChildren();};
+    dialogSubmit(box,form,async()=>{
+      const current=revision;
+      let rules;
+      try{rules=JSON.parse(form.elements.rules.value);}catch{throw {code:'CLASSIFICATION_INVALID'};}
+      await preview(box,node,'rules',{rules},false,()=>current===revision);
+    });
+    auditForm(box,node,'rules');
+  }
+
+  function openReconciliation(){
+    const accounts=catalog.accounts||[],scope=getScope();
+    const ownerAccounts=accounts.map((account,index)=>['BANK','CREDIT'].includes(account.type)?
+      '<label><input type="checkbox" name="owned" value="'+index+'"> '+esc(account.name||account.external_id)+'</label>':'').join('');
+    const box=dialog('Conciliação financeira em massa',
+      '<form data-candidates class="form-grid"><label>Modalidade<select name="kind"><option value="">Todas</option>'+
+      Object.entries(kinds).slice(0,4).map(([stored,label])=>'<option value="'+stored+'">'+esc(label)+'</option>').join('')+
+      '</select></label><label>Tolerância em dias<input type="number" name="days" min="0" max="7" value="2" required></label>'+
+      '<details><summary>Contas e cartões de mesma titularidade</summary>'+ownerAccounts+'</details>'+
+      '<div class="actions"><button type="submit">Consultar candidatos</button>'+close+'</div></form>'+
+      '<div data-candidate-items></div><details><summary>Informar contrapartidas e evidências</summary>'+
+      '<form data-manual-links><label>Propostas de vínculo no formato JSON<textarea name="proposals" rows="6" required></textarea></label>'+
+      '<button type="submit">Simular propostas informadas</button></form></details>'+lookup+'<div data-batch-review></div>');
+    const list=box.querySelector('[data-candidate-items]'),node=box.querySelector('[data-batch-review]'),form=box.querySelector('[data-candidates]');
+    const selected=new Map();
+    let revision=0,query,offset=0;
+    form.oninput=()=>{revision++;selected.clear();list.replaceChildren();node.replaceChildren();};
+    async function page(){
+      const current=revision,data=await request('reconciliation','groups',{...query,offset,limit:20});
+      if(!box.open||revision!==current)return;
+      list.innerHTML=html('p',countBR.format(data.total)+' candidatos')+'<ul class="of-category-list">'+data.items.map((item,index)=>
+        '<li>'+(item.proposal?'<label><input type="checkbox" data-candidate="'+index+'" '+
+          (selected.has(JSON.stringify(item.proposal))?'checked':'')+'> '+esc(item.description)+'</label>':html('span',item.description))+
+        html('small',[kinds[item.kind],item.date,item.reason,
+          item.unallocated_amount?'Excedente '+item.unallocated_amount+' '+item.currency:'',
+          item.context_evidence?'Aplicação posterior em '+item.context_evidence.date:'',
+        ].filter(Boolean).join(' · '))+'</li>').join('')+'</ul>'+
+        '<div class="actions"><button type="button" data-prev '+(!offset?'disabled':'')+'>Anterior</button>'+
+        '<button type="button" data-next '+(offset+20>=data.total?'disabled':'')+'>Próxima</button>'+
+        '<button type="button" data-review>Simular vínculos selecionados</button></div>';
+      list.querySelectorAll('[data-candidate]').forEach(input=>input.onchange=()=>{
+        const proposal=data.items[Number(input.dataset.candidate)].proposal,id=JSON.stringify(proposal);
+        if(input.checked)selected.set(id,proposal);else selected.delete(id);
+        revision++;node.replaceChildren();
+      });
+      function navigate(step){
+        offset+=step;
+        page().catch(error=>{list.textContent=error.code||'A consulta aos candidatos está indisponível.';});
+      }
+      list.querySelector('[data-prev]').onclick=()=>navigate(-20);
+      list.querySelector('[data-next]').onclick=()=>navigate(20);
+      list.querySelector('[data-review]').onclick=async()=>{
+        if(!selected.size){node.textContent='Selecione os vínculos a simular.';return;}
+        const current=revision;
+        try{await preview(box,node,'reconciliation',{proposals:[...selected.values()],scope:period},false,()=>current===revision);}
+        catch(error){node.textContent=error.code||'A prévia precisa ser refeita.';}
+      };
+    }
+    const period={...(scope.start?{start:scope.start}:{}),...(scope.end?{end:scope.end}:{})};
+    const manual=box.querySelector('[data-manual-links]');
+    manual.oninput=()=>{revision++;node.replaceChildren();};
+    dialogSubmit(box,manual,async()=>{
+      const current=revision;
+      let proposals;
+      try{proposals=JSON.parse(manual.elements.proposals.value);}catch{throw {code:'PROJECTION_INVALID'};}
+      await preview(box,node,'reconciliation',{proposals,scope:period},false,()=>current===revision);
+    });
+    dialogSubmit(box,form,async()=>{
+      const values=new FormData(form),declared=values.getAll('owned').map(index=>accounts[Number(index)]);
+      const refs=type=>declared.filter(account=>account.type===type)
+        .map(account=>({connection_id:account.connection_id,account_id:account.external_id}));
+      query={own_accounts:refs('BANK'),own_cards:refs('CREDIT'),tolerance_days:Number(values.get('days')),
+        ...(values.get('kind')?{kind:values.get('kind')}:{}),...period};
+      selected.clear();offset=0;revision++;node.replaceChildren();await page();
+    });
+    auditForm(box,node,'reconciliation');
+    form.requestSubmit();
+  }
+}

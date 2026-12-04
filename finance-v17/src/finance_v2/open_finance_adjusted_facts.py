@@ -11,7 +11,7 @@ from .open_finance_reconciliation import accepted_links
 IN_GROUPS = {'SALARY':'salary','INCOME':'other_income','INVESTMENT_INCOME':'proceeds',
              'REDEMPTION':'withdrawals','CAPITAL_RETURN':'capital_returns'}
 OUT_GROUPS = {'EXPENSE':'consumption','CHARGE':'consumption','TAX':'consumption','APPLICATION':'contributions'}
-ADJUSTMENTS = {'ADJUSTMENT','REVERSAL','AUTOMATIC_APPLICATION','AUTOMATIC_REDEMPTION',
+ADJUSTMENTS = {'ADJUSTMENT','REVERSAL','INVESTMENT_SETTLEMENT','AUTOMATIC_APPLICATION','AUTOMATIC_REDEMPTION',
                'SETTLEMENT','BORROWING','DEBT_PRINCIPAL','INTERNAL'}
 
 
@@ -189,6 +189,9 @@ def build(snapshot,overrides=None,*,diagnose=False):
     bill_totals = defaultdict(lambda:[ZERO,ZERO,ZERO,False])
     transfers = {}
     payments = defaultdict(list)
+    reversal_links = defaultdict(list)
+    portability = {}
+    remittances = {}
     manual = []
     for link in links:
         kind = link['kind']
@@ -199,6 +202,12 @@ def build(snapshot,overrides=None,*,diagnose=False):
             transfers[left],transfers[right] = (right,link['link_id']),(left,link['link_id'])
         elif kind=='MANUAL_IMPORT':
             manual.append((left,right,link))
+        elif kind=='REVERSAL':
+            reversal_links[left].append((right,link))
+        elif kind=='SALARY_PORTABILITY':
+            portability[right] = (left,link['link_id'])
+        elif kind=='CROSS_CURRENCY_TRANSFER':
+            remittances[left] = (right,link['link_id'])
         else:
             payments[left].append((right,link))
     for s in snapshot.sources.values():
@@ -210,11 +219,15 @@ def build(snapshot,overrides=None,*,diagnose=False):
             continue
         dated = _card_date(s,snapshot,issues)
         if dated is None:
-            continue
+            if s.ref not in reversal_links:
+                continue
+            dated = s
         prepared[s.ref] = dated
         if dated.bill not in snapshot.bills or dated.nature=='CARD_PAYMENT':
             continue
         value = _card_value(dated)
+        if value is None and dated.ref in reversal_links:
+            value = -sum((money(link['amount']) for _,link in reversal_links[dated.ref]),ZERO)
         totals = bill_totals[dated.bill]
         if value is None:
             totals[3] = True
@@ -250,6 +263,16 @@ def build(snapshot,overrides=None,*,diagnose=False):
             target,link_id = transfers[s.ref]
             _append_disposition(items,s,s.amount,'OWN_TRANSFER','CONFIRMED_OWN_TRANSFER',(target,),link_id)
             continue
+        if s.ref in portability:
+            target,link_id = portability[s.ref]
+            items.append(Fact(s,s.amount,'salary','SALARY_PORTABILITY_DUPLICATE','suppressed',
+                              'SALARY_RECORDED_AT_ORIGIN',(target,),link_id))
+            continue
+        if s.ref in remittances:
+            target,link_id = remittances[s.ref]
+            items.append(Fact(s,s.amount,'contributions','CONFIRMED_EXTERNAL_CONTRIBUTION','included',
+                              'BROKER_CASH_TRANSFER_VERIFIED',(target,),link_id))
+            continue
         if s.nature=='OWN_TRANSFER' and s.classification.get('state')=='CLASSIFIED':
             _issue(issues,s,'OWN_TRANSFER_COUNTERPART_UNOBSERVED')
         amount = s.amount-used[s.ref]
@@ -257,6 +280,20 @@ def build(snapshot,overrides=None,*,diagnose=False):
             continue
         if _classification_reason(s):
             _append_disposition(items,s,amount,'CLASSIFICATION')
+            continue
+        for original,link in reversal_links.get(s.ref,()):
+            target = prepared.get(original)
+            if not target:
+                continue
+            allocated = money(link['amount'])
+            amount -= allocated
+            corrected = replace(s,direction='outgoing',nature='REVERSAL',category=target.category,
+                                category_id=target.category_id,subcategory=target.subcategory,
+                                subcategory_id=target.subcategory_id)
+            group = 'consumption' if target.nature in ('EXPENSE','CHARGE','TAX') else _group(target)
+            _append_disposition(items,corrected,-allocated,'CONFIRMED_REVERSAL',related=(original,),
+                                link=link['link_id'],group=group)
+        if not amount:
             continue
         for bill,link in payments.get(s.ref,()):
             capacity = budgets.get(bill,ZERO)
@@ -302,6 +339,8 @@ def build(snapshot,overrides=None,*,diagnose=False):
             _append_disposition(items,credit,-amount,'CARD_REVERSAL_AT_DUE',group='consumption',related=(s.bill,))
             continue
         rule = 'CARD_BILL_DUE' if s.bill else 'BANK_POSTED' if s.is_bank else 'OFFICIAL_EVENT'
+        if s.nature=='INVESTMENT_SETTLEMENT' and s.classification.get('state')=='CLASSIFIED':
+            rule = 'INVESTMENT_SETTLEMENT_COMPONENTS_UNPROVEN'
         _append_disposition(items,s,amount,rule,related=(s.bill,) if s.bill else ())
         if s.reversed_on:
             reversal = replace(s,ref=(*s.ref,'REVERSAL'),date=s.reversed_on,nature='REVERSAL')

@@ -56,6 +56,8 @@ class Source:
     historical: bool = False
     installment: tuple | None = None
     description: str | None = None
+    provider_transaction_date: str | None = None
+    provider_bill_post_date: str | None = None
 
     @property
     def valid(self):
@@ -105,6 +107,8 @@ class Snapshot:
     bindings: dict
     link_revision: int
     deadline: float | None = None
+    broker_transfers: dict = field(default_factory=dict)
+    account_products: dict = field(default_factory=dict)
 
     def guard(self):
         if self.deadline is not None and time.monotonic()>self.deadline:
@@ -214,6 +218,8 @@ def _provider(db, views, retain_facts):
             institution=view.institution,connector=facts.connector_id,account=aid,
             card=aid if product=='CREDIT' else None,bill=bill,fingerprint=fingerprint,
             historical=view.historical or not view.enabled,description=facts.description,
+            provider_transaction_date=civil(meta.get('transactionDateTime')),
+            provider_bill_post_date=civil(meta.get('billPostDate')),
             installment=installment if type(installment[0]) is int and type(installment[1]) is int else None,
             **_decision_fields(contract,original['name'] if original['key']!='missing' else None),
         )
@@ -223,12 +229,34 @@ def _provider(db, views, retain_facts):
                     last_complete_run_id,observed_at FROM of_collection_checkpoints
              WHERE resource IN ('transactions','bills') AND connection_id IN (SELECT value FROM json_each(?))
              ORDER BY connection_id,resource,parent_id""",(scope,))]
-    return sources,bills,facts_index,coverage,classifier.bindings
+    return sources,bills,facts_index,coverage,classifier.bindings,accounts
 
 
-def load_snapshot(db, settings, today, deadline=None, *, retain_facts=()):
+def _broker_transfers(db, refs):
+    if not refs:
+        return {}
+    rows = _bounded(db, """SELECT a.account_id,a.activity_id,a.provider_kind,a.date,a.currency,a.amount,
+        a.description,c.institution FROM st_activities a JOIN st_accounts b ON b.id=a.account_id
+        JOIN st_connections c ON c.id=b.connection_id
+        WHERE a.kind='TRANSFER' AND b.state='AVAILABLE' AND c.archived=0 AND c.excluded=0
+          AND (a.account_id,a.activity_id) IN
+          (SELECT json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?))""",
+        (encode(sorted(refs)),))
+    result = {}
+    for row in rows:
+        amount,day,currency = money(row['amount']),civil(row['date']),currency_code(row['currency'])
+        if amount is None or amount<=0 or not day or not currency:
+            continue
+        ref = ('ST_ACTIVITY',row['account_id'],row['activity_id'])
+        result[ref] = Source(ref,amount,currency,'incoming',day,day,'POSTED','TRANSFER',
+                             institution=row['institution'],account=row['account_id'],
+                             fingerprint=encode(dict(row)),description=row['description'])
+    return result
+
+
+def load_snapshot(db, settings, today, deadline=None, *, retain_facts=(), broker_refs=()):
     views = connection_views(db,settings)
-    sources,bills,facts,coverage,bindings = _provider(db,views,frozenset(retain_facts))
+    sources,bills,facts,coverage,bindings,accounts = _provider(db,views,frozenset(retain_facts))
     sources.update((source.ref,source) for source in _official(db))
     sql = """SELECT i.id,i.card_id,i.due_date,
                     coalesce((SELECT r.new_total_cents FROM invoice_total_revisions r
@@ -243,6 +271,9 @@ def load_snapshot(db, settings, today, deadline=None, *, retain_facts=()):
                  JOIN finance_projection_current_links active ON active.link_id=e.link_id AND active.revision=e.revision
                  ORDER BY e.rowid''')]
     link_revision = db.execute('SELECT coalesce(max(rowid),0) FROM finance_projection_link_events').fetchone()[0]
-    snapshot = Snapshot(sources,bills,links,facts,coverage,views,str(today),bindings,link_revision,deadline)
+    refs = set(broker_refs)
+    refs.update(tuple(row['definition']['right']) for row in links if row['kind']=='CROSS_CURRENCY_TRANSFER')
+    snapshot = Snapshot(sources,bills,links,facts,coverage,views,str(today),bindings,link_revision,deadline,
+                        _broker_transfers(db,refs),accounts)
     snapshot.guard()
     return snapshot

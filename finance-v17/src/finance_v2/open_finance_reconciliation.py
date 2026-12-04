@@ -10,13 +10,14 @@ from uuid import uuid4
 
 from .open_finance import OpenFinanceService, SyncError
 from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, currency_code, decimal_text, load_snapshot
-from .open_finance_classification import encode, money, string
+from .open_finance_classification import encode, money, normalize, string
 from .open_finance_query import read_view
 
 OFFICIAL = {'EXPENSE_PAYMENT','REVENUE_RECEIPT','LOCAL_CARD'}
-SOURCE_TYPES = OFFICIAL | {'OF_TRANSACTION','OF_BILL','LOCAL_INVOICE'}
+SOURCE_TYPES = OFFICIAL | {'OF_TRANSACTION','OF_BILL','LOCAL_INVOICE','ST_ACTIVITY'}
 BASIS_FIELDS = ('previous_balance','refinanced_principal','new_charges','credits')
-LINK_KINDS = {'MANUAL_IMPORT','OWN_TRANSFER','BILL_PAYMENT','BILL_BASIS'}
+LEGACY_LINK_KINDS = {'MANUAL_IMPORT','OWN_TRANSFER','BILL_PAYMENT','BILL_BASIS'}
+LINK_KINDS = LEGACY_LINK_KINDS | {'REVERSAL','SALARY_PORTABILITY','CROSS_CURRENCY_TRANSFER'}
 
 
 def invalid(code='PROJECTION_INVALID', status=422):
@@ -32,7 +33,7 @@ def reference(raw):
     if not isinstance(raw,list) or not raw or not isinstance(raw[0],str) or raw[0] not in SOURCE_TYPES:
         invalid()
     kind = raw[0]
-    if len(raw)!=(4 if kind.startswith('OF_') else 2):
+    if len(raw)!=(4 if kind.startswith('OF_') else 3 if kind=='ST_ACTIVITY' else 2):
         invalid()
     ref = tuple(string(value,200) for value in raw)
     if len(ref)==2 and (not ref[1].isascii() or not ref[1].isdecimal() or len(ref[1])>19 or not 0<int(ref[1])<2**63 or str(int(ref[1]))!=ref[1]):
@@ -50,12 +51,31 @@ def amount_text(raw, *, zero=False):
 
 
 def definition(body):
-    fields(body,('kind','left','currency','evidence'),('right','amount','components'))
+    fx_fields = ('destination_amount','destination_currency','owner_attested','intermediary')
+    fields(body,('kind','left','currency','evidence'),('right','amount','components','card_credit',*fx_fields))
     kind = body['kind']
     if not isinstance(kind,str) or kind not in LINK_KINDS or not currency_code(body['currency']):
         invalid()
     left = reference(body['left'])
     result = {'kind':kind,'left':list(left),'currency':body['currency'],'evidence':string(body['evidence'],500).strip()}
+    if kind=='CROSS_CURRENCY_TRANSFER':
+        if (not all(key in body for key in fx_fields) or body['owner_attested'] is not True
+            or not currency_code(body['destination_currency']) or body['destination_currency']==body['currency']):
+            invalid()
+        result.update(destination_amount=amount_text(body['destination_amount']),
+                      destination_currency=body['destination_currency'],owner_attested=True,
+                      intermediary=string(body['intermediary'],120).strip())
+    elif kind in ('BILL_PAYMENT','OWN_TRANSFER','SALARY_PORTABILITY') and body.get('owner_attested') is True:
+        if (set(fx_fields)-{'owner_attested'})&body.keys():
+            invalid()
+        result['owner_attested'] = True
+    elif set(fx_fields)&body.keys():
+        invalid()
+    if 'card_credit' in body:
+        credit = reference(body['card_credit'])
+        if kind!='BILL_PAYMENT' or credit[0]!='OF_TRANSACTION' or not result.get('owner_attested'):
+            invalid()
+        result['card_credit'] = list(credit)
     if kind=='BILL_BASIS':
         if left[0]!='OF_BILL' or 'right' in body or 'amount' in body:
             invalid()
@@ -70,6 +90,8 @@ def definition(body):
             invalid()
         if (kind=='MANUAL_IMPORT' and right[0] not in OFFICIAL
             or kind=='OWN_TRANSFER' and (right[0]!='OF_TRANSACTION' or left[1:3]==right[1:3])
+            or kind in ('REVERSAL','SALARY_PORTABILITY') and right[0]!='OF_TRANSACTION'
+            or kind=='CROSS_CURRENCY_TRANSFER' and right[0]!='ST_ACTIVITY'
             or kind=='BILL_PAYMENT' and right[0] not in ('OF_BILL','LOCAL_INVOICE')):
             invalid()
         if kind=='OWN_TRANSFER' and right<left:
@@ -107,6 +129,21 @@ class Allocations:
             self.basis[left] = item
             return None
         source = snapshot.sources.get(left)
+        if kind=='CROSS_CURRENCY_TRANSFER':
+            target = snapshot.broker_transfers.get(right)
+            amount,received = money(item['amount']),money(item['destination_amount'])
+            if (not source or not target or not source.valid or source.reversed_on or not source.is_bank
+                or source.direction!='outgoing' or source.nature not in ('OWN_TRANSFER','UNKNOWN','INTERNAL')
+                or source.currency!=currency or target.currency!=item['destination_currency']
+                or source.amount!=amount or target.amount!=received
+                or abs((date.fromisoformat(target.date)-date.fromisoformat(source.date)).days)>7):
+                return 'INVESTMENT_REMITTANCE_UNPROVEN'
+            if not self._available(left,source.amount,amount,kind) or not self._available(right,target.amount,received,kind):
+                return 'ALLOCATION_EXCEEDS_SOURCE'
+            self.used[left]+=amount
+            self.used[right]+=received
+            self.kinds[left]=self.kinds[right]=kind
+            return None
         target = snapshot.bills.get(right) if kind=='BILL_PAYMENT' else snapshot.sources.get(right)
         if source is None or target is None or not source.valid or source.reversed_on:
             return 'SOURCE_UNAVAILABLE'
@@ -130,6 +167,27 @@ class Allocations:
                     return 'TRANSFER_DIRECTION_INCOMPATIBLE'
                 if source.amount!=amount or target.amount!=amount:
                     return 'TRANSFER_REQUIRES_FULL_ALLOCATION'
+            elif kind=='SALARY_PORTABILITY':
+                if (not source.is_bank or not target.is_bank or left[1:3]==right[1:3] or
+                    source.direction!='incoming' or target.direction!='incoming' or
+                    source.nature!='SALARY' or target.nature!='SALARY' or
+                    'portabilidade' not in normalize(target.description or '').split() or
+                    'portabilidade' in normalize(source.description or '').split() or
+                    not 0<=(date.fromisoformat(target.date)-date.fromisoformat(source.date)).days<=7):
+                    return 'SALARY_PORTABILITY_UNPROVEN'
+                if (source.amount!=amount or target.amount!=amount or
+                    any(row.classification.get('state')!='CLASSIFIED' or row.classification.get('included') is False
+                        for row in (source,target))):
+                    return 'SALARY_PORTABILITY_UNPROVEN'
+            elif kind=='REVERSAL':
+                if (left[1:3]!=right[1:3] or source.direction!='incoming' or target.direction!='outgoing'
+                    or source.nature not in ('REVERSAL','UNKNOWN') or target.nature not in ('EXPENSE','CHARGE','TAX')
+                    or source.date<target.date or target.classification.get('state')!='CLASSIFIED'
+                    or target.classification.get('included') is False or source.classification.get('included') is False):
+                    return 'REVERSAL_COUNTERPART_UNPROVEN'
+                bill = snapshot.bills.get(target.bill) if target.card else None
+                if target.card and (not bill or not bill.date or bill.currency!=currency):
+                    return 'CARD_BILL_DATE_OR_CURRENCY_UNPROVEN'
             elif (source.direction!=target.direction or bool(source.card)!=bool(target.card)
                   or source.card and (source.bill is None or source.bill not in snapshot.bills
                                      or snapshot.bills[source.bill].date is None
@@ -161,7 +219,7 @@ def accepted_links(snapshot):
 
 
 def _evidence_key(snapshot, ref):
-    source = snapshot.sources.get(ref)
+    source = snapshot.sources.get(ref) or snapshot.broker_transfers.get(ref)
     if source:
         return [source.fingerprint,decimal_text(source.amount),source.currency,source.direction,source.date,
                 source.status,source.reversed_on,source.bill,source.classification]
@@ -171,7 +229,7 @@ def _evidence_key(snapshot, ref):
 
 def snapshot_token(snapshot, refs=None):
     """Fingerprint the evidence, including changes made by a concurrent reclassification."""
-    keys = sorted(refs if refs is not None else snapshot.sources.keys() | snapshot.bills.keys())
+    keys = sorted(refs if refs is not None else snapshot.sources.keys() | snapshot.bills.keys() | snapshot.broker_transfers.keys())
     digest = sha256(encode([snapshot.today,snapshot.coverage,snapshot.bindings,snapshot.link_revision]).encode())
     for key in keys:
         digest.update(encode([key,_evidence_key(snapshot,key)]).encode())
@@ -202,6 +260,14 @@ def _preview(snapshot, item):
             'proposal':{key:value for key,value in item.items() if key not in ('binding_hash','basis_total')},
             'bill_total_observed':item.get('basis_total'),'sources':[{'reference':list(ref),'available':_evidence_key(snapshot,ref) is not None}
                                        for ref in sorted(refs)]}
+
+
+def append_link(db, item, link_id, digest, actor, stamp):
+    db.execute("""INSERT INTO finance_projection_link_events
+                 (link_id,revision,state,kind,left_ref,right_ref,definition,confirmation_digest,recorded_at,actor)
+                 VALUES (?,1,'CONFIRMED',?,?,?,?,?,?,?)""",
+               (link_id,item['kind'],encode(item['left']),encode(item['right']) if 'right' in item else None,
+                encode(item),digest,stamp,actor))
 
 
 def _candidates(snapshot, body):
@@ -263,11 +329,7 @@ def _commit(db, snapshot, body, who, stamp, *, scoped_replay=False):
     if item['kind']=='BILL_BASIS':
         item['basis_total'] = outcome['bill_total_observed']
     link_id = uuid4().hex
-    db.execute("""INSERT INTO finance_projection_link_events
-                 (link_id,revision,state,kind,left_ref,right_ref,definition,confirmation_digest,recorded_at,actor)
-                 VALUES (?,1,'CONFIRMED',?,?,?,?,?,?,?)""",
-               (link_id,item['kind'],encode(item['left']),encode(item['right']) if 'right' in item else None,
-                encode(item),digest,stamp,who))
+    append_link(db,item,link_id,digest,who,stamp)
     return {'id':link_id,'revision':1,'state':'CONFIRMED','replayed':False}
 
 

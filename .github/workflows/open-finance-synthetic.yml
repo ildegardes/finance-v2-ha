@@ -30,7 +30,7 @@ jobs:
       - name: Classification, audit, financial flows and migration
         run: python -m unittest discover -s tests -p test_open_finance_classification.py
       - name: Operational classification, recurrence and confirmed reconciliation
-        run: python -m unittest test_open_finance_bulk test_open_finance_operational test_open_finance_prospective test_mcp_management test_open_finance_adjusted
+        run: python -m unittest test_finance_phase35_batch test_open_finance_bulk test_open_finance_operational test_open_finance_prospective test_mcp_management test_open_finance_adjusted
       - name: Effective categories, portfolio and schema 14
         run: python -m unittest discover -s tests -p test_open_finance_034.py
       - name: Economic recognition, schedules, snapshots and global pagination
@@ -153,7 +153,7 @@ jobs:
             --mount type=bind,source="$PWD/tests",target=/work/tests,readonly \
             --mount type=bind,source="$PWD/docs",target=/work/docs,readonly \
             -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/opt/finance-v2/src:/work/tests \
-            finance-v17-synthetic -c "import finance_v2, unittest; assert finance_v2.__file__.startswith('/opt/finance-v2/src/'); unittest.main(module=None, argv=['unittest', 'test_open_finance_bulk', 'test_open_finance_operational', 'test_open_finance_prospective', 'test_mcp_management', 'test_open_finance_adjusted'])"
+            finance-v17-synthetic -c "import finance_v2, unittest; assert finance_v2.__file__.startswith('/opt/finance-v2/src/'); unittest.main(module=None, argv=['unittest', 'test_finance_phase35_batch', 'test_open_finance_bulk', 'test_open_finance_operational', 'test_open_finance_prospective', 'test_mcp_management', 'test_open_finance_adjusted'])"
       - name: Verify packaged concurrent collection and SQLite admission
         run: |
           docker run --rm --network none --entrypoint python \

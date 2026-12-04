@@ -9,6 +9,9 @@ from .authorization import MANAGEMENT_SCOPES
 from .domain.errors import Conflict, DomainError, NotFound
 from .idempotency import IdempotencyConflict, InvalidIdempotencyKey
 from .mcp_management_classification import TOOLS as CLASSIFICATION_TOOLS
+from .mcp_management_reconciliation_batch import TOOLS as RECONCILIATION_BATCH_TOOLS
+from .mcp_management_bulk_rules import TOOLS as RULE_BATCH_TOOLS
+from .mcp_management_taxonomy import TOOLS as TAXONOMY_TOOLS
 from .mcp_management_contract import CONFIRMATION_SECONDS, ManagementError, Tool, obj
 from .mcp_management_manual import TOOLS as MANUAL_TOOLS
 from .mcp_management_open_finance import TOOLS as OPEN_FINANCE_TOOLS
@@ -16,6 +19,8 @@ from .mcp_management_occurrence import TOOLS as OCCURRENCE_TOOLS
 from .mcp_management_settlement import TOOLS as SETTLEMENT_TOOLS
 from .open_finance import SyncError
 from .open_finance_bulk import DEFAULT_LIMIT, MAX_LIMIT, PAGE_LIMIT
+from .open_finance_bulk_reconciliation import LIMIT as RECONCILIATION_LIMIT
+from .open_finance_bulk_rules import MAX_BATCH as RULE_BATCH_LIMIT
 
 LOGGER = logging.getLogger(__name__)
 CONTRACT = "FINANCE-MCP-MANAGEMENT/1"
@@ -32,6 +37,9 @@ def _context(app, identity, arguments, request_id):
             "limits": {"page_sizes": [25, 50, 100], "classification_selection": 100,
                        "bulk_classification_default": DEFAULT_LIMIT,"bulk_classification_max": MAX_LIMIT,
                        "bulk_classification_page_max": PAGE_LIMIT,
+                       "bulk_reconciliation_max": RECONCILIATION_LIMIT,
+                       "bulk_rule_max": RULE_BATCH_LIMIT,
+                       "taxonomy_page_max": 50,
                        "confirmation_seconds": CONFIRMATION_SECONDS},
             "confirmation_tools": [tool.definition()["name"] for tool in tools if tool.phase == "confirm"]}
 
@@ -39,7 +47,8 @@ def _context(app, identity, arguments, request_id):
 _CONTEXT = Tool("get_management_context", "context", "finance:read",
                 "Read contract version, granted capabilities and enabled management domains.", obj(), _context)
 TOOLS = {tool.definition()["name"]: tool for tool in
-         (_CONTEXT, *MANUAL_TOOLS, *OPEN_FINANCE_TOOLS, *CLASSIFICATION_TOOLS, *SETTLEMENT_TOOLS, *OCCURRENCE_TOOLS)}
+         (_CONTEXT, *MANUAL_TOOLS, *OPEN_FINANCE_TOOLS, *CLASSIFICATION_TOOLS, *SETTLEMENT_TOOLS, *OCCURRENCE_TOOLS,
+          *RECONCILIATION_BATCH_TOOLS, *RULE_BATCH_TOOLS, *TAXONOMY_TOOLS)}
 
 
 def discover(identity):

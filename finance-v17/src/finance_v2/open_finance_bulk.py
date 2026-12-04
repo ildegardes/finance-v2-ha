@@ -39,6 +39,8 @@ class Movement:
     fingerprint: tuple
     previous_json: str | None
     protected: bool
+    provider_merchant: str | None = None
+    mcc: str | None = None
 
     @property
     def merchant(self):
@@ -114,7 +116,13 @@ def _movements(db, settings, scope):
         state = classification_contract(decision,facts)['state']
         protected = state=='CLASSIFIED' or decision['origin']=='MANUAL' or row['previous_json'] is not None
         fingerprint = (row['payload_hash'],row['account_hash'],facts.binding,facts.connector_id,facts.observation)
-        movements.append(Movement(facts,decision,state,fingerprint,row['previous_json'],protected))
+        merchant = data.get('merchant')
+        merchant = merchant if isinstance(merchant,dict) else {}
+        label = merchant.get('name')
+        mcc = str(merchant.get('mcc',data.get('mcc','')))
+        movements.append(Movement(facts,decision,state,fingerprint,row['previous_json'],protected,
+                                  norm(label) if isinstance(label,str) and label.strip() else None,
+                                  mcc if re.fullmatch(r'[0-9]{4}',mcc) else None))
     return classifier,movements
 
 
@@ -157,12 +165,37 @@ def _decision_fields(decision):
     return {key:value for key,value in decision.items() if key in RESULT_INPUT and value is not None}
 
 
+def _provider_context(movement):
+    facts = movement.facts
+    merchant = movement.provider_merchant
+    if merchant and not GENERIC.match(merchant) and facts.amount and facts.status=='POSTED':
+        return (*facts.key[:2],facts.product,facts.direction,facts.currency,merchant)
+
+
+def _provider_history(movement, candidates):
+    facts = movement.facts
+    similar = [item for item in candidates
+               if abs(abs(item.facts.amount)-abs(facts.amount))*5<=abs(facts.amount)
+               and (movement.mcc is not None and movement.mcc==item.mcc
+                    or facts.category not in ('missing','uncategorized') and facts.category==item.facts.category)]
+    classifications = {encode(_decision_fields(item.decision)) for item in similar}
+    if len(classifications)>1:
+        return 'LOW','PROVIDER_HISTORY_CONFLICT',None,len(similar)
+    if classifications and len({item.facts.date for item in similar})>=2:
+        return 'MEDIUM','PROVIDER_MERCHANT_HISTORY',json.loads(next(iter(classifications))),len(similar)
+    return 'LOW','NO_EVIDENCE',None,len(similar)
+
+
 def _scan(db,settings,scope):
     classifier,movements = _movements(db,settings,scope)
     histories = defaultdict(Counter)
+    provider_histories = defaultdict(list)
     for movement in movements:
         if movement.state=='CLASSIFIED' and movement.decision['origin'] in ('MANUAL','CUSTOM'):
             histories[movement.context][encode(_decision_fields(movement.decision))]+=1
+            provider_key = _provider_context(movement)
+            if provider_key:
+                provider_histories[provider_key].append(movement)
     rules = {rule_id:{'id':rule_id,'revision':revision,'priority':rule['priority'],
                      'name':rule['name'],'prospective':rule.get('prospective',True),'count':0,
                      'prospective_count':0,'overlap_count':0,'conflict_count':0,
@@ -186,7 +219,14 @@ def _scan(db,settings,scope):
             continue
         counts[facts.status]+=1
         candidates = classifier.history_candidates(facts)
-        confidence,reason,decision = _suggest(classifier,movement,histories.get(movement.context,{}),candidates)
+        history = histories.get(movement.context,{})
+        confidence,reason,decision = _suggest(classifier,movement,history,candidates)
+        similar = sum(history.values())
+        provider_key = _provider_context(movement)
+        if reason in ('NO_EVIDENCE','GENERIC_DESCRIPTION') and provider_key in provider_histories:
+            observed = _provider_history(movement,provider_histories[provider_key])
+            if observed[1]!='NO_EVIDENCE':
+                confidence,reason,decision,similar = observed
         counts['covered']+=bool(candidates)
         for _,rule_id,_,_ in candidates:
             rule = rules[rule_id]
@@ -207,9 +247,13 @@ def _scan(db,settings,scope):
                           'connection_id':facts.key[0],'product':facts.product,'direction':facts.direction,
                           'currency':facts.currency,'confidence':confidence,'reason':reason,
                           'decision':decision,'rules':related,'rows':[],'statuses':Counter(),'amount':Decimal(0),
+                          'evidence':{'origin':reason,'similar_confirmed':0,
+                                      'conflict':reason.endswith('CONFLICT'),
+                                      'provider_merchant':reason.startswith('PROVIDER_')},
                           'start':facts.date,'end':facts.date}
         group = groups[id]
         group['rows'].append(movement)
+        group['evidence']['similar_confirmed'] = max(group['evidence']['similar_confirmed'],similar)
         group['statuses'][facts.status]+=1
         group['amount']+=abs(facts.amount)
         group['start'] = min(group['start'],facts.date)

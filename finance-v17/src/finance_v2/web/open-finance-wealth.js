@@ -221,7 +221,14 @@ export function mountWealth({host,api,esc,navigation,state,today,getPeriod,snapt
     const incomes=view==='income'&&loaded.income?.length?'<ul class="of-category-list">'+loaded.income.map(row=>
       '<li><strong>'+esc(row.month+' · '+row.currency)+'</strong>'+
       Object.entries(row.components).map(([key,value])=>'<span>'+esc(labelKind(key))+' '+money(value,row.currency)+'</span>').join('')+'</li>').join('')+'</ul>':'';
-    const contents=view==='portfolio'?wealthSummary(loaded,esc)+cashRows():incomes;
+    const cashIncome=view==='income'&&loaded.international_income?.length?'<ul class="of-category-list">'+
+      loaded.international_income.map(row=>'<li><strong>'+esc(row.period+' · '+row.currency)+'</strong>'+
+        [['Dividendos observados','dividends_observed'],['Imposto retido','withheld'],['Ajustes tributários','tax_adjustments_signed'],
+          ['Taxas','fees_signed'],['Após retenção identificada','amount_after_identified_withholding']]
+          .map(([label,field])=>'<span>'+esc(label)+' '+money(row[field],row.currency)+'</span>').join('')+
+        (row.components?.UNIDENTIFIED?'<span>Não identificado '+money(row.components.UNIDENTIFIED,row.currency)+'</span>':'')+
+        '</li>').join('')+'</ul>':'';
+    const contents=view==='portfolio'?wealthSummary(loaded,esc)+cashRows():cashIncome+incomes;
     const rows=view==='portfolio'?positionRows():loaded.items.map(ownedActivity).join('');
     const pagination=loaded.total_pages>1?'<div class="actions of-pagination"><button type="button" data-wealth-page="-1" '+(page<=1?'disabled':'')+'>Anterior</button>'+
       '<span>Página '+page+' de '+loaded.total_pages+'</span><button type="button" data-wealth-page="1" '+(page>=loaded.total_pages?'disabled':'')+'>Próxima</button></div>':'';

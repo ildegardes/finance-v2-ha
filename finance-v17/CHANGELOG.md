@@ -1,3 +1,11 @@
+## 0.1.50-open-finance.1 — qualidade e conciliação financeira
+
+- Conciliação em lote com prévia ajustada, seleção explícita, auditoria e reversão.
+- Revisão de pagamentos interbancários de faturas, excedentes, portabilidade, estornos e remessas entre moedas.
+- Cadastro prospectivo de regras em massa e sugestões apoiadas no histórico confirmado do estabelecimento.
+- Gestão de categorias e subcategorias com prévia e preservação de IDs.
+- Schema 22 com trilha das operações financeiras e migração das evidências de conciliação existentes.
+
 ## 0.1.49-open-finance.1 — classificação em massa e revisão operacional
 
 - Central com grupos paginados, cobertura de regras, prévia multicategoria, efetivação atômica e reversão dos eventos elegíveis.

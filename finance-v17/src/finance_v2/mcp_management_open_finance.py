@@ -29,6 +29,7 @@ _DESCRIPTION_PII = re.compile(
     r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?<!\w)\+?\d(?:[ .()/\-]*\d){5,}(?!\w)"
 )
 _FREE_TEXT = frozenset({"description", "note", "evidence", "reason", "reversal_reason", "exclusion_reason",
+                       "brokerage", "intermediary",
                        "institution", "label", "category", "subcategory", "name", "counterparty", "pattern", "condition"})
 _ID_FIELDS = frozenset({"account_id", "card_id", "external_id", "transaction_id", "parent_id", "instrument_id"})
 
@@ -49,7 +50,8 @@ def _clean(value, key=""):
             "merchant", "description_original", "document", "document_number", "account_number",
             "raw", "payload_json", "lots", "binding", "payload", "tax_id"}}
     if isinstance(value, list):
-        child = "account_id" if key in {"reference", "sources", "left", "right", "bill"} else key
+        child = "account_id" if key in {"reference", "sources", "left", "right", "bill",
+                                          "source", "candidates", "card_credit"} else key
         return [_clean(v, child) for v in value]
     if isinstance(value, str) and key in _FREE_TEXT:
         return _DESCRIPTION_PII.sub("[redigido]", " ".join(value.split()))[:240]
@@ -103,9 +105,9 @@ def _coverage(payload):
 def _portfolio(payload):
     fields = ("instrument_id provider connection_id account_id institution label ticker kind asset_class "
               "market currency quantity market_value presented_value cost_basis reference_at participation "
-              "date amount presented_amount classification_source rule_eligible").split()
+              "date amount presented_amount classification_source rule_eligible cash_component provider_kind").split()
     summary = {key: value for key, value in payload.items() if key in {
-        "summary", "income", "points", "basis", "state", "total", "page", "total_pages", "has_more"}}
+        "summary", "income", "international_income", "points", "basis", "state", "total", "page", "total_pages", "has_more"}}
     if "items" in payload:
         summary["items"] = [pick(row, fields) for row in payload["items"]]
     if "accounts" in payload:

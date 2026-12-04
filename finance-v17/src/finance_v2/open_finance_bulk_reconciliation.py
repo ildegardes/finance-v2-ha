@@ -1,0 +1,215 @@
+"""Preview and confirm a selected set of links in one financial snapshot."""
+from collections import Counter, defaultdict
+from contextlib import closing
+from dataclasses import replace
+from datetime import date
+from decimal import localcontext
+from hashlib import sha256
+import re
+from uuid import uuid4
+
+from . import finance_batch_audit as audit
+from .open_finance import OpenFinanceService, SyncError
+from .open_finance_adjusted import Filters, report
+from .open_finance_adjusted_sources import PROJECTION_SECONDS, decimal_text, load_snapshot
+from .open_finance_classification import encode, money, normalize, string
+from .open_finance_query import read_view
+from .open_finance_reconciliation import _reverse, accepted_links, append_link, definition, fields, invalid, snapshot_token
+
+LIMIT = 2000
+VERSION = 'FINANCE-BULK-RECONCILIATION/1'
+OPERATIONS = ('RECONCILIATION','RECONCILIATION_UNDO')
+
+
+def _proof(*parts):
+    return sha256(encode(parts).encode()).hexdigest()
+
+
+def _filters(raw):
+    fields(raw,(),('start','end'))
+    return Filters.from_query({'start':[raw.get('start','0001-01-01')],
+                               'end':[raw.get('end','9999-12-31')]})
+
+
+def _prospective(snapshot, canonical, ids, token):
+    from .open_finance_operational_reconciliation import PAYROLL
+    books,links,_ = accepted_links(snapshot)
+    used_credits = {tuple(link['card_credit']) for link in links if 'card_credit' in link}
+    plan,items = [],[]
+    for index,proposal in enumerate(canonical):
+        item = {**proposal}
+        refs = [tuple(item[field]) for field in ('left','right') if field in item]
+        item['binding_hash'] = {ref[1]:snapshot.bindings.get(ref[1]) for ref in refs if ref[0].startswith('OF_')}
+        if item['kind']=='BILL_BASIS' and refs[0] in snapshot.bills:
+            item['basis_total'] = decimal_text(snapshot.bills[refs[0]].total)
+        evidence = item['evidence'].split(':',2)
+        stale = len(evidence)==3 and evidence[0]=='OPERATIONAL' and evidence[2]!=token
+        protected = item['kind']=='OWN_TRANSFER' and any(
+            source and (source.nature not in ('OWN_TRANSFER','UNKNOWN','INTERNAL')
+                        or PAYROLL.search(normalize(source.description or '')))
+            for source in (snapshot.sources.get(ref) for ref in refs))
+        cross_bill = item['kind']=='BILL_PAYMENT' and refs[1][0]=='OF_BILL' and refs[0][1]!=refs[1][1]
+        credit_ref = tuple(item.get('card_credit',()))
+        source = snapshot.sources.get(refs[0])
+        credit = snapshot.sources.get(credit_ref)
+        unproven = cross_bill and (
+            not source or not source.valid or not credit or not credit.valid or credit_ref in used_credits
+            or not credit.card or credit.bill!=refs[1] or credit.direction!='incoming'
+            or credit.nature!='CARD_PAYMENT' or credit.classification.get('state')!='CLASSIFIED'
+            or credit.currency!=source.currency or credit.amount!=source.amount
+            or not any(abs((date.fromisoformat(day)-date.fromisoformat(source.date)).days)<=7
+                       for day in (credit.date,credit.provider_transaction_date,credit.provider_bill_post_date) if day))
+        if index not in ids:
+            reason = 'NOT_SELECTED'
+        elif stale or protected:
+            reason = 'PROJECTION_STALE' if stale else 'PROTECTED_CLASSIFICATION'
+        elif unproven:
+            reason = 'CROSS_INSTITUTION_PAYMENT_UNPROVEN'
+        elif item['kind'] in ('OWN_TRANSFER','SALARY_PORTABILITY') and not item.get('owner_attested'):
+            reason = 'ACCOUNT_OWNER_UNPROVEN'
+        else:
+            reason = books.accept(snapshot,item)
+        if reason is None and item['kind']=='CROSS_CURRENCY_TRANSFER':
+            target = snapshot.broker_transfers[refs[1]]
+            amount = money(item['amount'])
+            item.update(source_date=snapshot.sources[refs[0]].date,destination_date=target.date,
+                        brokerage=target.institution,effective_source_per_destination=decimal_text(amount/target.amount))
+        context = {key:item[key] for key in ('source_date','destination_date','brokerage',
+                                            'effective_source_per_destination') if key in item}
+        items.append({'position':index,'proposal':proposal,'state':'ELIGIBLE' if reason is None else 'EXCLUDED'
+                      if reason=='NOT_SELECTED' else 'REJECTED','reason':reason,**context})
+        if reason is None:
+            if cross_bill:
+                used_credits.add(credit_ref)
+            plan.append((index,item))
+    return plan,items
+
+
+def _undo(snapshot, requested, reason):
+    active = {row['link_id']:row for row in snapshot.links}
+    plan,items = [],[]
+    seen = set()
+    for index,id in enumerate(requested):
+        if not isinstance(id,str) or not re.fullmatch(r'[0-9a-f]{32}',id) or id in seen:
+            invalid()
+        seen.add(id)
+        row = active.get(id)
+        items.append({'position':index,'id':id,'state':'ELIGIBLE' if row else 'REJECTED',
+                      'reason':None if row else 'LINK_NOT_ACTIVE'})
+        if row:
+            plan.append((index,{**row['definition'],'id':id,'revision':row['revision'],'reason':reason}))
+    return plan,items
+
+
+def _plan(snapshot, request, undo, *, financial=True):
+    if undo:
+        fields(request,('ids','reason'),('scope','detail_offset'))
+        wanted = request['ids']
+    else:
+        fields(request,('proposals',),('scope','selection','detail_offset'))
+        wanted = request['proposals']
+    if not isinstance(wanted,list) or not 1<=len(wanted)<=LIMIT:
+        invalid('PROJECTION_BATCH_LIMIT')
+    offset = request.get('detail_offset',0)
+    if type(offset) is not int or not 0<=offset<LIMIT:
+        invalid()
+    filters = _filters(request.get('scope',{}))
+    token = snapshot_token(snapshot)
+    if undo:
+        plan,items = _undo(snapshot,wanted,string(request['reason'],500).strip())
+        ids = {item['id'] for _,item in plan}
+        after_links = [row for row in snapshot.links if row['link_id'] not in ids]
+    else:
+        selection = request.get('selection',list(range(len(wanted))))
+        if (not isinstance(selection,list) or not 1<=len(selection)<=len(wanted)
+            or any(type(i) is not int or not 0<=i<len(wanted) for i in selection) or len(set(selection))!=len(selection)):
+            invalid()
+        canonical = [definition(item) for item in wanted]
+        plan,items = _prospective(snapshot,canonical,set(selection),token)
+        after_links = [*snapshot.links,*({'link_id':f'preview-{index}','kind':item['kind'],
+                       'revision':1,'definition':item} for index,item in plan)]
+    counts = Counter(row['state'] for row in items)
+    digest = _proof(VERSION,{k:v for k,v in request.items() if k!='detail_offset'},token,items)
+    financial_digest = _proof(digest,filters.start,filters.end)
+    output = {'contract':VERSION,'digest':digest,'financial_digest':financial_digest,
+              'received':len(items),'counts':dict(counts),'confirmable':bool(plan) and not counts['REJECTED'],
+              'kinds':dict(Counter(item['kind'] for _,item in plan)),
+              'items':items[offset:offset+50],'details_truncated':len(items)>50,
+              'next_detail_offset':offset+50 if offset+50<len(items) else None}
+    totals = defaultdict(lambda:money('0'))
+    for _,item in plan:
+        if 'amount' in item:
+            totals[item['currency']]+=money(item['amount'])
+    output['amounts'] = {k:decimal_text(v) for k,v in sorted(totals.items())}
+    if financial:
+        output['adjusted'] = {'before':report(snapshot,filters,include_detail=False),
+                              'after':report(replace(snapshot,links=after_links),filters,include_detail=False)}
+    snapshot.guard()
+    return output,plan
+
+
+def preview(app, request, undo=False):
+    with closing(app.db()) as db, read_view(db,seconds=PROJECTION_SECONDS) as deadline, localcontext() as context:
+        context.prec = 96
+        snapshot = load_snapshot(db,app.settings,app.clock.today(),deadline,broker_refs=_broker_refs(request))
+        return _plan(snapshot,request,undo)[0]
+
+
+def groups(app, request):
+    from .open_finance_operational_reconciliation import suggestions
+    with closing(app.db()) as db, read_view(db,seconds=PROJECTION_SECONDS) as deadline, localcontext() as context:
+        context.prec = 96
+        return suggestions(load_snapshot(db,app.settings,app.clock.today(),deadline),request,enhanced=True)
+
+
+def _broker_refs(request):
+    if not isinstance(request,dict) or not isinstance(request.get('proposals'),list):
+        return ()
+    return {tuple(ref) for row in request['proposals'][:LIMIT]
+            if isinstance(row,dict) and row.get('kind')=='CROSS_CURRENCY_TRANSFER'
+            and isinstance(ref:=row.get('right'),list) and len(ref)==3 and ref[0]=='ST_ACTIVITY'
+            and all(isinstance(value,str) and len(value)<=200 for value in ref)}
+
+
+def confirm(app, body, actor, undo=False):
+    fields(body,('request','digest','financial_digest','confirmed','idempotency_key'))
+    if body['confirmed'] is not True:
+        invalid('PROJECTION_CONFIRMATION_REQUIRED')
+    key = audit.operation_key(body['idempotency_key'])
+    operation = OPERATIONS[undo]
+    service = OpenFinanceService(app.settings,app.clock)
+    with closing(app.db()) as db, localcontext() as context:
+        context.prec = 96
+        version = db.execute('PRAGMA data_version').fetchone()[0]
+        with read_view(db,seconds=PROJECTION_SECONDS) as deadline:
+            prior = audit.replay(db,operation,actor,key,body)
+            if prior:
+                return prior
+            result,plan = _plan(load_snapshot(db,app.settings,app.clock.today(),deadline,
+                                             broker_refs=_broker_refs(body['request'])),body['request'],undo,
+                                financial=False)
+            if any(result[k]!=body[k] for k in ('digest','financial_digest')):
+                invalid('PROJECTION_STALE',409)
+            if not result['confirmable']:
+                invalid('PROJECTION_BATCH_REJECTED',409)
+        db.execute('PRAGMA query_only=OFF')
+        with service._write(db):
+            prior = audit.replay(db,operation,actor,key,body)
+            if prior:
+                return prior
+            if db.execute('PRAGMA data_version').fetchone()[0]!=version:
+                invalid('PROJECTION_STALE',409)
+            _,stamp = service._time()
+            events = []
+            batch_marker = uuid4().hex
+            for position,item in plan:
+                if undo:
+                    action = {k:item[k] for k in ('id','revision','reason')}
+                    event = _reverse(db,{**action,'confirmed':True},actor,stamp,scoped_replay=True)
+                else:
+                    id = uuid4().hex
+                    append_link(db,item,id,_proof(batch_marker,position),actor,stamp)
+                    event = {'id':id,'revision':1,'state':'CONFIRMED'}
+                public = {k:v for k,v in item.items() if k not in ('binding_hash',)}
+                events.append((position,event['id'],event['revision'],{**event,'position':position,'link':public}))
+            return audit.record(db,operation,actor,key,body,stamp,events)

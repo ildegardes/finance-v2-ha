@@ -39,8 +39,8 @@ class OperationalTests(unittest.TestCase):
     def test_schema_21_failure_rolls_back_and_retries_without_changing_history(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/'upgrade.sqlite3'
-            migration = migrations.MIGRATIONS[-1]
-            with patch.object(migrations,'MIGRATIONS',migrations.MIGRATIONS[:-1]):
+            migration = migrations.MIGRATIONS[20]
+            with patch.object(migrations,'MIGRATIONS',migrations.MIGRATIONS[:20]):
                 self.assertEqual(migrations.migrate(path)[-1],20)
             with closing(connect(path)) as db:
                 db.execute("INSERT INTO categories(name,normalized_name,active) VALUES('Fixture 021','fixture 021',1)")
@@ -48,13 +48,13 @@ class OperationalTests(unittest.TestCase):
             faulty_sql = migration.path.read_bytes()+b"\nINSERT INTO missing_table VALUES(1);\n"
             faulty_path.write_bytes(faulty_sql)
             faulty = replace(migration,path=faulty_path,expected_sha256=sha256(faulty_sql).hexdigest())
-            with patch.object(migrations,'MIGRATIONS',(*migrations.MIGRATIONS[:-1],faulty)):
+            with patch.object(migrations,'MIGRATIONS',(*migrations.MIGRATIONS[:20],faulty)):
                 with self.assertRaises(migrations.MigrationError):
                     migrations.migrate(path)
             with closing(connect(path)) as db:
                 self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],20)
                 self.assertIsNone(db.execute("SELECT name FROM sqlite_schema WHERE name='of_classification_operational_cutoff'").fetchone())
-            self.assertEqual(migrations.migrate(path),[21])
+            self.assertEqual(migrations.migrate(path),[21,22])
             self.assertEqual(migrations.migrate(path),[])
             with closing(connect(path)) as db:
                 self.assertEqual(db.execute('SELECT name FROM categories').fetchone()[0],'Fixture 021')

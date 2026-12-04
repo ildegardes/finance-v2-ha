@@ -77,6 +77,14 @@ OPERATIONS = (
     ('POST','classification/bulk/result','classification_bulk_result'),
     ('POST','classification/bulk/undo-preview','classification_bulk_undo_preview'),
     ('POST','classification/bulk/undo-confirm','classification_bulk_undo_confirm'),
+    ('POST','classification/bulk-rules/preview','classification_bulk_rules_preview'),
+    ('POST','classification/bulk-rules/confirm','classification_bulk_rules_confirm'),
+    ('POST','classification/bulk-rules/result','classification_bulk_rules_result'),
+    ('POST','classification/bulk-rules/undo-preview','classification_bulk_rules_undo_preview'),
+    ('POST','classification/bulk-rules/undo-confirm','classification_bulk_rules_undo_confirm'),
+    ('POST','classification/taxonomy/list','classification_taxonomy_list'),
+    ('POST','classification/taxonomy/preview','classification_taxonomy_preview'),
+    ('POST','classification/taxonomy/confirm','classification_taxonomy_confirm'),
     ('POST','classification/subcategory','classification_subcategory'),
     ('POST','classification/seed','classification_seed'),
     ('GET','portfolio','portfolio'),
@@ -94,6 +102,12 @@ OPERATIONS = (
     ('POST','reconciliation/preview','reconciliation_preview'),
     ('POST','reconciliation/confirm','reconciliation_confirm'),
     ('POST','reconciliation/reverse','reconciliation_reverse'),
+    ('POST','reconciliation/bulk/groups','reconciliation_bulk_groups'),
+    ('POST','reconciliation/bulk/preview','reconciliation_bulk_preview'),
+    ('POST','reconciliation/bulk/confirm','reconciliation_bulk_confirm'),
+    ('POST','reconciliation/bulk/result','reconciliation_bulk_result'),
+    ('POST','reconciliation/bulk/undo-preview','reconciliation_bulk_undo_preview'),
+    ('POST','reconciliation/bulk/undo-confirm','reconciliation_bulk_undo_confirm'),
     ('POST','classification/financial-preview','classification_financial_preview'),
     ('GET','resources','resources'), ('GET','coverage','coverage'),
     ('POST','coverage-sync','coverage_sync'),
@@ -296,9 +310,18 @@ def _dispatch_raw(app,operation,identity,body,query,request_id):
         from .open_finance_adjusted import query_report
         with closing(app.db()) as c:
             return query_report(c,app.settings,query,app.clock.today()),200
+    if op.startswith('reconciliation_bulk_'):
+        from .mcp_management_reconciliation_batch import dispatch as batch_reconciliation
+        return batch_reconciliation(app,op.removeprefix('reconciliation_bulk_'),identity,body,query)
     if op.startswith('reconciliation_'):
         from .open_finance_reconciliation import dispatch
         return dispatch(app,op,identity,body,query)
+    if op.startswith('classification_bulk_rules_'):
+        from .mcp_management_bulk_rules import dispatch as rules_batch
+        return rules_batch(app,op.removeprefix('classification_bulk_rules_'),identity,body,query)
+    if op.startswith('classification_taxonomy_'):
+        from .mcp_management_taxonomy import dispatch as taxonomy
+        return taxonomy(app,op.removeprefix('classification_taxonomy_'),identity,body,query)
     if op.startswith('classification_'):
         from .open_finance_classification_admin import dispatch
         return dispatch(app,op,identity,body,query)
@@ -561,7 +584,13 @@ def openapi_paths():
                 if op=='classification_financial_preview':
                     body_schema['properties']['projection']={'type':'object'}
                     spec['description']+=' Prévia direta e ajustada sobre o mesmo snapshot, sem escrita.'
-                if op.startswith('classification_bulk_'):
+                if op.startswith('classification_bulk_rules_'):
+                    from .mcp_management_bulk_rules import SCHEMAS
+                    body_schema = SCHEMAS[op.removeprefix('classification_bulk_rules_')]
+                elif op.startswith('classification_taxonomy_'):
+                    from .mcp_management_taxonomy import SCHEMAS
+                    body_schema = SCHEMAS[op.removeprefix('classification_taxonomy_')]
+                elif op.startswith('classification_bulk_'):
                     from .mcp_management_classification import BULK_APPLY, BULK_READ, BULK_REQUEST, BULK_RESULT, HEX_ID, KEY, DIGEST
                     body_schema = {
                         'groups':BULK_READ, 'coverage':BULK_READ, 'preview':BULK_REQUEST,
@@ -592,7 +621,10 @@ def openapi_paths():
             spec['description']='Vínculos explícitos e auditáveis para a projeção ajustada. Requer sessão do proprietário.'
             if method=='POST':
                 parameters=[{'name':'X-CSRF-Token','in':'header','required':True,'schema':text}]
-                if op=='reconciliation_suggestions':
+                if op.startswith('reconciliation_bulk_'):
+                    from .mcp_management_reconciliation_batch import SCHEMAS
+                    body_schema = SCHEMAS[op.removeprefix('reconciliation_bulk_')]
+                elif op=='reconciliation_suggestions':
                     from .mcp_management_classification import OPERATIONAL_SUGGESTIONS
                     body_schema = OPERATIONAL_SUGGESTIONS
                 else:
