@@ -64,6 +64,23 @@ class ReversalIntegrityTests(unittest.TestCase):
         self.assertEqual(sum(Decimal(row['payment_returning_to_pending']) for row in staged['financial_findings']),
                          Decimal('464.39'))
 
+    def test_financial_findings_have_an_independent_next_page(self):
+        request,_ = self.proposal('556.80')
+        self.case.write("UPDATE of_resource_records SET state='NOT_SEEN' WHERE external_id='synthetic-unrelated'")
+        bill = ['OF_BILL','bank-test','account-CREDIT','original-bill']
+        for index,value in enumerate(['10']*51+['46.80']):
+            bank = self.fixture.transaction(f'synthetic-payment-page-{index:02}',value,'CARD_PAYMENT')
+            self.fixture.link('BILL_PAYMENT',bank,bill,value)
+        first = self.tool('preview_bulk_reconciliation',request)
+        self.assertFalse(first['confirmable'])
+        self.assertEqual(first['financial_finding_count'],52)
+        self.assertTrue(first['details_truncated'])
+        self.assertEqual(first['next_detail_offset'],50)
+        second = self.tool('preview_bulk_reconciliation',{**request,'detail_offset':first['next_detail_offset']})
+        self.assertEqual(second['digest'],first['digest'])
+        self.assertEqual(len(second['financial_findings']),2)
+        self.assertIsNone(second['next_detail_offset'])
+
     def test_verified_statement_components_preserve_payment_even_with_unknown_credit(self):
         body,_ = self.proposal('556.80',prior_payment=True)
         bill = ['OF_BILL','bank-test','account-CREDIT','original-bill']
@@ -185,6 +202,15 @@ class ReversalIntegrityTests(unittest.TestCase):
         args = {'kind':'REVERSAL'}
         initial = self.tool('get_bulk_reconciliation_groups',args)['items']
         self.assertTrue(all(row['reason']=='ORIGINAL_CLASSIFICATION_REQUIRED' for row in initial))
+        self.fixture.transaction('marketplace-duplicate','92.45',None,'DEBIT',
+                                 account='account-CREDIT',bill=bill[-1])
+        self.case.write("""UPDATE of_resource_records SET payload_json=json_set(payload_json,'$.description','Loja teste 95')
+                            WHERE external_id='marketplace-duplicate'""")
+        ambiguous = self.tool('get_bulk_reconciliation_groups',args)['items']
+        self.assertEqual(len(ambiguous),2)
+        self.assertTrue(all(row['reason']=='REVERSAL_COUNTERPART_AMBIGUOUS' and row.get('proposal') is None for row in ambiguous))
+        self.case.write("UPDATE of_resource_records SET state='NOT_SEEN' WHERE external_id='marketplace-duplicate'")
+
         self.case.request('manual',{'identity':dict(zip(('connection_id','account_id','transaction_id'),refs[0][1:])),
                                     'event':None,'decision':{'category':'Compra sintética','nature':'EXPENSE'}})
         choices = self.tool('get_bulk_reconciliation_groups',args)['items']

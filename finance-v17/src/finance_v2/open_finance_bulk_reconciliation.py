@@ -161,11 +161,12 @@ def _plan(snapshot, request, undo, *, financial=True):
     before_facts,after_facts = (build(snapshot),build(after)) if financial or check_payments else (None,None)
     findings = _payment_findings(before_facts,after_facts) if check_payments else []
     financial_digest = _proof(digest,filters.start,filters.end,findings) if findings else _proof(digest,filters.start,filters.end)
+    detail_count = max(len(items),len(findings))
     output = {'contract':VERSION,'digest':digest,'financial_digest':financial_digest,
               'received':len(items),'counts':dict(counts),'confirmable':bool(plan) and not counts['REJECTED'] and not findings,
               'kinds':dict(Counter(item['kind'] for _,item in plan)),
-              'items':items[offset:offset+50],'details_truncated':len(items)>50,
-              'next_detail_offset':offset+50 if offset+50<len(items) else None}
+              'items':items[offset:offset+50],'details_truncated':detail_count>50,
+              'next_detail_offset':offset+50 if offset+50<detail_count else None}
     if findings:
         output.update(financial_findings=findings[offset:offset+50],financial_finding_count=len(findings))
     totals = defaultdict(lambda:money('0'))
