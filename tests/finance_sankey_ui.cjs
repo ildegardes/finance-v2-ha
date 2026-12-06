@@ -32,16 +32,19 @@ Status ${await page.locator('body').innerText()}`);
   try{
     const ctx=await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true});
     const page=await ctx.newPage(), errors=[], writes=[];
-    page.on('pageerror',error=>errors.push(error.message));
+    page.on('pageerror',error=>{errors.push(error.message);console.error('Browser:',error.stack)});
+    page.on('console',message=>{if(message.type()==='error')console.error('Console:',message.text())});
     page.on('request',request=>{
       if(request.url().startsWith(base+'/api/v2/') && request.method()!=='GET')writes.push(request.method());
     });
     await page.addInitScript(()=>localStorage.setItem('finance-v17:money-visible','visible'));
     await page.goto(base+'/app/unlock');
     await page.locator('input[name=token]').fill(token);
-    await page.getByRole('button',{name:'Entrar'}).click();
-    await page.waitForURL(/\/app\/?(#.*)?$/);
-    await page.locator('#competence [data-month="-1"]').waitFor();
+    await Promise.all([
+      page.waitForURL(url=>url.pathname==='/app/'),
+      page.getByRole('button',{name:'Entrar'}).click(),
+    ]);
+    await page.waitForFunction(()=>typeof window.financeCompetenceRange==='function');
     await page.goto(dashboard+scope);
     await ready(page,'Fluxo Econômico');
     assert.ok(await page.locator('.sk-svg [data-from]').count()>0);
@@ -54,6 +57,7 @@ Status ${await page.locator('body').innerText()}`);
     await page.getByRole('button',{name:'Ver lançamentos',exact:true}).click();
     await ready(page,'Lançamentos');
     assert.match(await page.locator('.sk-breadcrumb').innerText(),/Alimentação/);
+    assert.ok(await page.locator('.sk-context .sk-svg [data-from]').count()>0);
     assert.match(await page.locator('table').last().innerText(),/Sem vínculo/);
     const csvPromise=page.waitForEvent('download');
     await page.getByRole('button',{name:'Exportar CSV',exact:true}).click();
@@ -81,6 +85,11 @@ Status ${await page.locator('body').innerText()}`);
     assert.match(fs.readFileSync(await (await svgPromise).path(),'utf8'),/Cobertura|Parcial|comprovada/);
     await page.getByRole('button',{name:'Comparação entre Períodos',exact:true}).click();
     await ready(page,'Comparação entre Períodos');
+    const comparisonFilters=page.locator('.sk-filter');
+    assert.equal(await comparisonFilters.evaluate(el=>el.open),false);
+    await comparisonFilters.locator('summary').click();
+    assert.equal(await comparisonFilters.locator('input[name=a_start]').isVisible(),true);
+    await comparisonFilters.locator('summary').click();
     await page.locator('.sk-svg[data-chart="first"] [data-node="salary"]').click();
     await ready(page,'Lançamentos');
     assert.match(await page.locator('.sk-head p').innerText(),/01\/10\/2026/);
@@ -109,7 +118,13 @@ Status ${await page.locator('body').innerText()}`);
         const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth);
         assert.equal(overflow,false,`${file} largura ${width}`);
         if(evidence){
-          await page.evaluate(()=>window.scrollTo(0,0));
+          await page.evaluate(async ()=>{
+            document.activeElement?.blur();
+            for(const track of document.querySelectorAll('.sk-nav,.sk-graph-scroll,.sk-table-scroll'))track.scrollLeft=0;
+            window.scrollTo({top:0,left:0,behavior:'instant'});
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          });
+          assert.equal(await page.evaluate(()=>window.scrollY),0,`${file} deve iniciar no topo`);
           await page.screenshot({path:path.join(evidence,`${file}-${width}x${height}.png`),animations:'disabled'});
           await page.screenshot({path:path.join(evidence,`${file}-${width}x${height}-completa.png`),fullPage:true,animations:'disabled'});
         }

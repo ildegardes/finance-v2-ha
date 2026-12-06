@@ -10,11 +10,16 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin});
     page.setDefaultTimeout(8500);
     const errors=[];
-    page.on('pageerror',error=>errors.push(error.message));
+    page.on('pageerror',error=>{errors.push(error.message);console.error('Browser:',error.message)});
+    page.on('requestfailed',request=>console.error('Request:',new URL(request.url()).pathname,request.failure()?.errorText));
     await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
     await page.goto(origin+'/app/unlock');
     await page.locator('input[name=token]').fill('synthetic-local-owner-037');
-    await page.getByRole('button',{name:'Entrar'}).click();
+    await Promise.all([
+      page.waitForURL(url=>url.pathname==='/app/'),
+      page.getByRole('button',{name:'Entrar'}).click(),
+    ]);
+    await page.waitForFunction(()=>typeof window.financeCompetenceRange==='function');
     await page.goto(origin+'/app/#open-finance');
     await page.getByRole('tab',{name:'Conexões'}).click();
     const section=page.locator('.of-snaptrade-connections');

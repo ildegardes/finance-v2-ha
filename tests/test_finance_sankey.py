@@ -45,7 +45,11 @@ class SankeyTests(unittest.TestCase):
     def test_hierarchy_paginated_detail_and_selection_totals(self):
         hierarchy = self.read('categories')['hierarchy']
         record = next(n for n in hierarchy['nodes'] if n['label'] == 'Habitação')
-        value = self.read('details', **record['selection'], disposition='included', page_size=1)['details']
+        response = self.read('details', **record['selection'], disposition='included', page_size=1)
+        value = response['details']
+        graph = response['hierarchy']
+        self.assertTrue(conserved(graph['nodes'], graph['edges']))
+        self.assertEqual({item['id'] for item in graph['nodes'] if item['column'] == 1}, {record['id'], 'others'})
         self.assertEqual(Decimal(value['selection_total']), Decimal(record['amount']))
         self.assertEqual(value['total'], 1)
         self.assertEqual(value['items'][0]['reconciliation'], 'UNLINKED')

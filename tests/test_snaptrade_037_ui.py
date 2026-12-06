@@ -5,7 +5,7 @@ import unittest
 from wsgiref.simple_server import make_server
 
 import test_snaptrade_037 as fixtures
-from test_open_finance_integrated_ui import Quiet
+from test_open_finance_integrated_ui import BrowserFixtureServer, Quiet
 
 
 class SnapTradeDiagnosticsBrowser(unittest.TestCase):
@@ -15,7 +15,7 @@ class SnapTradeDiagnosticsBrowser(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         self.assertEqual(case.run_sdk()['state'],'AVAILABLE')
         case.overrides['accounts']=(200,{},b'{"results":null}')
-        server=make_server('127.0.0.1',0,case.app(),handler_class=Quiet)
+        server=make_server('127.0.0.1',0,case.app(),server_class=BrowserFixtureServer,handler_class=Quiet)
         thread=threading.Thread(target=server.serve_forever,daemon=True)
         thread.start()
         try:

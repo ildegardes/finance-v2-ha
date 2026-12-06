@@ -87,16 +87,17 @@ export async function mountSankey({api,view,esc,navigation,today}){
   function renderShell(focus=false){
     const [title,description]=views[state.mode];
     const compared=state.mode==='comparison', isDetail=state.mode==='details';
-    const dates=(prefix,label)=>`<fieldset><legend>${label}</legend><div><label>Predefinição<select data-sk-range="${prefix}">${options(selectorOptions,'custom')}</select></label>
+    host.dataset.mode=state.mode;
+    const dates=(prefix,label)=>`<fieldset class="sk-period"><legend>${label}</legend><div><label>Predefinição<select data-sk-range="${prefix}">${options(selectorOptions,'custom')}</select></label>
       <label>De<input name="${prefix}start" type="date" value="${selected(prefix+'start')}" required></label>
       <label>Até<input name="${prefix}end" type="date" value="${selected(prefix+'end')}" required></label></div></fieldset>`;
     host.innerHTML=`<nav class="sk-nav" aria-label="Análises de fluxo"><a href="#open-finance">Open Finance</a>${Object.entries(views).map(([key,entry])=>
       `<button type="button" data-sk-mode="${key}" ${key===state.mode?'aria-current="page"':''}>${key==='details'?'Lançamentos':e(entry[0])}</button>`).join('')}</nav>
       <header class="sk-head"><div><h1 tabindex="-1">${e(title)}</h1><p>${e(description)} · ${e(period(state))}</p></div>
       <span class="sk-coverage" data-sk-coverage>Cobertura a consultar</span></header>
-      <details class="sk-filter" ${compared||isDetail?'open':''}><summary>Filtros ${compared?'dos períodos':'do fluxo'}</summary>
+      <details class="sk-filter"><summary>${compared?`Períodos A e B <span>${e(period({start:state.a_start,end:state.a_end}))} · ${e(period(state))}</span>`:isDetail?'Filtros dos lançamentos':'Filtros do fluxo'}</summary>
       <form><div class="sk-form-grid">${compared?dates('a_','Período A'):''}${dates('',compared?'Período B':'Período')}
-        <fieldset><legend>Escopo</legend><div>
+        <fieldset class="sk-scope"><legend>Escopo</legend><div>
         <label>Moeda<input name="currency" value="${selected('currency')}" maxlength="3" pattern="[A-Z]{3}" required></label>
         <label>Instituição<select name="connection_id">${option('','Todas','')}${(catalog.connections||[]).map(item=>
           option(item.id,item.institution||item.id,state.connection_id)).join('')}</select></label>

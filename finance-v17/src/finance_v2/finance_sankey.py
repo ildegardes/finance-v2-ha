@@ -84,14 +84,17 @@ def summarize(facts, key, label, identifier):
     )
 
 
-def categories(facts, currency, consumption, options):
+def categories(facts, currency, consumption, options, *, contextual=False):
     raw = summarize(facts, category_key, lambda s: s.category, lambda s: s.category_id)
     nodes = [node('consumption', consumption, currency, 'junction', 0, tone='income',
                   count=len(facts), selection={'group': 'consumption'})]
     links = []
     branches = []
     selected = options.get('selection') or next((item[0] for item in raw), None)
-    visible = raw if options.get('expanded') == '1' else raw[:7]
+    if contextual:
+        visible = [item for item in raw if item[0] == selected]
+    else:
+        visible = raw if options.get('expanded') == '1' else raw[:7]
     if selected and all(selected != item[0] for item in visible):
         visible += [item for item in raw if item[0] == selected]
     rendered = {item[0] for item in visible}
@@ -176,7 +179,8 @@ def current_view(snapshot, prepared, filters, mode, options):
     if mode in ('economic', 'comparison', 'cash'):
         output['graph'] = financial_graph(currency, totals, tally, 'cash' if mode == 'cash' else 'economic')
     if mode in ('economic', 'categories', 'details', 'comparison'):
-        hierarchy = categories(consumption, currency, Decimal(totals['net_consumption']), options)
+        hierarchy = categories(consumption, currency, Decimal(totals['net_consumption']), options,
+                               contextual=mode == 'details' and bool(options.get('selection')))
         if mode in ('economic', 'comparison'):
             expand_consumption(output['graph'], hierarchy)
         if mode != 'comparison':

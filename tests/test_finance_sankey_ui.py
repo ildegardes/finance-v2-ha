@@ -5,17 +5,13 @@ from pathlib import Path
 import subprocess
 import threading
 import unittest
-from wsgiref.simple_server import make_server, WSGIRequestHandler
+from wsgiref.simple_server import make_server
 
 from finance_v2.domain.clock import FixedClock
 import test_open_finance_adjusted as fixture
+from test_open_finance_integrated_ui import BrowserFixtureServer, Quiet
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-class Quiet(WSGIRequestHandler):
-    def log_message(self, *_args):
-        pass
 
 
 class SankeyBrowserTests(unittest.TestCase):
@@ -49,7 +45,7 @@ class SankeyBrowserTests(unittest.TestCase):
         base.resource('transactions','account-BANK','posted-later', {
             'id':'posted-later','accountId':'account-BANK','description':'Compra sintética a efetivar',
             'amount':'25','date':'2026-11-18','type':'DEBIT','currencyCode':'BRL','status':'PENDING'})
-        with make_server('127.0.0.1', 0, base.app, handler_class=Quiet) as server:
+        with make_server('127.0.0.1', 0, base.app, server_class=BrowserFixtureServer, handler_class=Quiet) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:

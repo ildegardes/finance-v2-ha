@@ -79,7 +79,7 @@ python tools/finance_v17_projection_audit.py --rest-base "$FINANCE_URL" --mcp-ba
   --start "$INICIO" --end "$FIM" --page-size 50
 ```
 
-Compare a projeção auditada ao Sankey no mesmo snapshot e preserve o resultado em privado. Complete a homologação operacional da Fase 3.6, inclusive estornos, cartões externos, classificação, conciliação, recorrência, aliases e preservação do histórico. A qualificação em hardware ARM64 e em telefone físico permanece pendente. O aceite visual humano e o GO explícito do titular precedem a atualização de GitHub, GHCR e do canal regular do Supervisor. A instalação continua manual.
+Compare a projeção auditada ao Sankey no mesmo snapshot e preserve o resultado em privado. Complete a homologação operacional da Fase 3.6, inclusive estornos, cartões externos, classificação, conciliação, recorrência, aliases e preservação do histórico. A qualificação em hardware ARM64 permanece pendente. A revisão visual usa as capturas e os testes de interação. O aceite visual humano e o GO explícito do titular precedem a atualização de GitHub, GHCR e do canal regular do Supervisor. A instalação continua manual.
 
 ## Resultados locais
 
@@ -93,3 +93,32 @@ Compare a projeção auditada ao Sankey no mesmo snapshot e preserve o resultado
 Na rodada de 20 amostras quentes em Linux AMD64, a projeção econômica teve p95 de 20,77 ms para 1 mês, 85,53 ms para 12 meses e 222,25 ms para 36 meses. O recorte mensal ficou 69% acima da leitura canônica de cards nessa rodada. Os outros recortes ficaram abaixo da respectiva referência. Os resultados variaram entre rodadas, e o limite relativo de 20% para o recorte mensal ainda precisa ser qualificado. A rodada separada com 100 leituras concorrentes em 12 meses teve p50 de 1.411,68 ms, p95 de 1.524,20 ms e máximo de 1.571,85 ms, sem erros. O pico de RSS nessa rodada foi 63,0 MiB. Os logs incluem amostras frias, CPU, drill-down e comparação. O teste de carga não incluiu o scheduler ou provedor em produção.
 
 O Git exigiu uma exceção `safe.directory` restrita ao novo worktree porque o volume dos metadados Git não informa propriedade. Nenhum manifesto regular, slug, opção, porta ou configuração de produção foi alterado. As imagens de teste foram criadas apenas no Docker Desktop local.
+
+## Rodada de refinamento visual
+
+As evidências desta rodada usam as fixtures e os testes de interação existentes. As seis vistas foram recapturadas nas quatro resoluções. Os pares privados incluem referência aprovada, candidata anterior e candidata refinada. As capturas e os testes automatizados são o mecanismo de revisão visual desta rodada.
+
+| Antes | Depois | Motivo |
+| --- | --- | --- |
+| Área útil limitada a 1.600 px | Área de até 1.920 px com margens menores | Aproveitar a largura em desktop mantendo a rolagem localizada em tablet e celular. |
+| Cartões do Sankey com glifo repetido e participação no tooltip | Nós maiores com ícones semânticos, valor dominante, participação canônica, gradientes e foco visível | Distinguir os papéis dos nós e tornar a leitura imediata. A base do percentual permanece no tooltip e na tabela. |
+| Drill-down com cartões de contexto | Sankey do consumo, categoria selecionada e subcategorias, com as demais categorias agrupadas | Recuperar o contexto da seleção com arestas conservadas. O grafo usa o período e o escopo da projeção. A tabela pode ter filtros adicionais. |
+| Filtros da comparação abertos em vários blocos | Resumo de períodos com filtros recolhíveis | Dar prioridade visual aos dois diagramas preservando os controles de A, B e do escopo. |
+| Painéis e tabelas com pouca diferença tipográfica | Valores maiores, tabela de lançamentos agrupada por assunto e faixas de destaques | Melhorar a leitura e exibir categorias, saídas e variações quando a projeção oferece base. |
+
+### Verificação técnica do refinamento
+
+- As 84 tabelas da fixture incluem 83 tabelas funcionais e `_finance_v2_schema_migrations`. O histórico contém 22 registros, e o maior número de migração é 22. A contagem exclui as tabelas internas do SQLite. O backup da candidata e a reabertura na versão-base preservaram os hashes da projeção e do conteúdo lógico, sem falhas de integridade nem de chaves estrangeiras.
+- O timeout do teste SnapTrade foi reproduzido no Windows junto de `ERR_CONNECTION_REFUSED` na carga de módulos JavaScript via loopback. A falha antecedeu a consulta simulada ao SnapTrade. Os servidores WSGI dos testes de navegador envolvidos usavam a fila padrão de cinco conexões. O teste agora usa fila de 64 e aguarda a inicialização da interface após o login. A mudança está restrita às fixtures de teste.
+- O grafo contextual usa a mesma hierarquia canônica. A suíte verifica as arestas da seleção, o grupo restante, o total paginado e a equivalência REST/MCP. O teste de navegador verifica abertura dos filtros na comparação, retorno de A para os períodos anteriores, privacidade e exportação.
+- A qualificação em ARM64 físico e os gates residuais operacionais da Fase 3.6 continuam necessários para a liberação. Os manifestos regulares e a produção foram preservados.
+
+A revalidação do refinamento passou nos nove testes específicos do Sankey no Windows, em 83 testes de regressão financeira e contratual no Linux AMD64 e em oito testes separados de concorrência. O ARM64 emulado passou nos oito testes do contrato. O teste de navegador do SnapTrade passou em cinco execuções consecutivas depois do ajuste da fila.
+
+| Período | p95 de cards canônicos | p95 de Sankey econômico | Variação |
+| --- | ---: | ---: | ---: |
+| 1 mês | 10,16 ms | 10,22 ms | +0,6% |
+| 12 meses | 67,63 ms | 68,48 ms | +1,3% |
+| 36 meses | 213,10 ms | 217,83 ms | +2,2% |
+
+O benchmark reutilizou a fixture e a infraestrutura AMD64 local, com 20 amostras quentes por operação. A diferença mensal de 69% registrada na rodada anterior não se repetiu. Em 100 leituras concorrentes de 12 meses com quatro workers, o p50 foi 1.234,96 ms, o p95 foi 1.372,26 ms e o máximo foi 1.441,73 ms, com zero erros e pico de RSS de 62,0 MiB. Os resultados locais não substituem a medição ARM64 física e nem a concorrência durante a sincronização autorizada da Fase 3.6.

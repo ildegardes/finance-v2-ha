@@ -4,7 +4,7 @@ import os
 from dataclasses import replace
 import threading
 import unittest
-from wsgiref.simple_server import make_server, WSGIRequestHandler
+from wsgiref.simple_server import make_server, WSGIRequestHandler, WSGIServer
 import test_full_coverage as fixture
 from finance_v2.api import Application
 from finance_v2.open_finance import OpenFinanceService
@@ -13,6 +13,11 @@ from finance_v2.open_finance_coverage import sync_full
 from finance_v2.db import connect
 from contextlib import closing
 from urllib.parse import urlsplit, parse_qs
+
+class BrowserFixtureServer(WSGIServer):
+    # Chromium opens several connections during the initial module graph load.
+    request_queue_size = 64
+
 
 class Quiet(WSGIRequestHandler):
     def log_message(self, *args): pass

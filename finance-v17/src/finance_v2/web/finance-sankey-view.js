@@ -1,5 +1,5 @@
 import {bankMoney,dateBR,privacyMode} from './privacy.js';
-import {graphScale,renderGraph} from './finance-sankey-graph.js';
+import {flowIcon as icon,graphScale,nodeIcon,renderGraph} from './finance-sankey-graph.js';
 
 export const views = {
   economic:['Fluxo Econômico','Receitas efetivas, consumo e capacidade de poupança'],
@@ -31,7 +31,7 @@ export const name = key => key==null?'Indisponível':labels[key]||key;
 export const currencyValue = (amount,currency) => amount==null?'Indisponível':privacyMode()==='visible'?bankMoney(amount,currency):'••••••';
 const percent = v => v==null?'Indisponível':privacyMode()==='visible'?new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:2}).format(Number(v)):'•••';
 const points = v => v==null?'Indisponível':privacyMode()==='visible'?`${number(Number(v))} p.p.`:'•••';
-export const period = date => `${dateBR(date.start)} a ${dateBR(date.end)}`;
+export const period = date => date.start===date.end?dateBR(date.start):`${dateBR(date.start)} a ${dateBR(date.end)}`;
 const detailsKeys=['source_date','appropriation_date','invoice_due_date','description','institution','account_label','nature',
   'category','subcategory','classification_state','purpose','reconciliation','amount','currency'];
 export const detailColumns=['Data','Competência','Vencimento','Descrição','Instituição','Conta ou cartão','Natureza',
@@ -52,15 +52,7 @@ export function renderView(data,{esc,state}){
   const money = raw => currencyValue(raw,currency);
   const e = value => esc(String(value??'Indisponível'));
   const value = key => key==='saving_rate'?percent(totals[key]?.value):money(totals[key]);
-  const icon = (kind='leaf') => {
-    const shapes={leaf:'M5 15c0-8 8-10 15-10 0 7-2 15-10 15m-5 0 10-10',
-      money:'M3 6h18v12H3z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
-      cart:'M3 4h2l3 11h10l3-8H6 M9 20h.01 M18 20h.01',
-      save:'M4 10l3-4h9l4 4v6h-3l-1 3h-3v-3h-3l-1 3H6v-4H4z M15 9h.01',
-      check:'M4 13l5 5 11-11',switch:'M4 7h16m-4-4 4 4-4 4 M20 17H4m4-4-4 4 4 4',
-      bars:'M4 20v-7m5 7V9m5 11V5m5 15V3'};
-    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${shapes[kind]||shapes.leaf}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/></svg>`;
-  };
+
   const metrics = rows => `<div class="sk-kpis">${rows.map(([title,raw,tone='income',glyph='money',delta])=>
     `<article class="sk-kpi"><span class="sk-emblem sk-${tone}">${icon(glyph)}</span><div><span>${e(title)}</span><strong>${e(raw)}</strong>${delta?`<small>${e(delta)}</small>`:''}</div></article>`).join('')}</div>`;
   const box = (title,body,tone='income',glyph='leaf') => `<section class="sk-box sk-${tone}"><h3>${icon(glyph)} ${e(title)}</h3>${body}</section>`;
@@ -69,7 +61,10 @@ export function renderView(data,{esc,state}){
   const button = (caption,attr,raw) => ({markup:`<button type="button" class="sk-inline" ${attr}="${e(raw)}">${e(caption)}</button>`});
   const graph = (value,prefix='main',scale) => {
     if(!value)return '';
-    const visible=renderGraph(value,{esc,currency,scale,title:views[mode][0],prefix});
+    const contextual=prefix==='context';
+    const selected=contextual?state.child||state.selection:mode==='categories'?value.selected:null;
+    const visible=renderGraph(value,{esc,currency,scale,title:contextual?'Composição do consumo no período':views[mode][0],
+      prefix,selected,variant:contextual?'context':mode==='comparison'?'paired':'primary'});
     const fallback=value.fallback_reason||privacyMode()==='full'||!visible;
     const reason=value.fallback_reason==='CATEGORY_CREDIT_REQUIRES_TABLE'?'Créditos identificados aparecem com sinal na tabela.':
       value.fallback_reason?'A composição assinada está disponível na tabela.':
@@ -81,6 +76,9 @@ export function renderView(data,{esc,state}){
         money(node.amount),node.denominator_amount==null?'—':money(node.denominator_amount),percent(node.ratio),number(node.count)]),
       'Dados do diagrama')}</details></div>`;
   };
+  const highlights=(title,note,items)=>items.length?`<section class="sk-highlights" aria-label="${e(title)}">
+    <header>${icon('bars')}<div><h3>${e(title)}</h3><small>${e(note)}</small></div></header>
+    <ul>${items.map(([label,amount,glyph])=>`<li>${icon(glyph)}<div><span>${e(label)}</span><strong>${e(amount)}</strong></div></li>`).join('')}</ul></section>`:'';
   const cards = keys => entries(keys.map(key=>[name(key),value(key)]));
   const qc = box('Qualidade financeira',entries([[name('coverage'),name(coverage.state)],
     ['Ocorrências no período',number(quality.count)],['Vínculos obsoletos',number(quality.stale_link_count)],
@@ -96,11 +94,14 @@ export function renderView(data,{esc,state}){
     const share = data.graph?.nodes.find(node=>node.id==='adjusted_outgoing')?.ratio;
     const kpis=adjusted?metrics([...cashKeys.map((key,i)=>[name(key),value(key),['income','consumption','saving'][i],
       ['money','cart','bars'][i]]),['Participação das saídas nas entradas',percent(share),'income','leaf']]):econ();
-    const highlights=data.hierarchy?.nodes.filter(node=>node.column===1).slice(0,5);
+    const focus=adjusted?data.graph.nodes.filter(item=>item.denominator==='adjusted_outgoing'&&item.count>0):
+      (data.hierarchy?.nodes.filter(item=>item.column===1)??[]);
+    const summary=focus.filter(item=>item.ratio!=null).slice(0,5).map(item=>[item.label,percent(item.ratio),nodeIcon(item)]);
     return `${kpis}${graph(data.graph)}<div class="sk-panels">
       ${box(adjusted?'Visão de caixa':'Visão econômica',cards(adjusted?cashKeys:econKeys),'income','money')}
       ${box(adjusted?'Estrutura das saídas':'Fluxo ajustado',cards(adjusted?['net_consumption','gross_contributions','adjustment_outgoing','pending_outgoing']:cashKeys),'consumption','switch')}
-      ${qc}</div>${highlights?.length?box('Categorias em destaque',entries(highlights.map(item=>[item.label,percent(item.ratio)]))):''}`;
+      ${qc}</div>${highlights(adjusted?'Saídas em destaque':'Categorias em destaque',
+        adjusted?'Participação nas saídas ajustadas':'Participação no consumo líquido',summary)}`;
   }
   if(mode==='categories'){
     const selected=selector||data.hierarchy.nodes.find(n=>n.id===data.hierarchy.selected);
@@ -115,19 +116,23 @@ export function renderView(data,{esc,state}){
   if(mode==='details'){
     const details=data.details;
     const group=data.hierarchy.nodes.find(n=>n.id===state.child), crumb=[state.group?name(state.group):'Todos os fatos',selector?.label,group?.label].filter(Boolean);
-    const rows=details.items.map(row=>[...detailRow(row,(raw,code)=>currencyValue(raw,code||currency)),
-      {markup:`<details><summary>Rastrear</summary><dl><dt>Fato</dt><dd>${e(row.id.slice(0,12))}</dd>
+    const stacked=(main,...lines)=>({markup:`<strong class="sk-cell-main">${e(main)}</strong>${lines.map(line=>`<small>${e(line)}</small>`).join('')}`});
+    const rows=details.items.map(row=>{
+      const [date,competence,due,description,institution,account,nature,category,subcategory,classification,purpose,reconciliation,amount,code]=
+        detailRow(row,(raw,currencyCode)=>currencyValue(raw,currencyCode||currency));
+      return [stacked(date,'Competência '+competence,'Vencimento '+due),stacked(description,nature),stacked(institution,account),
+        stacked(category,subcategory),stacked(classification,purpose),reconciliation,stacked(amount,code),
+        {markup:`<details><summary>Rastrear</summary><dl><dt>Fato</dt><dd>${e(row.id.slice(0,12))}</dd>
         <dt>Fonte</dt><dd>${e(row.sources?.[0]?.[0]||'Indisponível')}</dd><dt>Regra</dt><dd>${e(name(row.rule||row.reason))}</dd>
         <dt>Disposição</dt><dd>${e(name(row.disposition))}</dd></dl>
-        ${row.sources?.[0]?.[0]==='OF_TRANSACTION'?'<a href="#open-finance?view=flow">Abrir Movimentações</a>':''}</details>`}]);
+        ${row.sources?.[0]?.[0]==='OF_TRANSACTION'?'<a href="#open-finance?view=flow">Abrir Movimentações</a>':''}</details>`}];
+    });
     return `<nav class="sk-breadcrumb" aria-label="Hierarquia do fluxo"><button type="button" class="sk-inline" data-sk-previous>Voltar ao fluxo</button> ${crumb.map(e).join(' › ')}</nav>
       ${metrics([['Total da seleção',money(details.selection_total)],['Subtotal da página',money(details.page_total),'consumption'],
         [state.reason?'Ocorrências filtradas':'Fatos filtrados',number(details.total),'income','bars'],['Intervalo de competências',details.competence_range?period(details.competence_range):'Indisponível','income','switch']])}
-      ${selector?`<div class="sk-context" aria-label="Composição selecionada">${[
-        [name('effective_income'),value('effective_income')],[name('net_consumption'),value('net_consumption')],
-        [selector.label,money(selector.amount)],...(group?[[group.label,money(group.amount)]]:[])
-      ].map(([label,amount])=>`<div><span>${e(label)}</span><strong>${e(amount)}</strong></div>`).join('')}</div>`:''}
-      ${rows.length?table([...detailColumns,'Auditoria'],rows,'Lançamentos'):'<p class="sk-notice">Nenhum lançamento corresponde a esta seleção.</p>'}
+      ${selector?`<section class="sk-context" aria-label="Composição do consumo no período">
+        <h3>Composição do consumo no período</h3>${graph(data.hierarchy,'context')}</section>`:''}
+      ${rows.length?`<div class="sk-ledger">${table(['Datas','Descrição','Instituição e conta','Categoria','Classificação','Conciliação','Valor','Auditoria'],rows,'Lançamentos')}</div>`:'<p class="sk-notice">Nenhum lançamento corresponde a esta seleção.</p>'}
       <div class="sk-pagination"><button type="button" class="sk-inline" data-sk-page="${details.page-1}" ${details.page<=1?'disabled':''}>Anterior</button>
       <span>Página ${number(details.page)}</span><button type="button" class="sk-inline" data-sk-page="${details.page+1}" ${details.has_more?'':'disabled'}>Próxima</button></div>
       <div class="sk-panels">${box('Seleção',entries([['Total',money(details.selection_total)],['Subtotal da página',money(details.page_total)]]))}
@@ -141,11 +146,14 @@ export function renderView(data,{esc,state}){
     const baselines=econKeys.map(key=>[name(key),key==='saving_rate'?percent(before.totals[key]?.value):money(before.totals[key]),
       value(key),delta[key]]);
     const ranking=(items)=>entries(items.slice(0,5).map(row=>[row.label,money(row.absolute)]));
-    return `${econ(delta)}<p class="sk-notice">Escala monetária comum. Cobertura A ${e(name(before.coverage.state))} · B ${e(name(coverage.state))}.</p>
+    const changesBand=[...comparison.increases.slice(0,2),...comparison.decreases.slice(0,2)]
+      .map(item=>[item.label,money(item.absolute),nodeIcon({id:item.id,label:item.label})]);
+    return `${econ(delta)}<p class="sk-scale-note">Escala monetária comum · A ${e(name(before.coverage.state))} · B ${e(name(coverage.state))}</p>
       <div class="sk-compare"><section><h3>A · ${e(period(before.period))}</h3>${graph(before.graph,'first',scale)}</section>
       <section><h3>B · ${e(period(data.period))}</h3>${graph(data.graph,'main',scale)}</section></div>
       <div class="sk-panels">${box('Síntese comparativa',table(['Indicador','Período A','Período B','Variação'],baselines,'Síntese'))}
-      ${box('Variações por categoria',`<h4>Maiores aumentos</h4>${ranking(comparison.increases)}<h4>Maiores reduções</h4>${ranking(comparison.decreases)}`,'consumption','switch')}${qc}</div>`;
+      ${box('Variações por categoria',`<h4>Maiores aumentos</h4>${ranking(comparison.increases)}<h4>Maiores reduções</h4>${ranking(comparison.decreases)}`,'consumption','switch')}${qc}</div>
+      ${highlights('Variações em destaque','Diferença monetária de B em relação a A',changesBand)}`;
   }
   const reasons=Object.entries(quality.by_reason).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
   const ceiling=Math.max(1,...reasons.map(([,value])=>value));
