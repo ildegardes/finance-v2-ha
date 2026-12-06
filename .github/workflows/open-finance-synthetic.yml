@@ -5,6 +5,11 @@ on:
   push:
     branches: [master, codex/open-finance-visual]
   workflow_dispatch:
+    inputs:
+      arm64_benchmark_baseline:
+        description: 'Full baseline commit SHA for native ARM64 performance comparison'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -198,4 +203,38 @@ jobs:
         with:
           name: regression-python-${{ matrix.arch }}
           path: regression-python.txt
+          if-no-files-found: error
+      - name: Benchmark packaged ARM64 against an explicit baseline
+        if: github.event_name == 'workflow_dispatch' && matrix.arch == 'arm64' && inputs.arm64_benchmark_baseline != ''
+        env:
+          BASELINE_COMMIT: ${{ inputs.arm64_benchmark_baseline }}
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          baseline="$(mktemp -d)"
+          git archive "$BASELINE_COMMIT" finance-v17 | tar -x -C "$baseline"
+          docker build --platform linux/arm64 -t finance-v17-benchmark-baseline "$baseline/finance-v17"
+          (
+            for pair in 'classification 2000' 'reconciliation 20' 'reconciliation 2000'; do
+              read -r kind size <<< "$pair"
+              for image in finance-v17-synthetic finance-v17-benchmark-baseline; do
+                if [[ "$kind" == classification ]]; then
+                  args=(benchmark_open_finance_bulk.py bulk --records "$size" --samples 5)
+                else
+                  args=(benchmark_finance_phase35.py reconciliation --count "$size" --samples 5)
+                fi
+                printf 'IMAGE %s %s %s\n' "$image" "$kind" "$size"
+                docker run --rm --platform linux/arm64 --network none --read-only --tmpfs /tmp:rw,nosuid,size=256m \
+                  --mount "type=bind,source=$PWD/tests,target=/work/tests,readonly" \
+                  -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/opt/finance-v2/src:/work/tests \
+                  --entrypoint python "$image" "/work/tests/${args[0]}" "${args[@]:1}"
+              done
+            done
+          ) 2>&1 | tee benchmark-arm64-native.txt
+      - name: Preserve packaged ARM64 benchmark
+        if: always() && github.event_name == 'workflow_dispatch' && matrix.arch == 'arm64' && inputs.arm64_benchmark_baseline != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-arm64-native
+          path: benchmark-arm64-native.txt
           if-no-files-found: error
