@@ -23,7 +23,7 @@ O catálogo passa de 97 para 103 ferramentas. Permanecem os contratos `FINANCE-M
 ## Aprovação e rastreabilidade
 
 1. Obtenha a prévia autenticada, confirme que o escopo inclui os itens pretendidos e percorra as páginas. Para estornos, leia `financial_findings`, `adjusted_delta` e o estado de confirmação. Para classificação, confira impacto, exclusões e precedência manual.
-2. Confirme a solicitação revisada com os valores devolvidos pela prévia, o consentimento exigido e uma chave idempotente exclusiva do cliente. Use a revisão atual em operações por item. Após erro de transporte, consulte o resultado ou repita o mesmo pedido com a mesma chave. Faça nova prévia se os dados, o prazo ou o pedido mudarem.
+2. Confirme a solicitação revisada com os valores devolvidos pela prévia, o consentimento exigido e a chave idempotente nas operações que a aceitam. O patch de categoria usa repetição do mesmo comprovante assinado. Use a revisão atual em operações por item. Após erro de transporte, consulte o resultado ou repita o mesmo pedido com a mesma chave. Faça nova prévia se os dados, o prazo ou o pedido mudarem.
 3. Para uma correção posterior, obtenha prévia específica de reversão. Use a reversão de lote de classificação/conciliação conforme o evento original. O lote de taxonomia aceita `reverse_event` e arquiva novas entradas quando ainda estão sem referências. Entradas preexistentes reutilizadas permanecem intactas.
 4. Para aprovar regras prospectivas de modo legítimo pelo Finance, use o fluxo autenticado da Central de Classificação, confira sobreposição, prioridade, simulação de registros e divergências de autorização. Um erro ou bloqueio de cliente exige verificar o resultado antes de repetir. As regras prospectivas preservam o histórico confirmado.
 

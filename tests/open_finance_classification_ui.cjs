@@ -257,6 +257,26 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     await dialog.getByRole('button',{name:'Confirmar alteração'}).click();
     await dialog.getByText(/Evento .* registrado/).waitFor();
     await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
+    await center.getByRole('button',{name:'Cadastrar taxonomia em lote'}).click();
+    await dialog.getByLabel('Solicitação no formato JSON').fill(JSON.stringify({
+      categories:[{key:'phase36-fixture',name:'Categoria de lote sintética'}],
+      subcategories:[{parent_key:'phase36-fixture',name:'Subcategoria de lote sintética'}],
+    }));
+    await dialog.getByRole('button',{name:'Simular alterações'}).click();
+    await dialog.getByText('2 itens na prévia').waitFor();
+    await dialog.getByRole('checkbox',{name:'Confirmo as alterações da prévia.'}).check();
+    await dialog.getByRole('button',{name:'Confirmar alterações'}).click();
+    await dialog.getByText(/Evento .* registrado/).waitFor();
+    await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
+    await center.getByRole('button',{name:'Corrigir somente categorias'}).click();
+    await dialog.getByLabel('Solicitação no formato JSON').waitFor();
+    await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
+    await center.getByRole('button',{name:'Revisar finalidades'}).click();
+    await dialog.locator('[data-purpose]').getByText(/\d+ registros/).waitFor();
+    await dialog.getByLabel('Situação').selectOption('PROVISIONAL');
+    await dialog.getByRole('button',{name:'Consultar'}).click();
+    await dialog.locator('[data-purpose]').getByText('0 registros',{exact:true}).waitFor();
+    await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
     await flow.locator('[name=participation]').selectOption('');
     await flow.locator('[name=direction]').selectOption('all');
     await flow.getByRole('button',{name:'Aplicar filtros'}).click();

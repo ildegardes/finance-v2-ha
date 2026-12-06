@@ -75,6 +75,35 @@ class ReversalIntegrityTests(unittest.TestCase):
         self.tool('confirm_bulk_reconciliation',self._confirmed(body,staged,'phase36-attested-statement'))
         self.assertEqual(Decimal(self.fixture.totals()['breakdown']['reconciled_bill_payments']),Decimal('556.80'))
 
+    def test_partial_refunds_reject_overallocation_and_reverse_only_selected_credit(self):
+        bill = self.fixture.bill('allocation-bill','92.45')
+        original = self.fixture.transaction('allocation-original','92.45','EXPENSE',
+                                            account='account-CREDIT',bill=bill[-1])
+        proposals = []
+        for index,amount in enumerate(('63.55','28.90','0.01')):
+            source = self.fixture.transaction(f'allocation-credit-{index}',amount,None,'CREDIT',
+                                              account='account-CREDIT',bill=bill[-1])
+            proposals.append({'kind':'REVERSAL','left':source,'right':original,'amount':amount,'currency':'BRL',
+                              'evidence':'Synthetic statement evidence'})
+        request = {'proposals':proposals[:1]}
+        preview = self.tool('preview_bulk_reconciliation',request)
+        self.tool('confirm_bulk_reconciliation',self._confirmed(request,preview,'phase36-first-refund'))
+        self.assertEqual(Decimal(self.fixture.totals()['net_consumption']),Decimal('28.90'))
+        over = self.tool('preview_bulk_reconciliation',{'proposals':proposals[1:]})
+        self.assertFalse(over['confirmable'])
+        self.assertTrue(any(item['reason']=='ALLOCATION_EXCEEDS_SOURCE' for item in over['items']))
+        request = {'proposals':proposals[1:2]}
+        valid = self.tool('preview_bulk_reconciliation',request)
+        saved = self.tool('confirm_bulk_reconciliation',self._confirmed(request,valid,'phase36-second-refund'))
+        self.assertEqual(Decimal(self.fixture.totals()['net_consumption']),Decimal(0))
+        chosen, = self.tool('get_bulk_reconciliation_result',{'id':saved['id']})['items']
+        request = {'ids':[chosen['id']],'reason':'Synthetic correction to the selected refund'}
+        valid = self.tool('preview_bulk_reconciliation_undo',request)
+        self.tool('confirm_bulk_reconciliation_undo',self._confirmed(request,valid,'phase36-selective-undo'))
+        self.assertEqual(Decimal(self.fixture.totals()['net_consumption']),Decimal('28.90'))
+        event, = self.tool('get_bulk_reconciliation_result',{'id':saved['id']})['items']
+        self.assertEqual(event['current_state'],'REVERSED')
+
     def test_nineteen_prospective_rules_are_audited_without_reclassifying_history(self):
         rules = []
         for index in range(19):
