@@ -9,6 +9,7 @@ import test_open_finance_bulk as bulk
 from finance_v2.db import connect
 from finance_v2.domain.catalog import create_card
 from finance_v2.domain.expenses import logical_delete_expense
+from finance_v2.domain.invoices import close_invoice
 from finance_v2.domain.recurrence import change_this_and_future, create_series, materialize
 from finance_v2.mcp_management_open_finance import _portfolio
 
@@ -49,6 +50,78 @@ class ReversalIntegrityTests(unittest.TestCase):
         self.assertTrue(preview['confirmable'],preview)
         self.tool('confirm_bulk_reconciliation',self._confirmed(body,preview,'phase36-later-credit'))
         self.assertEqual(self.fixture.totals()['pending_outgoing'],'0')
+
+    def test_two_paid_allocations_explain_exactly_what_would_return_to_pending(self):
+        body,_ = self.proposal('556.80')
+        bill = ['OF_BILL','bank-test','account-CREDIT','original-bill']
+        for index,value in enumerate(('300','256.80')):
+            bank = self.fixture.transaction(f'synthetic-settlement-{index}',value,'CARD_PAYMENT',day='2026-10-02')
+            self.fixture.link('BILL_PAYMENT',bank,bill,value)
+        body['scope'] = {'start':'2026-10-20','end':'2026-10-31'}
+        staged = self.tool('preview_bulk_reconciliation',body)
+        self.assertFalse(staged['confirmable'])
+        self.assertEqual(staged['financial_finding_count'],2)
+        self.assertEqual(sum(Decimal(row['payment_returning_to_pending']) for row in staged['financial_findings']),
+                         Decimal('464.39'))
+
+    def test_verified_statement_components_preserve_payment_even_with_unknown_credit(self):
+        body,_ = self.proposal('556.80',prior_payment=True)
+        bill = ['OF_BILL','bank-test','account-CREDIT','original-bill']
+        self.fixture.link('BILL_BASIS',bill,components={'previous_balance':'0','refinanced_principal':'0',
+                                                       'new_charges':'0','credits':'556.80'})
+        staged = self.tool('preview_bulk_reconciliation',body)
+        self.assertTrue(staged['confirmable'])
+        self.assertEqual(Decimal(staged['adjusted_delta']['BRL']['pending_outgoing']),Decimal(0))
+        self.tool('confirm_bulk_reconciliation',self._confirmed(body,staged,'phase36-attested-statement'))
+        self.assertEqual(Decimal(self.fixture.totals()['breakdown']['reconciled_bill_payments']),Decimal('556.80'))
+
+    def test_nineteen_prospective_rules_are_audited_without_reclassifying_history(self):
+        rules = []
+        for index in range(19):
+            rule = self.case.customize(f'Regra sintética {index:02}', 'Serviços', 'EXPENSE')
+            rule['conditions'].update(direction='outgoing', match='exact')
+            rules.append({'revision':0,'rule':rule})
+        request = {'rules':rules}
+        preview = self.tool('preview_bulk_classification_rules',request)
+        self.assertTrue(preview['confirmable'],preview)
+        proof = self._confirmed(request,{**preview,'financial_digest':None},'phase36-19-rules')
+        proof.pop('financial_digest',None)
+        result = self.tool('confirm_bulk_classification_rules',proof)
+        self.assertEqual(result['count'],19)
+        self.assertTrue(self.tool('confirm_bulk_classification_rules',proof)['replayed'])
+        undo = {'id':result['id']}
+        reverse = self.tool('preview_bulk_classification_rules_undo',undo)
+        proof = self._confirmed(undo,{**reverse,'financial_digest':None},'phase36-19-rules-undo')
+        proof.pop('financial_digest',None)
+        self.tool('confirm_bulk_classification_rules_undo',proof)
+        self.assertEqual(self.case.sql('SELECT count(*) FROM of_classification_events'),[(0,)])
+
+    def test_manual_card_candidate_search_uses_the_purchase_day_and_projects_at_maturity(self):
+        clock = self.fixture.app.clock
+        with closing(connect(self.case.db)) as db:
+            db.execute("INSERT INTO categories VALUES(901,'Assinaturas','assinaturas',1)")
+            card = create_card(db,'Cartão sintético','MANUAL',None,date(2026,1,1),15,25)
+            series,_ = create_series(db,start_date=date(2026,10,1),description='Assinatura de teste',category_id=901,
+                frequency='MONTHLY',base_day=1,amount_cents=2245,payment_method='CREDIT_CARD',account_id=None,
+                card_id=card,due_rule='INVOICE',due_offset_days=None,due_day=None,tags=(),actor='fixture',
+                correlation_id='synthetic-invoice',clock=clock,materialize_through=date(2026,10,25))
+            expense = db.execute('SELECT id,invoice_id FROM expenses WHERE recurring_series_id=?',(series,)).fetchone()
+            close_invoice(db,expense['invoice_id'],'fixture','fixture-close',clock)
+        bill = self.fixture.bill('subscription-card-bill','22.45',due='2026-10-25')
+        source = self.fixture.transaction('subscription-charge','22.45','EXPENSE',day='2026-10-01',
+                                          account='account-CREDIT',bill=bill[-1])
+        status,candidates = self.fixture.call('reconciliation/candidates',{'source':source})
+        self.assertEqual(status,200,candidates)
+        target, = candidates['items']
+        self.assertEqual((target['distance_days'],target['purchase_date'],target['appropriation_date']),
+                         (0,'2026-10-01','2026-10-25'))
+        before = self.fixture.totals()
+        saved = self.fixture.link('MANUAL_IMPORT',source,target['reference'],'22.45')
+        self.assertEqual(self.fixture.totals()['net_consumption'],'22.45')
+        status,_ = self.fixture.call('reconciliation/reverse',{'id':saved['id'],'revision':1,
+                                      'reason':'Synthetic test reversal','confirmed':True})
+        self.assertEqual(status,200)
+        self.assertEqual(self.fixture.totals(),before)
 
     def test_external_card_fallback_progressively_replaced_by_linked_detail(self):
         left = self.fixture.transaction('external-payment','1000','CARD_PAYMENT',participation='INCLUDE')
