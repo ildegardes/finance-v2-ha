@@ -202,6 +202,11 @@ def current_view(snapshot, prepared, filters, mode, options):
     return output, consumption
 
 
+def competence_range(dates):
+    dates = [value for value in dates if value]
+    return {'start': min(dates), 'end': max(dates)} if dates else None
+
+
 def detail_view(snapshot, facts, issues, filters, options):
     selection, child, reason = (options.get(name) for name in ('selection', 'child', 'reason'))
     matching_references = {s.ref for s, code, _ in issues if code == reason and filters.matches(s, unknown=True)
@@ -217,6 +222,7 @@ def detail_view(snapshot, facts, issues, filters, options):
                  'currency': s.currency, 'institution': s.institution, 'reason': reason, 'sources': [list(s.ref)]}
                 for index, s in enumerate(page)]
         return {'items': rows, 'total': len(matches), 'selection_total': None, 'page_total': None,
+                'competence_range': competence_range(item.date for item in matches),
                 'page': filters.page, 'page_size': filters.page_size, 'has_more': start + len(page) < len(matches)}
     state, reconciliation = options.get('classification'), options.get('reconciliation', 'all')
     search = options.get('search', '').casefold()
@@ -247,9 +253,11 @@ def detail_view(snapshot, facts, issues, filters, options):
         row.update(description=source.description, account_label=('•••' + account[-4:]) if account else None,
                    classification_state=source.classification.get('state'),
                    classification_origin=source.classification.get('origin'),
+                   classification_review=source.classification.get('review'),
                    purpose=source.classification.get('purpose_resolution'))
         rows.append(row)
     return {'items': rows, 'total': len(matching), 'page': filters.page, 'page_size': filters.page_size,
+            'competence_range': competence_range(fact.source.date for fact in matching),
             'has_more': start + len(page) < len(matching),
             'selection_total': decimal_text(sum((fact.amount for fact in matching), ZERO)),
             'page_total': decimal_text(sum((fact.amount for fact in page), ZERO))}

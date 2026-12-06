@@ -10,6 +10,8 @@ export const views = {
   quality:['Qualidade Financeira','Cobertura, classificação e conciliação dos fatos financeiros'],
 };
 export const labels = {
+  salary:'Salários',other_income:'Outras receitas',proceeds:'Proventos',consumption:'Consumo líquido',
+  withdrawals:'Resgates',capital_returns:'Restituições de capital',
   effective_income:'Receitas efetivas',net_consumption:'Consumo líquido',saving_capacity:'Capacidade de poupança',
   saving_rate:'Taxa de poupança',adjusted_incoming:'Entradas ajustadas',adjusted_outgoing:'Saídas ajustadas',
   available_result:'Resultado disponível',contributions:'Aportes brutos',gross_contributions:'Aportes brutos',
@@ -40,6 +42,7 @@ export function detailRow(row,value){
     if(key==='amount')return value(row.amount,row.currency);
     if(key.endsWith('_date'))return dateBR(row[key]);
     if(key==='purpose'&&typeof row[key]==='object')return name(row[key]?.state);
+    if(key==='classification_state'&&row.classification_review==='CONFIRMED')return 'Classificação confirmada';
     return name(row[key]);
   });
 }
@@ -119,7 +122,7 @@ export function renderView(data,{esc,state}){
         ${row.sources?.[0]?.[0]==='OF_TRANSACTION'?'<a href="#open-finance?view=flow">Abrir Movimentações</a>':''}</details>`}]);
     return `<nav class="sk-breadcrumb" aria-label="Hierarquia do fluxo"><button type="button" class="sk-inline" data-sk-previous>Voltar ao fluxo</button> ${crumb.map(e).join(' › ')}</nav>
       ${metrics([['Total da seleção',money(details.selection_total)],['Subtotal da página',money(details.page_total),'consumption'],
-        [state.reason?'Ocorrências filtradas':'Fatos filtrados',number(details.total),'income','bars'],['Intervalo de competências',period(data.period),'income','switch']])}
+        [state.reason?'Ocorrências filtradas':'Fatos filtrados',number(details.total),'income','bars'],['Intervalo de competências',details.competence_range?period(details.competence_range):'Indisponível','income','switch']])}
       ${selector?`<div class="sk-context" aria-label="Composição selecionada">${[
         [name('effective_income'),value('effective_income')],[name('net_consumption'),value('net_consumption')],
         [selector.label,money(selector.amount)],...(group?[[group.label,money(group.amount)]]:[])

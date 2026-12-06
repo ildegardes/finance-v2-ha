@@ -13,7 +13,13 @@ const cases=[
 ];
 
 async function ready(page,title){
-  await page.getByRole('heading',{name:title,exact:true}).waitFor();
+  try{
+    await page.getByRole('heading',{name:title,exact:true}).waitFor();
+  }catch(error){
+    throw new Error(`${error.message}
+URL ${new URL(page.url()).hash}
+Status ${await page.locator('body').innerText()}`);
+  }
   await page.locator('[data-sk-result][aria-busy=false]').waitFor();
   assert.equal(await page.locator('[data-sk-result] [role=alert]').count(),0,await page.locator('[data-sk-result]').innerText());
 }
@@ -35,6 +41,7 @@ async function ready(page,title){
     await page.locator('input[name=token]').fill(token);
     await page.getByRole('button',{name:'Entrar'}).click();
     await page.waitForURL(/\/app\/?(#.*)?$/);
+    await page.locator('#competence [data-month="-1"]').waitFor();
     await page.goto(dashboard+scope);
     await ready(page,'Fluxo Econômico');
     assert.ok(await page.locator('.sk-svg [data-from]').count()>0);
@@ -72,6 +79,14 @@ async function ready(page,title){
     const svgPromise=page.waitForEvent('download');
     await page.getByRole('button',{name:'Exportar SVG',exact:true}).click();
     assert.match(fs.readFileSync(await (await svgPromise).path(),'utf8'),/Cobertura|Parcial|comprovada/);
+    await page.getByRole('button',{name:'Comparação entre Períodos',exact:true}).click();
+    await ready(page,'Comparação entre Períodos');
+    await page.locator('.sk-svg[data-chart="first"] [data-node="salary"]').click();
+    await ready(page,'Lançamentos');
+    assert.match(await page.locator('.sk-head p').innerText(),/01\/10\/2026/);
+    await page.getByRole('button',{name:'Voltar ao fluxo'}).click();
+    await ready(page,'Comparação entre Períodos');
+    assert.match(await page.locator('.sk-head p').innerText(),/01\/11\/2026/);
     const widths=evidence?[[1440,900],[1920,1080],[768,1024],[390,844]]:[[390,844]];
     if(evidence)fs.mkdirSync(evidence,{recursive:true});
     for(const [width,height] of widths){

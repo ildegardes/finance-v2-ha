@@ -7,7 +7,7 @@ const route='#open-finance?view=sankey';
 const endpoint='/open-finance/sankey';
 const publicKeys=['mode','start','end','a_start','a_end','currency','selection','child','expanded','page','group'];
 const documentKeys=['search','classification','reconciliation','order','reason','disposition','expected_snapshot','account_id',
-  'card_id','connection_id','institution','category_id','subcategory_id','history','from'];
+  'card_id','connection_id','institution','category_id','subcategory_id','history','from','return_start','return_end'];
 const selectorOptions={month:'Mês',quarter:'Trimestre',year:'Ano',previous:'Mês anterior',
   previous_year:'Mesmo mês do ano anterior',custom:'Personalizado'};
 
@@ -66,12 +66,13 @@ export async function mountSankey({api,view,esc,navigation,today}){
     }).join('');
   const requests=createQueryGeneration(navigation);
   let data=null, exporting=false;
-  let activeSnapshot=null;
+  let activeSnapshot=null, pendingFocus=null;
   const cache=new Map();
   const exportRequest=new AbortController();
   navigation.onDispose(()=>exportRequest.abort());
 
-  function update(next,{replace=false,focus=false}={}){
+  function update(next,{replace=false,focus=false,nodeFocus=null}={}){
+    pendingFocus=nodeFocus;
     const params=new URLSearchParams(),local={};
     state={...state,...next};
     for(const key of publicKeys)if(state[key]!==undefined&&state[key]!=='')params.set(key,state[key]);
@@ -120,7 +121,7 @@ export async function mountSankey({api,view,esc,navigation,today}){
   function params(extra={}){
     const values=new URLSearchParams(), current={...state,...extra};
     for(const [key,value] of Object.entries(current)){
-      if(!value||key==='from'||key.startsWith('a_')&&current.mode!=='comparison')continue;
+      if(!value||key==='from'||key.startsWith('return_')||key.startsWith('a_')&&current.mode!=='comparison')continue;
       values.set(key,value);
     }
     if(current.mode==='details')values.set('page_size','25');
@@ -163,6 +164,10 @@ export async function mountSankey({api,view,esc,navigation,today}){
     target.innerHTML=(data.count===0&&data.mode!=='comparison'?'<p class="sk-notice" role="status">Sem fatos financeiros no recorte.</p>':'')
       +renderView(data,{esc,state});
     bindGraph(target,selectNode);
+    if(pendingFocus){
+      [...target.querySelectorAll('[data-node]')].find(node=>node.dataset.node===pendingFocus)?.focus();
+      pendingFocus=null;
+    }
     const footer=host.querySelector('[data-sk-export]');
     footer.hidden=false;
     for(const key of ['svg','png'])footer.querySelector('[data-sk-'+key+']').hidden=!target.querySelector('.sk-svg');
@@ -171,18 +176,19 @@ export async function mountSankey({api,view,esc,navigation,today}){
   function selectNode(id,chart){
     const bundle=chart==='first'?data.comparison?.first:data;
     if(!bundle)return;
-    const scope=chart==='first'?{start:bundle.period.start,end:bundle.period.end}:{};
+    const scope=chart==='first'?{start:bundle.period.start,end:bundle.period.end,
+      return_start:state.start,return_end:state.end}:{};
     const nodes=[...(bundle.graph?.nodes||[]),...(bundle.hierarchy?.nodes||[])];
     const node=nodes.find(item=>item.id===id&&item.selection);
     if(id==='others'){update({...scope,mode:'categories',expanded:state.expanded==='1'?'':'1',expected_snapshot:''},{focus:true});return}
     if(!node)return;
     if(state.mode==='categories'&&node.column===1){
-      update({selection:node.id,child:'',group:'',page:'',expected_snapshot:''});
+      update({selection:node.id,child:'',group:'',page:'',expected_snapshot:''},{nodeFocus:node.id});
     }else if(state.mode==='economic'&&id==='consumption'){
       update({mode:'categories',page:'',selection:'',child:'',group:'',expected_snapshot:data.snapshot,from:'economic'},{focus:true});
     }else{
       update({...scope,mode:'details',page:'1',selection:'',child:'',group:'',...node.selection,
-        disposition:'included',reason:'',expected_snapshot:data.snapshot,from:state.mode},{focus:true});
+        disposition:'included',reason:'',expected_snapshot:data.snapshot,from:state.mode==='details'?state.from:state.mode},{focus:true});
     }
   }
 
@@ -305,7 +311,9 @@ export async function mountSankey({api,view,esc,navigation,today}){
     }
     if('skExpand' in item){update({expanded:state.expanded==='1'?'':'1'});return}
     if('skPrevious' in item){
-      update({mode:state.from&&state.from!=='details'?state.from:'economic',reason:'',child:'',group:'',
+      const previous=state.from&&state.from!=='details'?state.from:'economic';
+      const restored=previous==='comparison'&&state.return_start?{start:state.return_start,end:state.return_end}:{};
+      update({...restored,mode:previous,reason:'',child:'',group:'',return_start:'',return_end:'',
         page:'',expected_snapshot:'',disposition:''},{focus:true});return;
     }
     for(const format of ['csv','svg','png'])if(button.hasAttribute('data-sk-'+format))exportClick(format);
