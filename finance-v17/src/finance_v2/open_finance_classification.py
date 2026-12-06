@@ -234,10 +234,14 @@ def rule_definition(raw):
     if not isinstance(conditions, dict) or not {'connection_id','match','description'} <= conditions.keys() or conditions.keys()-CONDITION_FIELDS:
         invalid('CLASSIFICATION_SCOPE_REQUIRED')
     aliases = conditions.get('aliases')
-    if 'aliases' in conditions and (not isinstance(aliases,list) or not 1<=len(aliases)<=10
-        or conditions['match']!='exact' or not {'account_id','direction','product','currency'}<=conditions.keys()
-        or conditions['direction']=='unknown'):
-        invalid()
+    if 'aliases' in conditions:
+        if conditions['match']!='exact':
+            invalid('CLASSIFICATION_ALIAS_EXACT_REQUIRED')
+        if not all(isinstance(conditions.get(field),str) and conditions[field].strip()
+                   for field in ('account_id','direction','product','currency')) or conditions['direction']=='unknown':
+            invalid('CLASSIFICATION_ALIAS_CONTEXT_REQUIRED')
+        if not isinstance(aliases,list) or not 1<=len(aliases)<=10:
+            invalid('CLASSIFICATION_ALIAS_LIMIT')
     conditions = {key:string(value, 600 if key=='description' else 256)
                   for key,value in conditions.items() if key!='aliases'}
     if any(conditions[key] not in ('entrada','saida','aplicacao','resgate') for key in conditions.keys() & {'optional_prefix'}):
@@ -264,8 +268,10 @@ def rule_definition(raw):
     if aliases:
         labels = [string(value,120).strip() for value in aliases]
         texts = {normalize(value) for value in labels}
-        if '' in texts or len(texts)!=len(labels) or normalize(conditions['description']) in texts:
-            invalid()
+        if '' in texts:
+            invalid('CLASSIFICATION_ALIAS_DESCRIPTION_REQUIRED')
+        if len(texts)!=len(labels) or normalize(conditions['description']) in texts:
+            invalid('CLASSIFICATION_ALIAS_DUPLICATE')
         conditions['aliases'] = labels
     return {'name':string(raw['name'],120).strip(), 'description':string(raw['description'],400,optional=True),
             'priority':priority,'enabled':enabled,'prospective':raw.get('prospective',True),'conditions':conditions,'result':result_definition(raw['result'])}

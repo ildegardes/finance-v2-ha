@@ -159,6 +159,7 @@ jobs:
           docker run --rm --network none --entrypoint python \
             --mount type=bind,source="$PWD/tests",target=/work/tests,readonly \
             --mount type=bind,source="$PWD/docs",target=/work/docs,readonly \
+            --mount type=bind,source="$PWD/tools",target=/work/tools,readonly \
             -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/opt/finance-v2/src:/work/tests \
             finance-v17-synthetic -c "import finance_v2, unittest; assert finance_v2.__file__.startswith('/opt/finance-v2/src/'); unittest.main(module=None, argv=['unittest', 'test_finance_phase36_integrity', 'test_finance_phase35_batch', 'test_open_finance_bulk', 'test_open_finance_operational', 'test_open_finance_prospective', 'test_mcp_management', 'test_open_finance_adjusted'])"
       - name: Verify packaged concurrent collection and SQLite admission
@@ -179,6 +180,7 @@ jobs:
             --mount "type=bind,source=$PWD/finance-v17/config.yaml,target=/metadata/config.yaml,readonly" \
             --mount "type=bind,source=$PWD/tests,target=/work/tests,readonly" \
             --mount "type=bind,source=$PWD/docs,target=/work/docs,readonly" \
+            --mount "type=bind,source=$PWD/tools,target=/work/tools,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/schema10/finance-v17/src,target=/baseline,readonly" \
             -e FINANCE_SCHEMA10_BASELINE_SRC=/baseline -e VALIDATION_FIXTURE_ROOT=/tmp/finance-validation \
             -e PYTHONPATH=/opt/finance-v2/src:/work/tests finance-v17-synthetic -s <<'SHELL' 2>&1 | tee regression-python.txt

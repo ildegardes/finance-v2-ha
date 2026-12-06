@@ -1,8 +1,12 @@
 """Reproduce operational accounting discrepancies with synthetic ledgers."""
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from contextlib import closing
 from datetime import date
 from decimal import Decimal
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 
 import test_finance_phase35_batch as phase35
 import test_open_finance_bulk as bulk
@@ -169,6 +173,72 @@ class ReversalIntegrityTests(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertEqual(self.fixture.totals(),before)
 
+    def test_external_statement_reports_each_missing_prerequisite_on_mcp_and_rest(self):
+        left = self.fixture.transaction('external-incomplete','914.37','CARD_PAYMENT',participation='INCLUDE')
+        evidence = {'kind':'BILL_PAYMENT','left':left,'currency':'BRL','amount':'914.37',
+                    'external_card':{'label':'Cartão teste','due_date':'2026-10-20'},
+                    'evidence':'Synthetic statement and separate payment date'}
+        variants = [
+            (evidence, 'EXTERNAL_CARD_OWNER_ATTESTATION_REQUIRED'),
+            ({**evidence,'owner_attested':True}, 'EXTERNAL_CARD_STATEMENT_REFERENCE_REQUIRED'),
+            ({**evidence,'owner_attested':True,'right':['EXTERNAL_STATEMENT','test','cycle-2026-10-21']},
+             'EXTERNAL_CARD_STATEMENT_CYCLE_MISMATCH'),
+            ({**evidence,'owner_attested':True,'right':['EXTERNAL_STATEMENT','test','cycle-2026-10-20'],
+              'external_card':{**evidence['external_card'],'date_basis':'ESTIMATED'}},
+             'EXTERNAL_CARD_DUE_DATE_UNVERIFIED'),
+        ]
+        for item,reason in variants:
+            with self.subTest(reason=reason):
+                request = {'proposals':[item]}
+                preview = self.tool('preview_bulk_reconciliation',request)
+                status,direct = self.fixture.call('reconciliation/bulk/preview',request)
+                self.assertEqual(status,200,direct)
+                self.assertEqual(direct['items'],preview['items'])
+                self.assertEqual(preview['items'][0]['reason'],reason)
+                self.assertFalse(preview['confirmable'])
+                self.assertNotIn('confirmation_token',preview)
+        self.assertEqual(self.case.sql('SELECT count(*) FROM finance_projection_link_events'),[(0,)])
+
+    def test_authorized_partial_refund_in_later_bill_remains_previewable(self):
+        request,_ = self.proposal('85.29',prior_payment=True,separate_bill=True)
+        preview = self.tool('preview_bulk_reconciliation',request)
+        self.assertTrue(preview['confirmable'],preview)
+        self.assertEqual(preview['amounts']['BRL'],'85.29')
+        self.assertFalse(preview.get('financial_findings'))
+        self.assertEqual(self.case.sql('SELECT count(*) FROM finance_projection_link_events'),[(1,)])
+
+    def test_external_statements_batch_is_idempotent_and_reverses_without_duplicate_spend(self):
+        proposals = []
+        for i,amount in enumerate(('914.37','395.00')):
+            payment = self.fixture.transaction(f'external-bank-{i}',amount,'CARD_PAYMENT',participation='INCLUDE')
+            proposals.append({'kind':'BILL_PAYMENT','left':payment,
+                              'right':['EXTERNAL_STATEMENT',f'card-test-{i}','cycle-2026-10-20'],
+                              'amount':amount,'currency':'BRL','owner_attested':True,
+                              'external_card':{'label':'Cartão teste','due_date':'2026-10-20','date_basis':'STATEMENT'},
+                              'evidence':'Synthetic source statement'})
+        self.assertTrue(self.tool('preview_bulk_reconciliation',{'proposals':proposals[:1]})['confirmable'])
+        request = {'proposals':proposals}
+        preview = self.tool('preview_bulk_reconciliation',request)
+        self.assertTrue(preview['confirmable'],preview)
+        self.assertEqual(Decimal(preview['adjusted_delta']['BRL']['adjusted_outgoing']),Decimal(0))
+        self.assertEqual(Decimal(preview['adjusted_delta']['BRL']['available_result']),Decimal(0))
+        self.assertEqual(preview['adjusted_delta']['BRL']['net_consumption'],'1309.37')
+        proof = self._confirmed(request,preview,'phase36-statement-replay')
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: self.tool('confirm_bulk_reconciliation',proof),range(2)))
+        self.assertEqual({row['replayed'] for row in results},{False,True})
+        self.assertEqual({row['id'] for row in results},{results[0]['id']})
+        self.assertEqual(self.case.sql('SELECT count(*) FROM finance_projection_link_events'),[(2,)])
+        current = self.fixture.totals()
+        self.assertEqual(current['net_consumption'],'1309.37')
+        self.assertEqual(current['adjusted_outgoing'],'1309.37')
+        self.assertEqual(current['pending_outgoing'],'0')
+        events = self.tool('get_bulk_reconciliation_result',{'id':results[0]['id']})['items']
+        undo = {'ids':[event['id'] for event in events],'reason':'Synthetic reversal'}
+        staged = self.tool('preview_bulk_reconciliation_undo',undo)
+        self.tool('confirm_bulk_reconciliation_undo',self._confirmed(undo,staged,'phase36-statement-reverse'))
+        self.assertEqual(self.fixture.totals()['pending_outgoing'],'1309.37')
+
     def test_external_card_fallback_progressively_replaced_by_linked_detail(self):
         left = self.fixture.transaction('external-payment','1000','CARD_PAYMENT',participation='INCLUDE')
         bill = ['OF_BILL','bank-test','account-CREDIT','external-bill']
@@ -219,6 +289,45 @@ class ReversalIntegrityTests(unittest.TestCase):
         preview = self.tool('preview_bulk_reconciliation',request)
         self.tool('confirm_bulk_reconciliation',self._confirmed(request,preview,'phase36-multiple-refunds'))
         self.assertEqual(Decimal(self.fixture.totals()['net_consumption']),Decimal(0))
+
+    def test_independent_financial_audit_paginates_rest_and_mcp_with_same_snapshot(self):
+        path = Path(__file__).resolve().parents[1]/'tools'/'finance_v17_projection_audit.py'
+        spec = spec_from_file_location('finance_projection_audit',path)
+        audit = module_from_spec(spec)
+        spec.loader.exec_module(audit)
+        self.fixture.transaction('bank-paginated-in','200.22','INCOME','CREDIT',day='2026-10-04')
+        self.fixture.transaction('bank-paginated-out','34.12','EXPENSE',day='2026-10-05')
+        for index in range(26):
+            self.fixture.transaction(f'bank-paginated-out-{index}','15.25','EXPENSE',day='2026-10-06')
+        self.fixture.transaction('outside-snapshot','11.00','EXPENSE',day='2026-09-02')
+        body,_ = self.proposal('10',separate_bill=True)
+        planned = self.tool('preview_bulk_reconciliation',body)
+        self.tool('confirm_bulk_reconciliation',self._confirmed(body,planned,'phase36-audit-credit'))
+
+        def rest(args):
+            query = {key:str(int(value)) if isinstance(value,bool) else str(value) for key,value in args.items()}
+            status,result = self.fixture.call('adjusted',query=query)
+            self.assertEqual(status,200,result)
+            return result
+
+        def mcp(args):
+            return self.tool('get_adjusted_projection',args)
+
+        scope = {'start':'2026-10-01','end':'2026-10-31'}
+        result = audit.audit(rest,mcp,scope,25)
+        self.assertTrue(result['passed'],result)
+        self.assertGreater(result['pages_per_api'],1)
+        self.assertFalse(result['differences'])
+
+        def corrupt(args):
+            data = mcp(args)
+            if args.get('page')==2:
+                original = mcp({**args,'page':1})['items'][0]
+                data['items'][0]['id'] = original['id']
+            return data
+
+        with self.assertRaisesRegex(audit.AuditError,'repetido'):
+            audit.audit(rest,corrupt,scope,25)
 
     def test_canonical_snapshot_invariants_match_for_web_and_mcp(self):
         self.fixture.transaction('payroll','10000','SALARY','CREDIT')
@@ -305,6 +414,31 @@ class ReversalIntegrityTests(unittest.TestCase):
         staged = self.tool('preview_classification_undo',undo)
         self.manager.confirm('confirm_classification_undo',undo,staged,idempotency_key='phase36-category-undo')
         self.assertEqual(self.fixture.totals(),totals)
+
+    def test_thirteen_existing_classifications_patch_preserves_2587_and_ledger(self):
+        self.fixture.official_expense(999)
+        self.case.write("""INSERT INTO of_finance_subcategories(category_id,name,normalized_name)
+                           VALUES(900,'Clínica sintética','clinica sintetica')""")
+        child, = self.case.sql('SELECT id FROM of_finance_subcategories')[0]
+        base = Decimal(self.fixture.totals()['net_consumption'])
+        patches = []
+        for index in range(13):
+            ref = self.fixture.transaction(f'old-clinic-{index}','199','EXPENSE',note='Synthetic evidence')
+            event, = self.case.sql('SELECT id FROM of_classification_events WHERE transaction_id=?',(ref[-1],))[0]
+            patches.append({'identity':dict(zip(('connection_id','account_id','transaction_id'),ref[1:])),
+                            'event':event,'category_id':900,'subcategory_id':child})
+        request = {'patches':patches}
+        before = self.fixture.totals()
+        preview = self.tool('preview_category_patch',request)
+        self.assertEqual(preview['eligible'],13)
+        self.assertEqual(preview['adjusted']['before']['currencies'],preview['adjusted']['after']['currencies'])
+        proof = self._confirmed(request,preview)
+        proof.pop('idempotency_key')
+        result = self.tool('confirm_category_patch',proof)
+        audit = self.tool('get_bulk_classification_result',{'id':result['id'],'limit':25})['items']
+        self.assertEqual(len(audit),13)
+        self.assertEqual(Decimal(before['net_consumption'])-base,Decimal('2587'))
+        self.assertEqual(self.fixture.totals(),before)
 
     def test_snaptrade_projection_keeps_the_activity_identity_distinct_from_instrument(self):
         data = _portfolio({'items':[{'activity_id':'deposit-a','account_id':'broker-synthetic','instrument_id':'security-b',
@@ -416,3 +550,37 @@ class LargeAuditTests(unittest.TestCase):
         chosen = [row for row in items if row['description']=='Loja A variante']
         self.assertEqual({row['direction']:row['reason'] for row in chosen},
                          {'outgoing':'HISTORICAL_RULE','incoming':'NO_EVIDENCE'})
+
+    def test_149_legacy_generic_decisions_are_visible_across_pages(self):
+        self.seed([(f'legacy-{index}','Loja sintética já classificada','POSTED','DEBIT') for index in range(149)])
+        tool = self.management.tool
+        groups = tool('get_bulk_classification_groups',{'limit':50})['items']
+        group, = [item for item in groups if item['description']=='Loja sintética já classificada']
+        request = {'groups':[{'id':group['id'],'decision':{'category':'Despesas diversas não identificadas',
+                    'nature':'EXPENSE','participation':'INCLUDE'}}]}
+        preview = tool('preview_bulk_classification',request)
+        self.assertEqual(preview['eligible'],149)
+        self.management.confirm('confirm_bulk_classification',{'request':request},preview)
+        seen = 0
+        for offset in (0,50,100):
+            page = tool('list_classification_purpose_review',{'resolution':'LEGACY_GENERIC','offset':offset,'limit':50})
+            self.assertEqual(page['total'],149)
+            seen += len(page['items'])
+        self.assertEqual(seen,149)
+
+    def test_alias_preflight_reports_context_and_match_mode(self):
+        rule = self.case.customize('Clínica teste','Serviços','EXPENSE')
+        rule['conditions'].update(direction='outgoing',aliases=['P1CLINICATESTE'])
+        tool = self.management.tool
+        incomplete = deepcopy(rule)
+        del incomplete['conditions']['account_id']
+        staged = tool('preview_bulk_classification_rules',{'rules':[{'revision':0,'rule':incomplete}]})
+        self.assertEqual(staged['items'][0]['reason'],'CLASSIFICATION_ALIAS_CONTEXT_REQUIRED')
+        for mode in ('prefix','literal_prefix'):
+            wrong_mode = deepcopy(rule)
+            wrong_mode['conditions']['match'] = mode
+            staged = tool('preview_bulk_classification_rules',{'rules':[{'revision':0,'rule':wrong_mode}]})
+            self.assertEqual(staged['items'][0]['reason'],'CLASSIFICATION_ALIAS_EXACT_REQUIRED')
+            self.assertFalse(staged['confirmable'])
+        staged = tool('preview_bulk_classification_rules',{'rules':[{'revision':0,'rule':rule}]})
+        self.assertTrue(staged['confirmable'],staged)

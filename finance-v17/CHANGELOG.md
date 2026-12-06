@@ -1,3 +1,10 @@
+## 0.1.52-open-finance.1 — Correções da homologação da Fase 3.6
+
+- O fallback de cartão externo informa o pré-requisito ausente na própria prévia e rejeita datas marcadas como estimadas.
+- Regras com aliases informam requisitos de conta, produto, moeda, direção e correspondência exata.
+- Auditoria independente dos fatos paginados REST/MCP e diagnóstico de leitura para o add-on regular.
+- Schema 22, 103 ferramentas MCP e atualização manual no Supervisor.
+
 ## 0.1.51-open-finance.1 — estabilização operacional
 
 - Prévia de estorno identifica pagamentos que voltariam às pendências e exige revisão da composição da fatura.

@@ -59,6 +59,28 @@ def definition(body):
         invalid()
     left = reference(body['left'])
     result = {'kind':kind,'left':list(left),'currency':body['currency'],'evidence':string(body['evidence'],500).strip()}
+    if 'external_card' in body:
+        external = body['external_card']
+        if (kind!='BILL_PAYMENT' or 'card_credit' in body or 'components' in body
+            or left[0]!='OF_TRANSACTION' or not isinstance(external,dict)
+            or external.keys()-{'label','due_date','date_basis'}):
+            invalid('EXTERNAL_CARD_PARAMETERS_INVALID')
+        if body.get('owner_attested') is not True:
+            invalid('EXTERNAL_CARD_OWNER_ATTESTATION_REQUIRED')
+        if 'right' not in body:
+            invalid('EXTERNAL_CARD_STATEMENT_REFERENCE_REQUIRED')
+        if 'amount' not in body:
+            invalid('EXTERNAL_CARD_PAYMENT_AMOUNT_REQUIRED')
+        if external.get('date_basis','STATEMENT')!='STATEMENT':
+            invalid('EXTERNAL_CARD_DUE_DATE_UNVERIFIED')
+        day = civil(external.get('due_date'))
+        if day is None or day!=external.get('due_date'):
+            invalid('EXTERNAL_CARD_DUE_DATE_REQUIRED')
+        try:
+            label = string(external.get('label'),80).strip()
+        except SyncError:
+            invalid('EXTERNAL_CARD_LABEL_REQUIRED')
+        result['external_card'] = {'label':label,'due_date':day}
     if kind=='CROSS_CURRENCY_TRANSFER':
         if (not all(key in body for key in fx_fields) or body['owner_attested'] is not True
             or not currency_code(body['destination_currency']) or body['destination_currency']==body['currency']):
@@ -90,16 +112,6 @@ def definition(body):
         invalid()
     if kind!='CROSS_CURRENCY_TRANSFER' and ('identified_fees' in body or 'identified_taxes' in body):
         invalid()
-    if 'external_card' in body:
-        external = body['external_card']
-        fields(external,('label','due_date'))
-        if kind!='BILL_PAYMENT' or result.get('owner_attested') is not True or 'card_credit' in body:
-            invalid()
-        label = string(external['label'],80).strip()
-        day = external['due_date']
-        if not label or not isinstance(day,str) or civil(day)!=day:
-            invalid()
-        result['external_card'] = {'label':label,'due_date':day}
     if 'card_credit' in body:
         credit = reference(body['card_credit'])
         if kind!='BILL_PAYMENT' or credit[0]!='OF_TRANSACTION' or not result.get('owner_attested'):
@@ -114,7 +126,15 @@ def definition(body):
     else:
         if 'components' in body or 'right' not in body or 'amount' not in body:
             invalid()
-        right = reference(body['right'])
+        external = result.get('external_card')
+        try:
+            right = reference(body['right'])
+        except SyncError:
+            if external:
+                invalid('EXTERNAL_CARD_STATEMENT_REFERENCE_INVALID')
+            raise
+        if external and (right[0] not in ('OF_BILL','EXTERNAL_STATEMENT') or not all(ref.strip() for ref in right[1:])):
+            invalid('EXTERNAL_CARD_STATEMENT_REFERENCE_INVALID')
         if left==right or left[0]!='OF_TRANSACTION':
             invalid()
         if (kind=='MANUAL_IMPORT' and right[0] not in OFFICIAL
@@ -123,11 +143,10 @@ def definition(body):
             or kind=='CROSS_CURRENCY_TRANSFER' and right[0]!='ST_ACTIVITY'
             or kind=='BILL_PAYMENT' and right[0] not in ('OF_BILL','LOCAL_INVOICE','EXTERNAL_STATEMENT')):
             invalid()
-        external = result.get('external_card')
-        if right[0]=='EXTERNAL_STATEMENT' and (not external or right[2]!='cycle-'+external['due_date']):
-            invalid()
-        if external and right[0] not in ('OF_BILL','EXTERNAL_STATEMENT'):
-            invalid()
+        if right[0]=='EXTERNAL_STATEMENT' and not external:
+            invalid('EXTERNAL_CARD_PARAMETERS_REQUIRED')
+        if right[0]=='EXTERNAL_STATEMENT' and right[2]!='cycle-'+external['due_date']:
+            invalid('EXTERNAL_CARD_STATEMENT_CYCLE_MISMATCH')
         if kind=='OWN_TRANSFER' and right<left:
             left,right = right,left
         result.update(left=list(left),right=list(right),amount=amount_text(body['amount']))

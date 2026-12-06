@@ -34,12 +34,20 @@ def _filters(raw):
                                'end':[raw.get('end','9999-12-31')]})
 
 
-def _prospective(snapshot, canonical, ids, token):
+def _prospective(snapshot, proposals, ids, token):
     from .open_finance_operational_reconciliation import PAYROLL
     books,links,_ = accepted_links(snapshot)
     used_credits = {tuple(link['card_credit']) for link in links if 'card_credit' in link}
     plan,items = [],[]
-    for index,proposal in enumerate(canonical):
+    for index,raw in enumerate(proposals):
+        try:
+            proposal = definition(raw)
+        except SyncError as error:
+            if not error.code.startswith('EXTERNAL_CARD_'):
+                raise
+            items.append({'position':index,'state':'REJECTED' if index in ids else 'EXCLUDED',
+                          'reason':error.code if index in ids else 'NOT_SELECTED'})
+            continue
         item = {**proposal}
         refs = [tuple(item[field]) for field in ('left','right') if field in item]
         item['binding_hash'] = {ref[1]:snapshot.bindings.get(ref[1]) for ref in refs if ref[0].startswith('OF_')}
@@ -146,8 +154,7 @@ def _plan(snapshot, request, undo, *, financial=True):
         if (not isinstance(selection,list) or not 1<=len(selection)<=len(wanted)
             or any(type(i) is not int or not 0<=i<len(wanted) for i in selection) or len(set(selection))!=len(selection)):
             invalid()
-        canonical = [definition(item) for item in wanted]
-        plan,items = _prospective(snapshot,canonical,set(selection),token)
+        plan,items = _prospective(snapshot,wanted,set(selection),token)
         after_links = [*snapshot.links,*({'link_id':f'preview-{index}','kind':item['kind'],
                        'revision':1,'definition':item} for index,item in plan)]
     counts = Counter(row['state'] for row in items)

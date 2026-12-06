@@ -16,10 +16,10 @@ SCOPE = obj({"start":DATE,"end":DATE})
 CHARGE = obj({'amount':DECIMAL,'currency':CURRENCY},('amount','currency'))
 BATCH_PROPOSAL = obj({**PROPOSAL['properties'],'kind':choices(*sorted(LINK_KINDS)),
                       'destination_amount':DECIMAL,'destination_currency':CURRENCY,
-                      'owner_attested':choices(True),'intermediary':string(120),
+                      'owner_attested':{'type':'boolean'},'intermediary':string(120),
                       'card_credit':PROPOSAL['properties']['left'],'identified_fees':CHARGE,
-                      'identified_taxes':CHARGE,'external_card':obj({'label':string(80),'due_date':DATE},
-                                                                     ('label','due_date'))},PROPOSAL['required'])
+                      'identified_taxes':CHARGE,'external_card':obj({'label':string(80),'due_date':DATE,
+                          'date_basis':choices('STATEMENT','ESTIMATED')})},PROPOSAL['required'])
 PREVIEW = obj({"proposals":array(BATCH_PROPOSAL,domain.LIMIT,1),"selection":array(INDEX,domain.LIMIT,1),
                "scope":SCOPE,"detail_offset":INDEX},("proposals",))
 UNDO = obj({"ids":array(HEX_ID,domain.LIMIT,1),"reason":string(500),"scope":SCOPE,"detail_offset":INDEX},("ids","reason"))
