@@ -149,7 +149,13 @@ def definition(body):
             invalid('EXTERNAL_CARD_STATEMENT_CYCLE_MISMATCH')
         if kind=='OWN_TRANSFER' and right<left:
             left,right = right,left
-        result.update(left=list(left),right=list(right),amount=amount_text(body['amount']))
+        try:
+            amount = amount_text(body['amount'])
+        except SyncError:
+            if external:
+                invalid('EXTERNAL_CARD_PAYMENT_AMOUNT_INVALID')
+            raise
+        result.update(left=list(left),right=list(right),amount=amount)
     return result
 
 

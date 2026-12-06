@@ -140,11 +140,14 @@ def audit(rest, mcp, scope, page_size):
             raise AuditError(f'Divergência REST/MCP em {mismatch} identidades de fatos.')
         differences,grouped = verify(rows,cards,scope)
         invariants = [entry['diagnostics']['invariants']['balanced'] for entry in sets]
+        stale = [entry['quality']['stale_link_count'] for entry in sets]
+        if stale[0]!=stale[1]:
+            raise AuditError('Contagem de vínculos obsoletos diverge entre REST e MCP.')
         return {
             'contract':CONTRACT,'snapshot':cards['snapshot'],'facts':len(rows),'pages_per_api':pages,
-            'coverage':cards['coverage']['state'],'stale_links':cards['quality']['stale_link_count'],
+            'coverage':cards['coverage']['state'],'stale_links':stale[0],
             'grouped_amounts':grouped,'differences':differences,'server_balanced':invariants,
-            'passed':not differences and all(invariants),
+            'passed':not differences and all(invariants) and stale[0]==0,
         }
 
 

@@ -43,10 +43,15 @@ def _prospective(snapshot, proposals, ids, token):
         try:
             proposal = definition(raw)
         except SyncError as error:
-            if not error.code.startswith('EXTERNAL_CARD_'):
-                raise
+            reason = error.code
+            if not reason.startswith('EXTERNAL_CARD_'):
+                if not isinstance(raw,dict) or 'external_card' not in raw or reason not in (
+                    'PROJECTION_INVALID','CLASSIFICATION_INVALID'
+                ):
+                    raise
+                reason = 'EXTERNAL_CARD_PARAMETERS_INVALID'
             items.append({'position':index,'state':'REJECTED' if index in ids else 'EXCLUDED',
-                          'reason':error.code if index in ids else 'NOT_SELECTED'})
+                          'reason':reason if index in ids else 'NOT_SELECTED'})
             continue
         item = {**proposal}
         refs = [tuple(item[field]) for field in ('left','right') if field in item]

@@ -186,6 +186,8 @@ class ReversalIntegrityTests(unittest.TestCase):
             ({**evidence,'owner_attested':True,'right':['EXTERNAL_STATEMENT','test','cycle-2026-10-20'],
               'external_card':{**evidence['external_card'],'date_basis':'ESTIMATED'}},
              'EXTERNAL_CARD_DUE_DATE_UNVERIFIED'),
+            ({**evidence,'owner_attested':True,'right':['EXTERNAL_STATEMENT','test','cycle-2026-10-20'],'amount':'0'},
+             'EXTERNAL_CARD_PAYMENT_AMOUNT_INVALID'),
         ]
         for item,reason in variants:
             with self.subTest(reason=reason):
@@ -574,6 +576,9 @@ class LargeAuditTests(unittest.TestCase):
         tool = self.management.tool
         incomplete = deepcopy(rule)
         del incomplete['conditions']['account_id']
+        error = tool('save_classification_rule',{'revision':0,'rule':incomplete,
+                     'idempotency_key':'phase36-alias-context'},status=422)
+        self.assertEqual(error,'CLASSIFICATION_ALIAS_CONTEXT_REQUIRED')
         staged = tool('preview_bulk_classification_rules',{'rules':[{'revision':0,'rule':incomplete}]})
         self.assertEqual(staged['items'][0]['reason'],'CLASSIFICATION_ALIAS_CONTEXT_REQUIRED')
         for mode in ('prefix','literal_prefix'):
