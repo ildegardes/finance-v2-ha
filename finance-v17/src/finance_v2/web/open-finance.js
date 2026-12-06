@@ -17,8 +17,8 @@ export {mountAnalyticsOverview};
 export function createOpenFinance({api,view,heading,esc,navigation=null,state={},today=null}) {
   let selectedTab=state.selectedTab||'overview';
   return async function openFinance(initial=null) {
-    if(initial==='adjusted'||initial==='diagnostics')selectedTab=initial;
-    heading('Open Finance','Dados bancários importados — não são despesas ou receitas oficiais.');
+    if(initial==='adjusted'||initial==='diagnostics'||initial==='flow')selectedTab=initial;
+    heading('Open Finance','Dados bancários importados — não são despesas ou receitas oficiais.', '<a class="button secondary" href="#open-finance?view=sankey">Análises de fluxo</a>');
     const host=document.createElement('section');host.className='of-screen';view.append(host);
     host.innerHTML='<p role="status">Carregando conexões bancárias…</p>';
     let catalog;

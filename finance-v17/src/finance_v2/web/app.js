@@ -4,11 +4,16 @@ import {icon} from './icons.js';
 import {money,installPrivacy,privacyMode} from './privacy.js';
 import {createOpenFinance} from './open-finance.js';
 import {mountAdjusted} from './open-finance-adjusted.js';
+import {mountSankey} from './finance-sankey.js';
 import {showFinancialInstitutions} from './financial-institutions.js';
 import {completion} from './completion.js';
 import {errorText,humanAudit,financialAmount} from './presentation.js';
 let context,pendingSuccess=false;const view=document.querySelector('#view'),status=document.querySelector('#status');
-const navigation=createNavigation(),openFinanceState={};
+const navigation=createNavigation(()=>{
+ const hash=location.hash;
+ const [section,search]=hash.split('?');
+ return section==='#open-finance'&&new URLSearchParams(search).get('view')==='sankey'?'#open-finance?view=sankey':hash;
+}),openFinanceState={};
 window.addEventListener('unhandledrejection',event=>{if(isNavigationCancelled(event.reason))event.preventDefault()});
 installPrivacy();
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -93,6 +98,7 @@ const completed=completion({api,view,heading,navigation:scope,money,flowMoney,es
 const openFinance=createOpenFinance({api,view,heading,esc,navigation:scope,state:openFinanceState,today:()=>context.system_date});
 return async function dispatch(r){
  const requested=new URLSearchParams(location.hash.split('?')[1]||'').get('view');
+ if(r==='open-finance'&&requested==='sankey'){await mountSankey({api,view,esc,navigation:scope,today:context.system_date});return}
  if(r==='dashboard'&&requested==='adjusted'){
    heading('Painel · Financeira ajustada','', '<a class="button secondary" href="#dashboard">Voltar ao painel</a> <a class="button secondary" href="#open-finance?view=diagnostics">Diagnóstico Open Finance</a>');
    const catalog=await api('/open-finance/catalogs');

@@ -123,20 +123,48 @@ def categories(facts, currency, consumption, options):
     reason = None
     if any(item[3] < ZERO for item in raw) or any(item['amount'].startswith('-') for item in branches):
         reason = 'CATEGORY_CREDIT_REQUIRES_TABLE'
+    elif len(nodes) > 70:
+        reason = 'TOO_MANY_CATEGORIES_FOR_DIAGRAM'
     elif not conserved(nodes, links):
         reason = 'CANONICAL_TOTALS_DO_NOT_CONSERVE'
     return {'nodes': nodes, 'edges': [] if reason else links, 'fallback_reason': reason, 'selected': selected,
             'has_others': bool(others), 'category_count': len(raw)}
 
 
+def expand_consumption(graph, hierarchy):
+    if graph['fallback_reason'] or hierarchy['fallback_reason'] or not graph['edges']:
+        return
+    # Keep the economic view concise while reconciling all represented consumption.
+    groups = [item for item in hierarchy['nodes'] if item['column'] == 1]
+    if not groups or not any(link['target'] == 'consumption' for link in graph['edges']):
+        return
+    terminal = next(item for item in graph['nodes'] if item['id'] == 'consumption')
+    groups = [dict(item, kind='sink', column=3, tone='consumption') for item in groups]
+    visible, remainder = groups[:4], groups[4:]
+    if remainder:
+        amount = sum((Decimal(item['amount']) for item in remainder), ZERO)
+        visible.append(node('others', amount, terminal['currency'], 'sink', 3, label='Demais categorias',
+                            count=sum(item['count'] for item in remainder), tone='consumption',
+                            denominator='net_consumption', base=Decimal(terminal['amount'])))
+    edges = [edge('consumption', item['id'], Decimal(item['amount']), 'category')
+             for item in visible if Decimal(item['amount']) > ZERO]
+    candidate = [dict(item, kind='junction') if item is terminal else item for item in graph['nodes']] + visible
+    if conserved(candidate, graph['edges'] + edges):
+        graph.update(nodes=candidate, edges=graph['edges'] + edges)
+
+
 def current_view(snapshot, prepared, filters, mode, options):
     facts, issues, *_ = prepared
     currency = filters.conditions['currency']
     is_quality = mode == 'quality'
-    source = report(snapshot, replace(filters, diagnostics=is_quality),
+    context = filters
+    if mode == 'details':
+        context = replace(filters, conditions={key: value for key, value in filters.conditions.items()
+                                              if key != 'group'})
+    source = report(snapshot, replace(context, diagnostics=is_quality),
                     include_detail=is_quality, prepared=prepared)
     totals = source['currencies'].get(currency) or Totals().public()
-    scoped = visible_facts(facts, filters, snapshot.today)
+    scoped = visible_facts(facts, context, snapshot.today)
     included = [fact for fact in scoped if fact.disposition == 'included']
     consumption = [fact for fact in included if fact.group == 'consumption']
     tally = Counter(fact.group for fact in included)
@@ -147,10 +175,18 @@ def current_view(snapshot, prepared, filters, mode, options):
               'count': len(scoped), 'quality': {key: source['quality'][key] for key in ('count', 'by_reason', 'stale_link_count')}}
     if mode in ('economic', 'comparison', 'cash'):
         output['graph'] = financial_graph(currency, totals, tally, 'cash' if mode == 'cash' else 'economic')
-    if mode in ('economic', 'categories', 'details'):
-        output['hierarchy'] = categories(consumption, currency, Decimal(totals['net_consumption']), options)
+    if mode in ('economic', 'categories', 'details', 'comparison'):
+        hierarchy = categories(consumption, currency, Decimal(totals['net_consumption']), options)
+        if mode in ('economic', 'comparison'):
+            expand_consumption(output['graph'], hierarchy)
+        if mode != 'comparison':
+            output['hierarchy'] = hierarchy
     if mode == 'details':
-        output['details'] = detail_view(snapshot, scoped, issues, filters, options)
+        output['details'] = detail_view(snapshot, visible_facts(scoped, filters, snapshot.today), issues, filters, options)
+    for key in ('graph', 'hierarchy'):
+        if key in output:
+            for item in output[key]['nodes']:
+                item['coverage_state'] = coverage['state']
     if is_quality:
         diagnostic = source['diagnostics']
         output['quality'].update(invariants=diagnostic['invariants'], bridge=diagnostic['bridge'].get(currency),

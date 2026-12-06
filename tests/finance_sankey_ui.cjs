@@ -1,0 +1,106 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.USERPROFILE||'', '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
+const evidence=process.env.FINANCE_SANKEY_SHOTS;
+const [base,token]=process.argv.slice(2);
+const scope='&start=2026-11-01&end=2026-11-30&a_start=2026-10-01&a_end=2026-10-31&currency=BRL';
+const dashboard=base+'/app/#open-finance?view=sankey';
+const cases=[
+  ['economic','01-fluxo-economico','Fluxo Econômico'],['cash','02-fluxo-caixa','Fluxo de Caixa'],
+  ['categories','03-categorias','Categorias e Subcategorias'],['details','04-lancamentos','Lançamentos'],
+  ['comparison','05-comparacao','Comparação entre Períodos'],['quality','06-qualidade','Qualidade Financeira'],
+];
+
+async function ready(page,title){
+  await page.getByRole('heading',{name:title,exact:true}).waitFor();
+  await page.locator('[data-sk-result][aria-busy=false]').waitFor();
+  assert.equal(await page.locator('[data-sk-result] [role=alert]').count(),0,await page.locator('[data-sk-result]').innerText());
+}
+
+(async()=>{
+  const browser=await chromium.launch({
+    executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    headless:true,
+  });
+  try{
+    const ctx=await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true});
+    const page=await ctx.newPage(), errors=[], writes=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('request',request=>{
+      if(request.url().startsWith(base+'/api/v2/') && request.method()!=='GET')writes.push(request.method());
+    });
+    await page.addInitScript(()=>localStorage.setItem('finance-v17:money-visible','visible'));
+    await page.goto(base+'/app/unlock');
+    await page.locator('input[name=token]').fill(token);
+    await page.getByRole('button',{name:'Entrar'}).click();
+    await page.waitForURL(/\/app\/?(#.*)?$/);
+    await page.goto(dashboard+scope);
+    await ready(page,'Fluxo Econômico');
+    assert.ok(await page.locator('.sk-svg [data-from]').count()>0);
+    await page.locator('.sk-svg [data-node="consumption"]').focus();
+    await page.keyboard.press('Enter');
+    await ready(page,'Categorias e Subcategorias');
+    await page.locator('.sk-svg [role=button]').filter({hasText:'Alimentação'}).click();
+    await ready(page,'Categorias e Subcategorias');
+    assert.match(await page.locator('.sk-panels').innerText(),/Mercado/);
+    await page.getByRole('button',{name:'Ver lançamentos',exact:true}).click();
+    await ready(page,'Lançamentos');
+    assert.match(await page.locator('.sk-breadcrumb').innerText(),/Alimentação/);
+    assert.match(await page.locator('table').last().innerText(),/Sem vínculo/);
+    const csvPromise=page.waitForEvent('download');
+    await page.getByRole('button',{name:'Exportar CSV',exact:true}).click();
+    const csv=await csvPromise;
+    assert.equal(csv.suggestedFilename(),'finance-sankey.csv');
+    assert.match(fs.readFileSync(await csv.path(),'utf8'),/Alimentação/);
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('finance-privacy-request',{detail:'full'})));
+    assert.equal(await page.locator('.sk-svg').count(),0);
+    assert.equal(await page.locator('[data-sk-svg]').isVisible(),false);
+    await page.evaluate(()=>document.dispatchEvent(new CustomEvent('finance-privacy-request',{detail:'visible'})));
+    await page.getByRole('button',{name:'Voltar ao fluxo'}).click();
+    await ready(page,'Categorias e Subcategorias');
+    await page.goBack();
+    await ready(page,'Lançamentos');
+    await page.reload();
+    await ready(page,'Lançamentos');
+    assert.match(await page.locator('.sk-breadcrumb').innerText(),/Alimentação/);
+    await page.getByRole('button',{name:'Fluxo de Caixa',exact:true}).click();
+    await ready(page,'Fluxo de Caixa');
+    const pngPromise=page.waitForEvent('download');
+    await page.getByRole('button',{name:'Exportar PNG',exact:true}).click();
+    assert.equal((await pngPromise).suggestedFilename(),'finance-sankey.png');
+    const svgPromise=page.waitForEvent('download');
+    await page.getByRole('button',{name:'Exportar SVG',exact:true}).click();
+    assert.match(fs.readFileSync(await (await svgPromise).path(),'utf8'),/Cobertura|Parcial|comprovada/);
+    const widths=evidence?[[1440,900],[1920,1080],[768,1024],[390,844]]:[[390,844]];
+    if(evidence)fs.mkdirSync(evidence,{recursive:true});
+    for(const [width,height] of widths){
+      await page.setViewportSize({width,height});
+      for(const [mode,file,title] of cases){
+        await page.goto(dashboard+scope+'&mode='+mode,{waitUntil:'domcontentloaded'});
+        await ready(page,title);
+        if(mode==='categories'||mode==='details'){
+          if(mode==='details'){
+            await page.getByRole('button',{name:'Categorias e Subcategorias',exact:true}).click();
+            await ready(page,'Categorias e Subcategorias');
+          }
+          await page.locator('.sk-svg [role=button]').filter({hasText:'Alimentação'}).click();
+          await ready(page,'Categorias e Subcategorias');
+          if(mode==='details'){
+            await page.getByRole('button',{name:'Ver lançamentos',exact:true}).click();
+            await ready(page,title);
+          }
+        }
+        const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth);
+        assert.equal(overflow,false,`${file} largura ${width}`);
+        if(evidence){
+          await page.evaluate(()=>window.scrollTo(0,0));
+          await page.screenshot({path:path.join(evidence,`${file}-${width}x${height}.png`),animations:'disabled'});
+          await page.screenshot({path:path.join(evidence,`${file}-${width}x${height}-completa.png`),fullPage:true,animations:'disabled'});
+        }
+      }
+    }
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(writes,[]);
+  }finally{await browser.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});

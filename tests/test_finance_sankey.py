@@ -1,7 +1,9 @@
 """Sankey contract exercised through the same synthetic WSGI as the source projection."""
 from decimal import Decimal
 from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
 import json
+from pathlib import Path
 import unittest
 
 from finance_v2.api import Application
@@ -83,3 +85,56 @@ class SankeyTests(unittest.TestCase):
         encoded = json.dumps(sorted(before, key=lambda tool: tool['name']), sort_keys=True).encode()
         self.assertEqual(len(before), 103)
         self.assertEqual(sha256(encoded).hexdigest(), 'c44f2669dee20de0d71cb1ae71c32445686c11ac45ef84d8b07bc0ce3512c7e7')
+
+    def test_negative_consumption_is_a_signed_credit_and_categories_use_table(self):
+        bill = self.fixture.bill('synthetic-credit-bill', '120')
+        self.fixture.transaction('synthetic-credit', '1400', 'REVERSAL', 'CREDIT', account='account-CREDIT',
+                                 bill=bill[-1], category='Habitação')
+        economics = self.read('economic')
+        self.assertEqual(economics['totals']['net_consumption'], '-250')
+        link = next(edge for edge in economics['graph']['edges'] if edge['semantics'] == 'consumption_credit')
+        self.assertEqual(link['amount'], '250')
+        self.assertEqual(link['signed_amount'], '-250')
+        self.assertTrue(conserved(economics['graph']['nodes'], economics['graph']['edges']))
+        categories = self.read('categories')['hierarchy']
+        self.assertEqual(categories['fallback_reason'], 'CATEGORY_CREDIT_REQUIRES_TABLE')
+        self.assertFalse(categories['edges'])
+        self.assertTrue(any(row['amount'].startswith('-') for row in categories['nodes']))
+
+    def test_openapi_adds_read_only_endpoint_and_keeps_existing_resource_schema(self):
+        paths = Application.openapi(None)['paths']
+        operation = paths['/api/v2/open-finance/sankey']['get']
+        self.assertIn('409', operation['responses'])
+        self.assertIn('/api/v2/open-finance/resources', paths)
+        self.assertEqual(set(paths['/api/v2/open-finance/sankey']), {'get'})
+
+
+    def test_official_audit_monthly_annual_and_custom_matches_sankey(self):
+        script = Path(__file__).resolve().parents[1] / 'tools/finance_v17_projection_audit.py'
+        spec = spec_from_file_location('sankey_projection_audit', script)
+        auditor = module_from_spec(spec)
+        spec.loader.exec_module(auditor)
+
+        def rest(query):
+            status, payload = self.fixture.call('adjusted', query={
+                key: ('1' if value else '0') if type(value) is bool else value for key, value in query.items()
+            })
+            self.assertEqual(status, 200, payload)
+            return payload
+
+        def mcp(query):
+            return self.harness.tool('get_adjusted_projection', query, token=management.READONLY)
+
+        for number in range(25):
+            self.fixture.transaction(f'pagination-{number}', '1.23', 'EXPENSE', category='Teste de paginação')
+
+        periods = (('2026-10-01', '2026-10-31'), ('2026-01-01', '2026-12-31'), ('2026-10-04', '2026-11-09'))
+        for start, end in periods:
+            with self.subTest(start=start, end=end):
+                scope = {**self.scope, 'start': start, 'end': end}
+                evidence = auditor.audit(rest, mcp, scope, page_size=25)
+                self.assertTrue(evidence['passed'], evidence)
+                data = self.read('economic', start=start, end=end)
+                self.assertEqual(data['snapshot'], evidence['snapshot'])
+                self.assertEqual(data['count'], evidence['facts'])
+                self.assertEqual(data['totals'], rest({**scope, 'view': 'cards'})['currencies']['BRL'])

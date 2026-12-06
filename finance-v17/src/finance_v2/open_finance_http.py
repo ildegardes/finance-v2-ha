@@ -635,7 +635,7 @@ def openapi_paths():
             statuses += [404,409,415]
         elif op=='sankey':
             from .finance_sankey import OPTIONS
-            from .finance_sankey_graph import CONTRACT
+            from .finance_sankey_graph import CONTRACT as SANKEY_CONTRACT
             from .open_finance_adjusted import PARAMS
             names = OPTIONS | (PARAMS - {'view','snapshot','diagnostics'})
             parameters = [{'name':name,'in':'query','required':name in ('start','end','currency'),
@@ -643,7 +643,7 @@ def openapi_paths():
             spec['description'] = 'Read-only Sankey projection using FINANCE-ADJUSTED/1. Select one original currency.'
             statuses += [409]
             schema = {'type':'object','required':['contract','source_contract','snapshot','currency','period','coverage'],
-                      'properties':{'contract':{'enum':[CONTRACT]},'snapshot':text,'currency':text,
+                      'properties':{'contract':{'enum':[SANKEY_CONTRACT]},'snapshot':text,'currency':text,
                                     'source_contract':{'enum':['FINANCE-ADJUSTED/1']},'period':{'type':'object'},
                                     'coverage':{'type':'object'},'graph':{'type':'object'},'details':{'type':'object'},
                                     'hierarchy':{'type':'object'},'comparison':{'type':'object'},'quality':{'type':'object'}}}
