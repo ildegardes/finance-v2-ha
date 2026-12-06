@@ -37,3 +37,8 @@ O catálogo passa de 97 para 103 ferramentas. Permanecem os contratos `FINANCE-M
 - **Finalidade e materialidade.** A fila de finalidade distingue `PROVISIONAL`, `PROBABLE` e `CONFIRMED`. Registros antigos genéricos podem aparecer como `LEGACY_GENERIC`. Para revisar despesas por materialidade, defina moeda única, direção de saída e limites por movimento, grupo e agregado. Revise explicitamente a atribuição provisória e as exclusões.
 - **Aliases.** Limite de dez aliases explícitos por regra. Use alias conhecido com moeda, direção, produto e conta. Reconfirme a precedência quando houver sobreposição. O modo `prefix` usa fronteira de palavra, enquanto `literal_prefix` permite descrições concatenadas após o prefixo normalizado. Use prefixo específico para evitar correspondências com outros estabelecimentos.
 
+## Endereços de operações existentes
+
+A prévia e a confirmação para a ocorrência individual ficam em `POST /api/v2/recurring-occurrences/{id}/due-date-preview` e `POST /api/v2/recurring-occurrences/{id}/due-date-confirm`. Envie uma opção entre `new_due_date`, `new_purchase_date` ou `reverse_event`. Na correção de compra, inclua `expected_amount_cents` para proteger a conferência do valor. No REST, use o cabeçalho `Idempotency-Key` na confirmação.
+
+A classificação histórica e a conciliação em lote mantêm os endpoints em `/api/v2/open-finance/classification/bulk/` e `/api/v2/open-finance/reconciliation/bulk/`. Para achados de estorno, use `next_detail_offset` até que retorne nulo. A lista de achados pode ocupar mais páginas do que as propostas. O digest da mesma prévia é constante ao mudar o offset.
