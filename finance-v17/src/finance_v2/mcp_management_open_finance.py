@@ -3,6 +3,7 @@ from contextlib import closing
 import re
 
 from .authorization import OPEN_FINANCE_READ
+from .finance_sankey import ORDERS, VIEWS
 from .mcp_management_contract import BOOL, CURRENCY, DIGEST, ID, Tool, choices, obj, query_string, string
 from .mcp_management_manual import PAGE, PERIOD
 from .open_finance_adjusted import GROUPS
@@ -159,6 +160,15 @@ TOOLS = (
           obj({**FILTERS, **PAGE, "view": choices("full", "cards", "facts"), "snapshot": DIGEST,
                "disposition": choices("all", "included", "excluded", "suppressed"), "diagnostics": BOOL},
               ("start", "end")), _adjusted, {"view": "cards"}),
+    _read("get_financial_sankey", "adjusted", "open_finance_sankey",
+          "Read FINANCE-SANKEY/1 in one original currency: conserved graphs, category hierarchy, "
+          "paginated details, period comparison or financial quality. All operations are read-only.",
+          obj({**FILTERS, **PAGE, "currency": CURRENCY, "mode": choices(*VIEWS),
+               "a_start": PERIOD["start"], "a_end": PERIOD["end"], "selection": DIGEST, "child": DIGEST,
+               "expected_snapshot": DIGEST, "expanded": BOOL, "order": choices(*ORDERS), "search": string(160),
+               "classification": string(40), "reconciliation": choices("CONFIRMED","UNLINKED","all"),
+               "reason": string(160), "disposition": choices("all","included","excluded","suppressed")},
+              ("start","end","currency")), lambda payload: payload),
     _read("get_investment_portfolio", "investment", "open_finance_portfolio",
           "Read normalized Pluggy and SnapTrade positions, investments, income or portfolio history.",
           obj({**PERIOD, **PAGE, "provider": choices("PLUGGY", "SNAPTRADE"), "connection_id": CONNECTION,

@@ -101,7 +101,7 @@ OPERATIONS = (
     ('POST','portfolio/activity-rule','portfolio_activity_rule'),
     ('GET','sync-preferences','sync_preferences'), ('POST','sync-preferences','sync_preferences_write'),
     ('GET','catalogs','catalogs'), ('GET','analytics','analytics'),
-    ('GET','adjusted','adjusted'),
+    ('GET','adjusted','adjusted'), ('GET','sankey','sankey'),
     ('GET','reconciliation/links','reconciliation_links'),
     ('POST','reconciliation/candidates','reconciliation_candidates'),
     ('POST','reconciliation/suggestions','reconciliation_suggestions'),
@@ -310,6 +310,13 @@ def _dispatch_raw(app,operation,identity,body,query,request_id):
         with closing(app.db()) as c:
             c.execute('BEGIN')
             return report(c,app.settings,_datetime(service._time()[1])),200
+    if op=='sankey':
+        if body:
+            raise SyncError('INVALID_REQUEST',422)
+        from .finance_sankey import query_sankey
+        from .mcp_management_open_finance import _clean
+        with closing(app.db()) as db:
+            return _clean(query_sankey(db,app.settings,query,str(app.clock.today()))),200
     if op=='adjusted':
         if body:
             raise SyncError('INVALID_REQUEST',422)
@@ -626,6 +633,20 @@ def openapi_paths():
                 parameters=[{'name':'before','in':'query','required':False,'schema':integer}]
             schema={'type':'object'}
             statuses += [404,409,415]
+        elif op=='sankey':
+            from .finance_sankey import OPTIONS
+            from .finance_sankey_graph import CONTRACT
+            from .open_finance_adjusted import PARAMS
+            names = OPTIONS | (PARAMS - {'view','snapshot','diagnostics'})
+            parameters = [{'name':name,'in':'query','required':name in ('start','end','currency'),
+                           'schema':text} for name in sorted(names)]
+            spec['description'] = 'Read-only Sankey projection using FINANCE-ADJUSTED/1. Select one original currency.'
+            statuses += [409]
+            schema = {'type':'object','required':['contract','source_contract','snapshot','currency','period','coverage'],
+                      'properties':{'contract':{'enum':[CONTRACT]},'snapshot':text,'currency':text,
+                                    'source_contract':{'enum':['FINANCE-ADJUSTED/1']},'period':{'type':'object'},
+                                    'coverage':{'type':'object'},'graph':{'type':'object'},'details':{'type':'object'},
+                                    'hierarchy':{'type':'object'},'comparison':{'type':'object'},'quality':{'type':'object'}}}
         elif op=='adjusted':
             from .open_finance_adjusted import PARAMS
             parameters=[{'name':name,'in':'query','required':name in ('start','end'),'schema':text}
