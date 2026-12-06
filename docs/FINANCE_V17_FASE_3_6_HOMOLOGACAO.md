@@ -10,7 +10,7 @@
 | Revisão da aplicação | `9bf0a9cece82116c747d54318601484870ae0cff` |
 | Revisão qualificada em CI | `fe4e64736803a2a17014f9e741cbaeafc7ca86c8` |
 | Schema | 22 nas duas versões |
-| Canal regular | Alteração depende de autorização e dos gates de liberação. |
+| Canal regular | Publicação regular autorizada pelo titular. A instalação permanece manual. |
 
 A carga sintética usa SQLite e serviços descartáveis. Os testes de pacote Linux usam contêiner sem rede. Os cenários locais de restauração usam volumes descartáveis, sem portas publicadas, sem rede e sem integrações reais. Nenhuma leitura ou gravação operacional está incluída nesta qualificação.
 
@@ -30,7 +30,7 @@ A carga sintética usa SQLite e serviços descartáveis. Os testes de pacote Lin
 
 ## Restrições operacionais
 
-A decisão sobre publicação e atualização permanece com o titular. Os relatórios reais e os backups contêm material privado. Preserve as evidências operacionais fora do repositório. Para iniciar a Fase 4, use também a [matriz de preparação](FINANCE_V17_FASE_4_READINESS.md).
+A instalação e a homologação operacional são realizadas em janela controlada pelo titular. Os relatórios reais e os backups contêm material privado. Preserve as evidências operacionais fora do repositório. Para iniciar a Fase 4, use também a [matriz de preparação](FINANCE_V17_FASE_4_READINESS.md).
 
 ## Evidência de backup, atualização e rollback
 
@@ -43,7 +43,7 @@ AMD64 nativo em Docker e ARM64 emulado passaram com a sequência `22 → 22 → 
 | Linux AMD64 | `sha256:b15102de4f9051505978e9d1956d66bf9c6d5ac040494148f7381906ee78ace9` |
 | Linux ARM64 | `sha256:6e409b068be96f2999a4b8a45bceab53c17187e52c12bd4b768005fce8d283b9` |
 
-Os builds também foram exercitados em runners Linux das duas arquiteturas. As imagens locais são evidência da qualificação. Promoção, tag e distribuição dependem do estado dos gates.
+Os builds também foram exercitados em runners Linux das duas arquiteturas. As imagens locais são evidência da qualificação. A publicação regular reutiliza os arquivos já qualificados.
 
 ## Cobertura da regressão
 
@@ -65,8 +65,8 @@ Em Linux AMD64 nativo, o pacote registrou 485 PASS, 0 FAIL e 0 SKIP entre os tes
 | 1 · Diagnóstico | GO | Referência verificada, matriz de requisitos, reprodução sintética e causas identificadas. |
 | 2 · Integridade | GO em ambiente isolado | A prévia bloqueia divergência sem evidência, mantém os vínculos válidos, identifica os 52 vínculos da fixture paginada e preserva a paridade REST/MCP. O contrato de exclusão mantém o marcador auditável `DELETED` da migration 005. |
 | 3 · Regressão e segurança | GO em ambiente isolado | Regressões, autorização, isolamento, replay, atomicidade e reversão validados. |
-| 4 · Candidata | GO para artefatos locais | Builds e rollback aprovados. A comparação ARM64 nativa da revisão final resolveu o critério de desempenho da qualificação. As pendências de cobertura P1/P2 estão na matriz. |
-| 5 · Homologação operacional | Pendente de autorização | Instalação no Supervisor e validação no Raspberry Pi físico. |
+| 4 · Candidata | GO para distribuição dos artefatos qualificados | Builds e rollback aprovados. A comparação ARM64 nativa da revisão final resolveu o critério de desempenho da qualificação. As pendências de cobertura P1/P2 estão na matriz. |
+| 5 · Homologação operacional | Pendente | Instalação no Supervisor e validação no Raspberry Pi físico. |
 | 6 · Fase 4 | NO-GO | Depende da aprovação operacional e da confirmação de integridade sobre os recortes reais. |
 
-A versão pode seguir como candidata local para uma janela de homologação autorizada. A publicação definitiva permanece condicionada ao resultado dessa janela e à autorização do titular. Use os arquivos `tar.gz` e `SHA256SUMS` da candidata para validar o pacote local. O canal regular do Supervisor continua servindo a versão pública de referência.
+A publicação foi autorizada para o canal regular. O Supervisor usa o índice AMD64/ARM64 do GHCR e reserva a instalação ao titular. Use os arquivos `tar.gz` e `SHA256SUMS` para verificar os mesmos artefatos de origem. Consulte o [procedimento de atualização e rollback](FINANCE_V17_FASE_3_6_ATUALIZACAO_ROLLBACK.md). O Gate 5 permanece pendente dos testes físicos.

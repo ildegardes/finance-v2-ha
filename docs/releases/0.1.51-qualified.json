@@ -1,0 +1,20 @@
+{
+  "version": "0.1.51-open-finance.1",
+  "candidate_commit": "1ea45b93ff810f4d6c0fa7e5c3865c256f2f3e9a",
+  "application_commit": "9bf0a9cece82116c747d54318601484870ae0cff",
+  "qualification_commit": "fe4e64736803a2a17014f9e741cbaeafc7ca86c8",
+  "qualification_ci": "https://github.com/ildegardes/finance-v2-ha/actions/runs/47695425423",
+  "previous_registry_digest": "sha256:b47d3921f6b1c64f726e5e4ff9a23056c40e71b9949a1381115956d37029a5b7",
+  "images": {
+    "amd64": {
+      "file": "finance-v17-0.1.51-open-finance.1-linux-amd64.tar.gz",
+      "sha256": "452b0b1c6e4d18be7041db32904ad47b6961a1aa259c012e24c556477078c65a",
+      "config": "sha256:b15102de4f9051505978e9d1956d66bf9c6d5ac040494148f7381906ee78ace9"
+    },
+    "arm64": {
+      "file": "finance-v17-0.1.51-open-finance.1-linux-arm64.tar.gz",
+      "sha256": "7c6094ec92959c93161c1988128dba9d95e85ade4497ca3d8f86f5d6e3b97d2d",
+      "config": "sha256:6e409b068be96f2999a4b8a45bceab53c17187e52c12bd4b768005fce8d283b9"
+    }
+  }
+}

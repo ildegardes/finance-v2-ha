@@ -6,15 +6,21 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing Finance V17 tag to build and publish
+        description: Finance V17 release tag
         type: string
         required: true
+
+      qualified_draft_id:
+        description: Draft release ID containing the qualified 0.1.51 archives
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: github.ref != 'refs/tags/v0.1.51-open-finance.1' && inputs.release_tag != 'v0.1.51-open-finance.1'
     name: Qualify ${{ matrix.arch }}
     strategy:
       fail-fast: false
@@ -99,6 +105,47 @@ jobs:
           docker buildx imagetools inspect --raw "$image" > REGISTRY_INDEX.json
           jq -e '[.manifests[].platform.architecture] | sort == ["amd64","arm64"]' REGISTRY_INDEX.json
           cat REGISTRY_IMAGES.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finance-v17-registry
+          path: REGISTRY_*
+          if-no-files-found: error
+
+  qualified:
+    name: Promote qualified archives without rebuilding
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag == 'v0.1.51-open-finance.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate and publish existing qualified images
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRAFT_RELEASE_ID: ${{ inputs.qualified_draft_id }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: bash .github/scripts/finance-v17-qualified-images.sh publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finance-v17-registry-qualified
+          path: REGISTRY_*
+          if-no-files-found: error
+
+  verify-qualified-tag:
+    name: Verify release tag and promoted registry images
+    if: github.event_name == 'push' && github.ref == 'refs/tags/v0.1.51-open-finance.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify release tag and public registry
+        run: bash .github/scripts/finance-v17-qualified-images.sh verify
       - uses: actions/upload-artifact@v4
         with:
           name: finance-v17-registry
