@@ -145,7 +145,11 @@ def logical_delete_expense(connection: sqlite3.Connection, expense_id: int, acto
         if active_payment(connection, expense_id):
             raise ActivePaymentExists("reverse active payment before deleting expense")
         if expense["invoice_id"] is not None:
-            raise Conflict("invoice expense requires protected cancellation flow")
+            invoice = require_row(connection,"SELECT state FROM invoices WHERE id=?",(expense["invoice_id"],),"invoice")
+            linked = connection.execute("""SELECT 1 FROM finance_projection_current_links
+                WHERE right_ref=json_array('LOCAL_CARD',?)""",(str(expense_id),)).fetchone()
+            if not expense["recurring_series_id"] or invoice["state"]!="OPEN" or linked:
+                raise Conflict("invoice expense requires protected correction flow")
         if expense["installment_series_id"] is not None:
             raise Conflict("installment expense must be handled from its series")
         connection.execute("UPDATE expenses SET lifecycle_state='DELETED',updated_at=? WHERE id=?", (utc_text(clock.now_utc()), expense_id))

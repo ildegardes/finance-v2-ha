@@ -306,12 +306,15 @@ def change_this_and_future(connection: sqlite3.Connection, *, anchor_expense_id:
         connection.execute("PRAGMA defer_foreign_keys=ON")
         anchor = require_row(connection, "SELECT * FROM expenses WHERE id=?", (anchor_expense_id,), "anchor occurrence")
         if anchor["recurring_series_id"] is None: raise ValidationError("anchor must be recurring")
+        if anchor["lifecycle_state"]!="ACTIVE": raise Conflict("anchor occurrence must be active")
         require_positive_cents(amount_cents)
         _validate_version(connection, frequency, base_day, payment_method, account_id, card_id, due_rule, due_offset_days, due_day)
         series = require_row(connection, "SELECT * FROM recurring_series WHERE id=?", (anchor["recurring_series_id"],), "series")
         if series["ended_at"] is not None: raise InvalidState("ended series is terminal")
-        anchor_resolution = require_row(connection, "SELECT * FROM recurrence_slot_resolutions WHERE expense_id=? AND resolution_state='ACTIVE'", (anchor_expense_id,), "anchor resolution")
-        anchor_date = date.fromisoformat(anchor["expense_date"])
+        anchor_resolution = require_row(connection, """SELECT * FROM recurrence_slot_resolutions
+            WHERE (expense_id=? OR protected_expense_id=?) AND resolution_state='ACTIVE'""",
+            (anchor_expense_id,anchor_expense_id), "anchor resolution")
+        anchor_date = date.fromisoformat(anchor_resolution["logical_occurrence_date"])
         anchor_ordinal = anchor_resolution["logical_ordinal"]
         slots = connection.execute("SELECT r.*,e.lifecycle_state,e.recurrence_occurrence_key,e.invoice_id FROM recurrence_slot_resolutions r LEFT JOIN expenses e ON e.id=r.expense_id WHERE r.recurring_series_id=? AND r.logical_ordinal>=? AND r.resolution_state='ACTIVE' ORDER BY r.logical_ordinal", (series["id"], anchor_ordinal)).fetchall()
         simulated_dates: set[str] = set()
@@ -344,12 +347,19 @@ def change_this_and_future(connection: sqlite3.Connection, *, anchor_expense_id:
             override = expense and connection.execute("SELECT 1 FROM occurrence_overrides WHERE expense_id=? AND removed_at IS NULL", (expense["id"],)).fetchone()
             source_invoice = connection.execute("SELECT * FROM invoices WHERE id=?", (expense["invoice_id"],)).fetchone() if expense and expense["invoice_id"] else None
             invoice_protected = bool(source_invoice and (source_invoice["state"] in {"PAID", "CANCELLED"} or (source_invoice["state"] == "CLOSED" and effective_total(connection, source_invoice["id"]) - expense["amount_cents"] < paid_cents(connection, source_invoice["id"]))))
-            protected = not expense or expense["lifecycle_state"] == "CANCELLED" or paid or override or invoice_protected
+            protected = not expense or expense["lifecycle_state"] != "ACTIVE" or paid or override or invoice_protected
             new_resolution_id = connection.execute("SELECT COALESCE(MAX(id),0)+1 FROM recurrence_slot_resolutions").fetchone()[0]
             connection.execute("UPDATE recurrence_slot_resolutions SET resolution_state='SUPERSEDED',superseded_at=?,superseded_by_resolution_id=? WHERE id=?", (utc_text(clock.now_utc()), new_resolution_id, slot["id"]))
             material_key = f"v{new_version_id}:o{ordinal}"
             if protected:
-                connection.execute("INSERT INTO recurrence_slot_resolutions(id,recurring_series_id,recurring_version_id,materialization_slot_key,logical_slot_lineage_key,logical_ordinal,logical_occurrence_date,resolution,resolution_state,reason_code,correlation_id,created_at,protected_expense_id) VALUES(?,?,?,?,?,?,?,'RESERVED_PROTECTED','ACTIVE','PROTECTED',?,?,?)", (new_resolution_id, series["id"], new_version_id, material_key, lineage_key(series["lineage_epoch_uuid"], ordinal), ordinal, new_date.isoformat(), correlation_id, utc_text(clock.now_utc()), expense["id"] if expense else slot["protected_expense_id"]))
+                reference = expense["id"] if expense else slot["protected_expense_id"]
+                resolution,reason = ("RESERVED_PROTECTED","PROTECTED") if reference else ("SUPPRESSED",slot["reason_code"])
+                connection.execute("""INSERT INTO recurrence_slot_resolutions(id,recurring_series_id,recurring_version_id,
+                    materialization_slot_key,logical_slot_lineage_key,logical_ordinal,logical_occurrence_date,resolution,
+                    resolution_state,reason_code,correlation_id,created_at,protected_expense_id)
+                    VALUES(?,?,?,?,?,?,?,?,'ACTIVE',?,?,?,?)""",(new_resolution_id,series["id"],new_version_id,material_key,
+                    lineage_key(series["lineage_epoch_uuid"],ordinal),ordinal,new_date.isoformat(),resolution,reason,
+                    correlation_id,utc_text(clock.now_utc()),reference))
                 continue
             due = due_date_for(new_date, due_rule, due_offset_days, due_day)
             invoice_id = None
@@ -452,8 +462,14 @@ def cancel_this_and_future(connection: sqlite3.Connection, *, anchor_expense_id:
             raise Conflict("paid anchor requires reversal")
         series = require_row(connection, "SELECT * FROM recurring_series WHERE id=?", (anchor["recurring_series_id"],), "series")
         if series["ended_at"] is not None: raise InvalidState("series already ended")
-        cut = date.fromisoformat(anchor["expense_date"])
-        rows = connection.execute("SELECT id FROM expenses WHERE recurring_series_id=? AND expense_date>=? AND lifecycle_state='ACTIVE'", (series["id"], cut.isoformat())).fetchall()
+        slot = require_row(connection,"""SELECT logical_occurrence_date,logical_ordinal FROM recurrence_slot_resolutions
+            WHERE (expense_id=? OR protected_expense_id=?) AND resolution_state='ACTIVE'""",
+            (anchor_expense_id,anchor_expense_id),"active recurrence slot")
+        cut = date.fromisoformat(slot["logical_occurrence_date"])
+        rows = connection.execute("""SELECT e.id FROM recurrence_slot_resolutions r JOIN expenses e
+            ON e.id=coalesce(r.expense_id,r.protected_expense_id) WHERE r.recurring_series_id=?
+            AND r.resolution_state='ACTIVE' AND r.logical_ordinal>=? AND e.lifecycle_state='ACTIVE'""",
+            (series["id"],slot["logical_ordinal"])).fetchall()
         for row in rows:
             paid = connection.execute("SELECT 1 FROM expense_payments WHERE expense_id=? AND reversed_at IS NULL", (row["id"],)).fetchone()
             if not paid:

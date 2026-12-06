@@ -22,7 +22,7 @@ DECISION = {"category": string(120), "nature": NATURE, "participation": choices(
             "exclusion_reason": string(256), "category_id": ID, "subcategory_id": ID,
             "subcategory": string(80), "investment": string(80), "note": string(256, 0),
             "provent": choices(*sorted(PROVENTS)), "asset": TICKER_SCHEMA,
-            "principal_only": BOOL}
+            "principal_only": BOOL,"purpose_resolution":choices("PROVISIONAL","PROBABLE","CONFIRMED")}
 BATCH = {"selection": array(SELECTION, 100, 1), "decision": obj(DECISION), "projection": PROJECTION, "replace": BOOL}
 RULE_SCOPE = obj({**PERIOD, "currency": CURRENCY, "history": BOOL}, ("start", "end", "currency", "history"))
 RETROACTIVE = {"id": string(80), "revision": REVISION, "scope": RULE_SCOPE, "projection": PROJECTION}
@@ -32,6 +32,7 @@ RULE_FIELDS = {"name": string(120), "description": string(400, 0), "priority": {
                                   "match": {**choices(*sorted(MATCH_MODES)),
                                             "description": "prefix ends at a word boundary. literal_prefix also accepts concatenated text."},
                                   "description": string(600), "account_id": string(200), "category": string(200),
+                                  "aliases": array(string(120),10,1),
                                   "currency": CURRENCY, "min_amount": DECIMAL, "max_amount": DECIMAL,
                                   "operation": string(256), "connector_id": string(10), "counterparty": string(256),
                                   "optional_prefix": choices("entrada", "saida", "aplicacao", "resgate"),
@@ -59,10 +60,17 @@ BULK_READ = obj({"scope":BULK_SCOPE,"group":DIGEST,**BULK_PAGE,"order":choices("
 BULK_REQUEST = obj({"scope":BULK_SCOPE,"groups":array(obj({"id":DIGEST,"decision":obj(DECISION)},("id",)),MAX_LIMIT),
                     "exclude":array(IDENTITY,MAX_LIMIT),"confidence":choices(*CONFIDENCE,"ALL"),
                     "category":string(120),"nature":NATURE,
+                    "materiality":obj({"movement_max":DECIMAL,"group_max":DECIMAL,"total_max":DECIMAL},
+                                      ("movement_max","group_max","total_max")),
                     "max_items":{"type":"integer","minimum":1,"maximum":MAX_LIMIT}},("groups",))
 BULK_APPLY = obj({"request":BULK_REQUEST,"digest":DIGEST,"financial_digest":DIGEST,"confirmed":choices(True)},
                  ("request","digest","financial_digest","confirmed"))
 BULK_RESULT = obj({"id":HEX_ID,**BULK_PAGE},("id",))
+PURPOSE_REVIEW = obj({"scope":BULK_SCOPE,**BULK_PAGE,
+                     "resolution":choices("PROVISIONAL","PROBABLE","LEGACY_GENERIC")})
+CATEGORY_PATCH = obj({"patches":array(obj({**SELECTION["properties"],"category_id":ID,"subcategory_id":nullable(ID)},
+                                          ("identity","event","category_id")),MAX_LIMIT,1)},("patches",))
+CATEGORY_CONFIRM = obj({"request":CATEGORY_PATCH,**FINANCIAL_PROOF},("request",*FINANCIAL_PROOF))
 OPERATIONAL_SUGGESTIONS = obj({**PERIOD,**BULK_PAGE,
     "kind":choices("OWN_TRANSFER","BILL_PAYMENT","REVERSAL"),
     "own_accounts":array(obj({"connection_id":CONNECTION,"account_id":string(200)},("connection_id","account_id")),100),
@@ -119,19 +127,25 @@ def _undo_preview(app, identity, arguments, request_id):
     return {**safe_output(app, payload), **proof}
 
 
-def _bulk_preview(app, identity, arguments, request_id):
-    result = _admin(app).dispatch("bulk_preview", arguments, {}, identity.client_id)
-    evidence = [result["digest"],result["financial_digest"]]
-    proof = issue_confirmation(app,identity,"bulk",arguments,evidence)
-    return {**safe_output(app,result),**proof,"digest":evidence[0],"financial_digest":evidence[1]}
+def _bulk_handler(action, *, category_only=False):
+    operation = "category_patch" if category_only else "bulk"
+    domain = "bulk_category" if category_only else "bulk"
+
+    def call(app,identity,arguments,request_id):
+        if action=="preview":
+            result = _admin(app).dispatch(domain+"_preview",arguments,{},identity.client_id)
+            evidence = [result["digest"],result["financial_digest"]]
+            proof = issue_confirmation(app,identity,operation,arguments,evidence)
+            return {**safe_output(app,result),**proof,"digest":evidence[0],"financial_digest":evidence[1]}
+        body = {key:value for key,value in arguments.items() if key!="confirmation_token"}
+        evidence = [body["digest"],body["financial_digest"]]
+        check_confirmation(app,identity,operation,body["request"],evidence,arguments["confirmation_token"])
+        result = _admin(app).dispatch(domain+"_apply",body,{},identity.client_id)
+        return safe_output(app,result)
+    return call
 
 
-def _bulk_confirm(app, identity, arguments, request_id):
-    body = {key:value for key,value in arguments.items() if key!="confirmation_token"}
-    evidence = [body["digest"],body["financial_digest"]]
-    check_confirmation(app,identity,"bulk",body["request"],evidence,arguments["confirmation_token"])
-    result = _admin(app).dispatch("bulk_apply",body,{},identity.client_id)
-    return safe_output(app,result)
+CATEGORY_HANDLERS = {action:_bulk_handler(action,category_only=True) for action in ("preview","confirm")}
 
 
 def _undo_confirm(app, identity, arguments, request_id):
@@ -204,14 +218,24 @@ TOOLS = (
     tool("preview_bulk_classification", CLASSIFICATION_WRITE,
          "Preview one atomic historical batch across groups and categories. Empty groups selects high confidence by default. "
          "PENDING bank observations and previously confirmed decisions are protected. Preserve the original arguments.",
-         BULK_REQUEST,_bulk_preview,phase="preview",canonical="open_finance_classification_bulk_preview"),
+         BULK_REQUEST,_bulk_handler("preview"),phase="preview",canonical="open_finance_classification_bulk_preview"),
     tool("confirm_bulk_classification", CLASSIFICATION_WRITE,
          "Confirm the original bulk request with both digests and the preview token after user authorization.",
          obj({**BULK_APPLY["properties"],"confirmation_token":TOKEN},(*BULK_APPLY["required"],"confirmation_token")),
-         _bulk_confirm,write=True,destructive=True,phase="confirm",canonical="open_finance_classification_bulk_apply"),
+         _bulk_handler("confirm"),write=True,destructive=True,phase="confirm",canonical="open_finance_classification_bulk_apply"),
+    tool("preview_category_patch",CLASSIFICATION_WRITE,
+         "Preview explicit category and subcategory changes on confirmed posted observations.",
+         CATEGORY_PATCH,CATEGORY_HANDLERS["preview"],phase="preview",canonical="classification_category_patch_preview"),
+    tool("confirm_category_patch",CLASSIFICATION_WRITE,
+         "Confirm the signed category-only patch. Read and reverse it with the existing classification batch tools.",
+         CATEGORY_CONFIRM,CATEGORY_HANDLERS["confirm"],write=True,destructive=True,phase="confirm",
+         canonical="classification_category_patch_confirm"),
     tool("get_bulk_classification_result", OPEN_FINANCE_READ,
          "Read the result of an atomic batch and its paginated individual classification and undo events.",
          BULK_RESULT,_classification_read("bulk_result"),canonical="open_finance_classification_bulk_result"),
+    tool("list_classification_purpose_review",OPEN_FINANCE_READ,
+         "Review provisional and generic purposes without changing the confirmed financial nature.",
+         PURPOSE_REVIEW,_classification_read("bulk_purpose_review"),canonical="classification_bulk_purpose_review"),
     tool("get_classification_catalog", OPEN_FINANCE_READ, "Read current classifications, categories, subcategories and rule revisions.",
          obj(), _classification_read("catalog"), canonical="open_finance_classification_catalog"),
     tool("get_classification_audit", OPEN_FINANCE_READ, "Read classification events and recent rule and batch revisions.",

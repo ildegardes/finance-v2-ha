@@ -6,14 +6,17 @@ from .authorization import MANAGEMENT_WRITE
 from .domain.occurrence_due_date import confirm, preview
 from .mcp_management_contract import DATE, DIGEST, ID, KEY, TOKEN, Tool, check_confirmation, choices, issue_confirmation, obj
 
-PROPOSAL = {"expense_id":ID,"new_due_date":DATE,"reverse_event":ID}
+PROPOSAL = {"expense_id":ID,"new_due_date":DATE,"reverse_event":ID,
+            "new_purchase_date":DATE,"expected_amount_cents":ID}
 CONFIRMATION = {"digest":DIGEST,"confirmation_token":TOKEN,"idempotency_key":KEY,"confirmed":choices(True)}
 OPERATION = "occurrence_due_date"
 
 
 def parameters(arguments):
     new_date = date.fromisoformat(arguments["new_due_date"]) if "new_due_date" in arguments else None
-    return {"expense_id":arguments["expense_id"],"new_due_date":new_date,"reverse_event":arguments.get("reverse_event")}
+    purchase = date.fromisoformat(arguments["new_purchase_date"]) if "new_purchase_date" in arguments else None
+    return {"expense_id":arguments["expense_id"],"new_due_date":new_date,"reverse_event":arguments.get("reverse_event"),
+            "new_purchase_date":purchase,"expected_amount_cents":arguments.get("expected_amount_cents")}
 
 
 def _preview(app,identity,arguments,request_id):

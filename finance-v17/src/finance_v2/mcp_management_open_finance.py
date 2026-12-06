@@ -22,6 +22,7 @@ PROJECTION = obj({**FILTERS, "category_id": string(19), "subcategory_id": string
                   "history": choices("0", "1")}, ("start", "end"))
 _CLASSIFICATION = ("version identity nature legacy_nature state included participation exclusion_reason "
                    "direction date status currency amount category category_id subcategory subcategory_id "
+                   "purpose_resolution "
                    "origin review rule_id rule_revision event eligible_event asset investment provent principal_only asset_review").split()
 _RUN = ("id connection_id state error_code started_at finished_at date_from date_to inserted_count "
         "updated_count page_count").split()
@@ -30,8 +31,9 @@ _DESCRIPTION_PII = re.compile(
 )
 _FREE_TEXT = frozenset({"description", "note", "evidence", "reason", "reversal_reason", "exclusion_reason",
                        "brokerage", "intermediary",
+                       "provider_kind",
                        "institution", "label", "category", "subcategory", "name", "counterparty", "pattern", "condition"})
-_ID_FIELDS = frozenset({"account_id", "card_id", "external_id", "transaction_id", "parent_id", "instrument_id"})
+_ID_FIELDS = frozenset({"account_id", "card_id", "external_id", "transaction_id", "parent_id", "instrument_id", "activity_id"})
 
 
 def pick(mapping, keys):
@@ -51,7 +53,7 @@ def _clean(value, key=""):
             "raw", "payload_json", "lots", "binding", "payload", "tax_id"}}
     if isinstance(value, list):
         child = "account_id" if key in {"reference", "sources", "left", "right", "bill",
-                                          "source", "candidates", "card_credit"} else key
+                                          "source", "candidates", "card_credit", "payment", "activity_reference"} else key
         return [_clean(v, child) for v in value]
     if isinstance(value, str) and key in _FREE_TEXT:
         return _DESCRIPTION_PII.sub("[redigido]", " ".join(value.split()))[:240]
@@ -105,15 +107,23 @@ def _coverage(payload):
 def _portfolio(payload):
     fields = ("instrument_id provider connection_id account_id institution label ticker kind asset_class "
               "market currency quantity market_value presented_value cost_basis reference_at participation "
-              "date amount presented_amount classification_source rule_eligible cash_component provider_kind").split()
+              "date amount presented_amount classification_source rule_eligible cash_component provider_kind dividend_association").split()
     summary = {key: value for key, value in payload.items() if key in {
         "summary", "income", "international_income", "points", "basis", "state", "total", "page", "total_pages", "has_more"}}
     if "items" in payload:
-        summary["items"] = [pick(row, fields) for row in payload["items"]]
+        summary["items"] = [_portfolio_item(row,fields) for row in payload["items"]]
     if "accounts" in payload:
         summary["accounts"] = [pick(row, ("provider", "connection_id", "account_id", "institution", "state"))
                                for row in payload["accounts"]]
     return summary
+
+
+def _portfolio_item(row, fields):
+    item = pick(row,fields)
+    if row.get('activity_id') and row.get('account_id'):
+        item.update(activity_id=row['activity_id'], activity_reference=['ST_ACTIVITY',row['account_id'],row['activity_id']],
+                    description=row.get('description'),content_is_untrusted=True)
+    return item
 
 
 def _preferences(payload):

@@ -30,8 +30,9 @@ PROVENTS = {'dividend':'Dividendos', 'interest_equity':'Juros sobre capital pró
             'distribution':'Rendimentos','fund_distribution':'Rendimentos de FIIs', 'fixed_income':'Rendimentos de renda fixa',
             'automatic':'Rendimentos de aplicação automática', 'other':'Outros proventos'}
 AUTOMATIC = 'Aplic Aut Mais'
-RESULT_FIELDS = {'category', 'nature', 'subcategory', 'investment', 'provent', 'asset', 'review', 'note', 'principal_only', 'participation', 'exclusion_reason', 'category_id', 'subcategory_id', 'extract_asset'}
-CONDITION_FIELDS = {'connection_id', 'account_id', 'product', 'direction', 'category', 'operation', 'currency', 'match', 'description', 'connector_id', 'min_amount', 'max_amount', 'counterparty', 'optional_prefix'}
+PURPOSE_RESOLUTIONS = ('PROVISIONAL','PROBABLE','CONFIRMED')
+RESULT_FIELDS = {'category', 'nature', 'subcategory', 'investment', 'provent', 'asset', 'review', 'note', 'principal_only', 'participation', 'exclusion_reason', 'category_id', 'subcategory_id', 'extract_asset','purpose_resolution'}
+CONDITION_FIELDS = {'connection_id', 'account_id', 'product', 'direction', 'category', 'operation', 'currency', 'match', 'description', 'connector_id', 'min_amount', 'max_amount', 'counterparty', 'optional_prefix','aliases'}
 MATCH_MODES = {'exact', 'original', 'contains', 'prefix', 'literal_prefix', 'terms', 'suffix'}
 
 
@@ -156,6 +157,11 @@ def classification_contract(decision, facts):
             excluded = False
     reason = decision.get('exclusion_reason') or ('Política padrão da natureza financeira' if excluded else None)
     cid, account, transaction = facts.key
+    purpose = decision.get('purpose_resolution')
+    if purpose is None:
+        label = decision.get('category') or ''
+        purpose = ('LEGACY_GENERIC' if 'identificadas' in label.casefold()
+                   and normalize(label)=='despesas diversas nao identificadas' else 'UNSPECIFIED')
     return {**decision, 'version':2, 'nature':nature, 'legacy_nature':decision['nature'], 'review':review,
             'identity':{'connection_id':cid,'account_id':account,'transaction_id':transaction,'resource':'transactions'},
             'institution':facts.institution,'connector_id':facts.connector_id,'product':facts.product,
@@ -163,6 +169,7 @@ def classification_contract(decision, facts):
             'direction':facts.direction,'date':facts.date,'status':facts.status,'currency':facts.currency,
             'amount':format(facts.amount,'f') if facts.amount is not None else None,
             'participation':mode,'included':not excluded,'exclusion_reason':reason,
+            'purpose_resolution':purpose,
             'state':'QUALITY' if quality else 'PENDING' if pending else 'CLASSIFIED',
             'evidence':decision.get('condition') or decision['origin'],
             'eligible_event':not quality and facts.status == 'POSTED'}
@@ -175,6 +182,10 @@ def result_definition(raw):
               'review': string(raw.get('review','CONFIRMED'), 24)}
     if result['nature'] not in NATURES or result['review'] not in REVIEW:
         invalid()
+    if 'purpose_resolution' in raw:
+        if raw['purpose_resolution'] not in PURPOSE_RESOLUTIONS:
+            invalid()
+        result['purpose_resolution'] = raw['purpose_resolution']
     for field in ('subcategory','investment','note','provent','asset'):
         if field in raw:
             value = string(raw[field], 256 if field=='note' else 80, optional=True).strip()
@@ -222,7 +233,13 @@ def rule_definition(raw):
         invalid()
     if not isinstance(conditions, dict) or not {'connection_id','match','description'} <= conditions.keys() or conditions.keys()-CONDITION_FIELDS:
         invalid('CLASSIFICATION_SCOPE_REQUIRED')
-    conditions = {key:string(value, 600 if key=='description' else 256) for key,value in conditions.items()}
+    aliases = conditions.get('aliases')
+    if 'aliases' in conditions and (not isinstance(aliases,list) or not 1<=len(aliases)<=10
+        or conditions['match']!='exact' or not {'account_id','direction','product','currency'}<=conditions.keys()
+        or conditions['direction']=='unknown'):
+        invalid()
+    conditions = {key:string(value, 600 if key=='description' else 256)
+                  for key,value in conditions.items() if key!='aliases'}
     if any(conditions[key] not in ('entrada','saida','aplicacao','resgate') for key in conditions.keys() & {'optional_prefix'}):
         invalid()
     if 'connector_id' in conditions and not re.fullmatch(r'[1-9][0-9]{0,9}', conditions['connector_id']):
@@ -244,6 +261,12 @@ def rule_definition(raw):
         invalid()
     if not re.fullmatch(r'[A-Z]{3}', conditions.get('currency','BRL')):
         invalid()
+    if aliases:
+        labels = [string(value,120).strip() for value in aliases]
+        texts = {normalize(value) for value in labels}
+        if '' in texts or len(texts)!=len(labels) or normalize(conditions['description']) in texts:
+            invalid()
+        conditions['aliases'] = labels
     return {'name':string(raw['name'],120).strip(), 'description':string(raw['description'],400,optional=True),
             'priority':priority,'enabled':enabled,'prospective':raw.get('prospective',True),'conditions':conditions,'result':result_definition(raw['result'])}
 
@@ -311,7 +334,7 @@ def matches(conditions, facts, normalized=None):
         return facts.description == source
     expected = normalized if normalized is not None else normalize(source)
     if mode == 'exact':
-        return text == expected
+        return text == expected or any(text==normalize(alias) for alias in conditions.get('aliases',()))
     if mode == 'prefix':
         return text == expected or text.startswith(expected+' ')
     if mode == 'literal_prefix':

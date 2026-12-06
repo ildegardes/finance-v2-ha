@@ -497,16 +497,20 @@ class Application:
     return {"expense_id":eid,"replayed":replay},200
    if r.operation in ("occurrence_due_date_preview","occurrence_due_date_confirm"):
     proof={"digest","confirmed"} if r.operation=="occurrence_due_date_confirm" else set()
-    if set(b)-({"new_due_date","reverse_event"}|proof):raise ValidationError("unsupported occurrence correction field")
+    if set(b)-({"new_due_date","new_purchase_date","expected_amount_cents","reverse_event"}|proof):raise ValidationError("unsupported occurrence correction field")
     new_date=civil(b["new_due_date"],"new_due_date") if "new_due_date" in b else None
+    purchase_date=civil(b["new_purchase_date"],"new_purchase_date") if "new_purchase_date" in b else None
+    expected_amount=integer(b["expected_amount_cents"],"expected_amount_cents",True) if "expected_amount_cents" in b else None
     reverse_event=integer(b["reverse_event"],"reverse_event",True) if "reverse_event" in b else None
     if not proof:
      c.execute("BEGIN")
-     return occurrence_due_date.preview(c,p["id"],new_date,reverse_event),200
+     return occurrence_due_date.preview(c,p["id"],new_date,reverse_event,new_purchase_date=purchase_date,
+                                        expected_amount_cents=expected_amount),200
     if b.get("confirmed") is not True or not isinstance(b.get("digest"),str) or not re.fullmatch(r"[a-f0-9]{64}",b["digest"]):
      raise ValidationError("occurrence due-date preview and explicit confirmation required")
     return occurrence_due_date.confirm(c,expense_id=p["id"],new_due_date=new_date,reverse_event=reverse_event,
-     digest=b["digest"],actor=i.client_id,correlation_id="api-occurrence-due-date",clock=self.clock,key=key),200
+     digest=b["digest"],actor=i.client_id,correlation_id="api-occurrence-due-date",clock=self.clock,key=key,
+     new_purchase_date=purchase_date,expected_amount_cents=expected_amount),200
    if r.operation=="occurrence_override":return {"override_id":create_occurrence_override(c,expense_id=p["id"],reason=str(b.get("reason","")),actor=i.client_id,correlation_id=str(b.get("correlation_id","api-override")),clock=self.clock)},201
    if r.operation=="occurrence_override_remove":
     if not str(b.get("reason","")).strip():raise ValidationError("override removal requires reason")
@@ -667,8 +671,8 @@ class Application:
    "installments_create":(["purchase_date","card_id","payment_method","account_id","first_due_date","tag_ids","total_cents","count","category_id","description","correlation_id"],["total_cents","count","category_id","description"]),"installments_cancel":(["from_installment","correlation_id"],["from_installment"]),"invoice_close":(["correlation_id"],[]),"invoice_cancel":(["correlation_id"],[]),"invoice_pay":(["amount_cents","paid_on","payment_method","account_id","correlation_id"],["amount_cents","payment_method","account_id"]),"invoice_reverse":(["reversed_on","reason","correlation_id"],["reason"]),"invoice_correct":(["new_total_cents","reason","correlation_id"],["new_total_cents","reason"]),"invoice_payment_config":(["payment_mode","payment_account_id","correlation_id"],["payment_mode"]),"settlement_reactivate":(["new_settlement_key","correlation_id"],["new_settlement_key"]),"auto_payment_reverse":(["obligation_type","reason","correlation_id"],["obligation_type","reason"])}
   body_fields["occurrence_override_remove"] = (["reason","correlation_id"],["reason"])
   body_fields["occurrence_payment_method"] = (["payment_method","account_id","card_id","due_date","correlation_id"],["payment_method"])
-  body_fields["occurrence_due_date_preview"] = (["new_due_date","reverse_event"],[])
-  body_fields["occurrence_due_date_confirm"] = (["new_due_date","reverse_event","digest","confirmed"],["digest","confirmed"])
+  body_fields["occurrence_due_date_preview"] = (["new_due_date","new_purchase_date","expected_amount_cents","reverse_event"],[])
+  body_fields["occurrence_due_date_confirm"] = (["new_due_date","new_purchase_date","expected_amount_cents","reverse_event","digest","confirmed"],["digest","confirmed"])
   def property_schema(name):
    if name in date_fields:return {**date_schema,"type":["string","null"]} if name in {"due_date","new_due_date","end_date"} else date_schema
    if name in money_fields:return money if name=="new_total_cents" else positive_money
@@ -783,8 +787,10 @@ class Application:
     constraints=[]
     if r.operation in {"occurrence_due_date_preview","occurrence_due_date_confirm"}:
      schema["properties"]["reverse_event"]=integer_id
+     schema["properties"]["new_purchase_date"]=date_schema
+     schema["properties"]["expected_amount_cents"]=positive_money
      schema["additionalProperties"]=False
-     constraints=[{"oneOf":[{"required":["new_due_date"]},{"required":["reverse_event"]}]}]
+     constraints=[{"oneOf":[{"required":["new_due_date"]},{"required":["new_purchase_date"]},{"required":["reverse_event"]}]}]
     if r.operation=="occurrence_due_date_confirm":
      schema["properties"].update(digest={"type":"string","pattern":"^[a-f0-9]{64}$"},
                                  confirmed={"type":"boolean","enum":[True]})

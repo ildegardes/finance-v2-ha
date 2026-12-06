@@ -75,6 +75,7 @@ OPERATIONS = (
     ('POST','classification/bulk/preview','classification_bulk_preview'),
     ('POST','classification/bulk/apply','classification_bulk_apply'),
     ('POST','classification/bulk/result','classification_bulk_result'),
+    ('POST','classification/bulk/purpose-review','classification_bulk_purpose_review'),
     ('POST','classification/bulk/undo-preview','classification_bulk_undo_preview'),
     ('POST','classification/bulk/undo-confirm','classification_bulk_undo_confirm'),
     ('POST','classification/bulk-rules/preview','classification_bulk_rules_preview'),
@@ -85,6 +86,11 @@ OPERATIONS = (
     ('POST','classification/taxonomy/list','classification_taxonomy_list'),
     ('POST','classification/taxonomy/preview','classification_taxonomy_preview'),
     ('POST','classification/taxonomy/confirm','classification_taxonomy_confirm'),
+    ('POST','classification/taxonomy/batch/preview','classification_taxonomy_batch_preview'),
+    ('POST','classification/taxonomy/batch/confirm','classification_taxonomy_batch_confirm'),
+    ('POST','classification/taxonomy/batch/result','classification_taxonomy_batch_result'),
+    ('POST','classification/category-patch/preview','classification_category_patch_preview'),
+    ('POST','classification/category-patch/confirm','classification_category_patch_confirm'),
     ('POST','classification/subcategory','classification_subcategory'),
     ('POST','classification/seed','classification_seed'),
     ('GET','portfolio','portfolio'),
@@ -322,6 +328,18 @@ def _dispatch_raw(app,operation,identity,body,query,request_id):
     if op.startswith('classification_taxonomy_'):
         from .mcp_management_taxonomy import dispatch as taxonomy
         return taxonomy(app,op.removeprefix('classification_taxonomy_'),identity,body,query)
+    if op.startswith('classification_category_patch_'):
+        from .mcp_management_classification import CATEGORY_CONFIRM, CATEGORY_HANDLERS, CATEGORY_PATCH
+        from .mcp_management_contract import ManagementError, _valid
+        if identity.role!='UI' or identity.client_id!='UI:local' or not identity.csrf:
+            raise SyncError('FORBIDDEN',403)
+        action = op.removeprefix('classification_category_patch_')
+        if query or not _valid(body,CATEGORY_PATCH if action=='preview' else CATEGORY_CONFIRM):
+            raise SyncError('CLASSIFICATION_INVALID',422)
+        try:
+            return CATEGORY_HANDLERS[action](app,identity,body,None),200
+        except ManagementError as error:
+            raise SyncError(error.code,error.status) from None
     if op.startswith('classification_'):
         from .open_finance_classification_admin import dispatch
         return dispatch(app,op,identity,body,query)
@@ -590,11 +608,14 @@ def openapi_paths():
                 elif op.startswith('classification_taxonomy_'):
                     from .mcp_management_taxonomy import SCHEMAS
                     body_schema = SCHEMAS[op.removeprefix('classification_taxonomy_')]
+                elif op.startswith('classification_category_patch_'):
+                    from .mcp_management_classification import CATEGORY_CONFIRM, CATEGORY_PATCH
+                    body_schema = CATEGORY_PATCH if op.endswith('_preview') else CATEGORY_CONFIRM
                 elif op.startswith('classification_bulk_'):
-                    from .mcp_management_classification import BULK_APPLY, BULK_READ, BULK_REQUEST, BULK_RESULT, HEX_ID, KEY, DIGEST
+                    from .mcp_management_classification import BULK_APPLY, BULK_READ, BULK_REQUEST, BULK_RESULT, HEX_ID, KEY, DIGEST, PURPOSE_REVIEW
                     body_schema = {
                         'groups':BULK_READ, 'coverage':BULK_READ, 'preview':BULK_REQUEST,
-                        'apply':BULK_APPLY, 'result':BULK_RESULT,
+                        'apply':BULK_APPLY, 'result':BULK_RESULT,'purpose_review':PURPOSE_REVIEW,
                         'undo_preview':{'type':'object','properties':{'id':HEX_ID},'required':['id'],'additionalProperties':False},
                         'undo_confirm':{'type':'object','properties':{'id':HEX_ID,'digest':DIGEST,
                             'confirmed':{'const':True},'idempotency_key':KEY},

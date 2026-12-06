@@ -19,6 +19,8 @@ def _sum_by_reference(facts, references):
     for fact in facts:
         if fact.source.ref in references:
             result[fact.source.ref][fact.disposition] += fact.amount
+            if fact.rule=='EXTERNAL_CARD_ESTIMATED_CONSUMPTION':
+                result[fact.source.ref]['estimated'] += fact.amount
     return result
 
 
@@ -64,7 +66,8 @@ def _payments(snapshot, scope, facts, links):
                          'account_id':source.account,'source_date':source.original_date,'currency':source.currency,
                          'amount':decimal_text(source.amount),'status':status,'linked_amount':decimal_text(linked) if source.amount is not None else None,
                          'unlinked_amount':decimal_text(unresolved),'suppressed':decimal_text(applied['suppressed']) if source.amount is not None else None,
-                         'included_as_pending':decimal_text(applied['included']) if source.amount is not None else None,
+                         'included_as_pending':decimal_text(applied['included']-applied['estimated']) if source.amount is not None else None,
+                         'estimated_consumption':decimal_text(applied['estimated']) if source.amount is not None else None,
                          'excluded':decimal_text(applied['excluded']) if source.amount is not None else None,
                          'links':[{'id':link['link_id'],'bill':link['right'],'allocation':link['amount']} for link in accepted]})
         if status in ('UNLINKED','PARTIAL_LINK') and unresolved>0 and source.currency:
@@ -234,15 +237,43 @@ def _bridge(gross_sources, visible, facts, issues, totals):
     return results
 
 
+def _invariants(visible, totals, bridge):
+    sums = defaultdict(lambda:defaultdict(lambda:ZERO))
+    for fact in visible:
+        if fact.disposition!='included':
+            continue
+        values = sums[fact.source.currency]
+        values['adjusted_'+fact.source.direction] += fact.amount
+        if fact.group in ('salary','other_income','proceeds'):
+            values['effective_income'] += fact.amount
+        if fact.group=='consumption':
+            values['net_consumption'] += fact.amount
+    differences = []
+    for currency,reported in totals.items():
+        values = sums[currency]
+        values['available_result'] = values['adjusted_incoming']-values['adjusted_outgoing']
+        for field in ('adjusted_incoming','adjusted_outgoing','effective_income','net_consumption','available_result'):
+            delta = money(reported[field])-values[field]
+            if delta:
+                differences.append({'currency':currency,'metric':field,'reason':'TOTAL_DIFFERS_FROM_FACTS',
+                                    'amount':decimal_text(delta)})
+        for direction,item in bridge[currency].items():
+            if money(item['unexplained_delta']):
+                differences.append({'currency':currency,'metric':'bank_'+direction,'reason':'BANK_BRIDGE_UNEXPLAINED',
+                                    'amount':item['unexplained_delta']})
+    return {'basis':'INCLUDED_SIGNED_FACTS_BY_CURRENCY','balanced':not differences,'differences':differences}
+
+
 def diagnose(snapshot,filters,clinic,links,visible,facts,issues,gross_sources,totals):
     scope = _scope(filters)
     payments,by_bill,comparison = _payments(snapshot,scope,facts,links)
     rows = _invoice_rows(snapshot,scope,clinic,by_bill)
     sample = sorted(payments,key=lambda row:(row['source_date'] or '',row['reference']),reverse=True)[:SAMPLE_LIMIT]
+    bridge = _bridge(gross_sources,visible,facts,issues,totals)
     return {'contract':'FINANCE-ADJUSTED-DIAGNOSTICS/1',
             'coverage':{'summary':_metrics(rows),'dimensions':_dimensions(rows),'items':rows[:SAMPLE_LIMIT],
                         'item_total':len(rows),'sample_limit':SAMPLE_LIMIT},
             'payments':{'counts':dict(Counter(row['status'] for row in payments)),'items':sample,'item_total':len(payments),
                         'sample_limit':SAMPLE_LIMIT,'policy_comparison':comparison,
                         'policy':'EVIDENCE_FIRST_WITH_VISIBLE_UNCERTAINTY'},
-            'bridge':_bridge(gross_sources,visible,facts,issues,totals)}
+            'bridge':bridge,'invariants':_invariants(visible,totals,bridge)}

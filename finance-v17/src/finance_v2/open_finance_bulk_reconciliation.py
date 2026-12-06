@@ -11,7 +11,8 @@ from uuid import uuid4
 from . import finance_batch_audit as audit
 from .open_finance import OpenFinanceService, SyncError
 from .open_finance_adjusted import Filters, report
-from .open_finance_adjusted_sources import PROJECTION_SECONDS, decimal_text, load_snapshot
+from .open_finance_adjusted_facts import build
+from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, decimal_text, load_snapshot
 from .open_finance_classification import encode, money, normalize, string
 from .open_finance_query import read_view
 from .open_finance_reconciliation import _reverse, accepted_links, append_link, definition, fields, invalid, snapshot_token
@@ -19,6 +20,8 @@ from .open_finance_reconciliation import _reverse, accepted_links, append_link, 
 LIMIT = 2000
 VERSION = 'FINANCE-BULK-RECONCILIATION/1'
 OPERATIONS = ('RECONCILIATION','RECONCILIATION_UNDO')
+MONEY_FIELDS = ('adjusted_incoming','adjusted_outgoing','effective_income','net_consumption','available_result',
+                'pending_incoming','pending_outgoing','adjustment_incoming','adjustment_outgoing','gross_contributions')
 
 
 def _proof(*parts):
@@ -50,7 +53,8 @@ def _prospective(snapshot, canonical, ids, token):
             for source in (snapshot.sources.get(ref) for ref in refs))
         if item['kind']=='EXTERNAL_BALANCE_TRANSFER' and refs[0] in snapshot.sources:
             protected = bool(PAYROLL.search(normalize(snapshot.sources[refs[0]].description or '')))
-        cross_bill = item['kind']=='BILL_PAYMENT' and refs[1][0]=='OF_BILL' and refs[0][1]!=refs[1][1]
+        cross_bill = (item['kind']=='BILL_PAYMENT' and 'external_card' not in item
+                      and refs[1][0]=='OF_BILL' and refs[0][1]!=refs[1][1])
         credit_ref = tuple(item.get('card_credit',()))
         source = snapshot.sources.get(refs[0])
         credit = snapshot.sources.get(credit_ref)
@@ -103,6 +107,22 @@ def _undo(snapshot, requested, reason):
     return plan,items
 
 
+def _payment_findings(before, after):
+    after_amount = {fact.link:fact.amount for fact in after[0] if fact.rule=='BILL_PAYMENT_DUPLICATE'}
+    findings = []
+    for fact in before[0]:
+        if fact.rule!='BILL_PAYMENT_DUPLICATE':
+            continue
+        covered = after_amount.get(fact.link,ZERO)
+        if covered < fact.amount:
+            bill, = fact.related
+            findings.append({'reason':'REVERSAL_REOPENS_BILL_PAYMENT','link_id':fact.link,
+                             'bill':list(bill),'payment':list(fact.source.ref),'currency':fact.source.currency,
+                             'suppressed_before':decimal_text(fact.amount),'suppressed_after':decimal_text(covered),
+                             'payment_returning_to_pending':decimal_text(fact.amount-covered)})
+    return findings
+
+
 def _plan(snapshot, request, undo, *, financial=True):
     if undo:
         fields(request,('ids','reason'),('scope','detail_offset'))
@@ -131,21 +151,36 @@ def _plan(snapshot, request, undo, *, financial=True):
         after_links = [*snapshot.links,*({'link_id':f'preview-{index}','kind':item['kind'],
                        'revision':1,'definition':item} for index,item in plan)]
     counts = Counter(row['state'] for row in items)
-    digest = _proof(VERSION,{k:v for k,v in request.items() if k!='detail_offset'},token,items)
-    financial_digest = _proof(digest,filters.start,filters.end)
+    digest = _proof(VERSION,'billing-coverage-v2',{k:v for k,v in request.items() if k!='detail_offset'},token,items)
+    after = replace(snapshot,links=after_links)
+    # The integrity check is global even if the displayed interval excludes the payment.
+    reversal_bills = {source.bill for _,item in plan if item['kind']=='REVERSAL'
+                      and (source:=snapshot.sources.get(tuple(item['left']))) and source.card and source.bill}
+    check_payments = not undo and any(row['kind']=='BILL_PAYMENT' and tuple(row['definition']['right']) in reversal_bills
+                                      for row in snapshot.links)
+    before_facts,after_facts = (build(snapshot),build(after)) if financial or check_payments else (None,None)
+    findings = _payment_findings(before_facts,after_facts) if check_payments else []
+    financial_digest = _proof(digest,filters.start,filters.end,findings) if findings else _proof(digest,filters.start,filters.end)
     output = {'contract':VERSION,'digest':digest,'financial_digest':financial_digest,
-              'received':len(items),'counts':dict(counts),'confirmable':bool(plan) and not counts['REJECTED'],
+              'received':len(items),'counts':dict(counts),'confirmable':bool(plan) and not counts['REJECTED'] and not findings,
               'kinds':dict(Counter(item['kind'] for _,item in plan)),
               'items':items[offset:offset+50],'details_truncated':len(items)>50,
               'next_detail_offset':offset+50 if offset+50<len(items) else None}
+    if findings:
+        output.update(financial_findings=findings[offset:offset+50],financial_finding_count=len(findings))
     totals = defaultdict(lambda:money('0'))
     for _,item in plan:
         if 'amount' in item:
             totals[item['currency']]+=money(item['amount'])
     output['amounts'] = {k:decimal_text(v) for k,v in sorted(totals.items())}
     if financial:
-        output['adjusted'] = {'before':report(snapshot,filters,include_detail=False),
-                              'after':report(replace(snapshot,links=after_links),filters,include_detail=False)}
+        output['adjusted'] = {'before':report(snapshot,filters,include_detail=False,prepared=before_facts),
+                              'after':report(after,filters,include_detail=False,prepared=after_facts)}
+        old,new = (output['adjusted'][state]['currencies'] for state in ('before','after'))
+        output['adjusted_delta'] = {
+            currency:{key:decimal_text(money(new.get(currency,{}).get(key,'0'))-money(old.get(currency,{}).get(key,'0')))
+                      for key in MONEY_FIELDS} for currency in sorted(old.keys()|new.keys())
+        }
     snapshot.guard()
     return output,plan
 

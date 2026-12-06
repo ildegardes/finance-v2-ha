@@ -4,8 +4,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 import re
 
-from .open_finance_adjusted_sources import decimal_text
-from .open_finance_classification import normalize
+from .open_finance_adjusted_sources import currency_code, decimal_text
+from .open_finance_classification import money, normalize
 from .open_finance_query import civil
 from .open_finance_reconciliation import accepted_links, fields, invalid, snapshot_token
 
@@ -19,7 +19,7 @@ MAX_TOLERANCE = 7
 
 def _request(body, *, enhanced=False):
     optional = ('start','end','own_accounts','tolerance_days','offset','limit','kind')
-    fields(body,(),(*optional,'own_cards','order') if enhanced else optional)
+    fields(body,(),(*optional,'own_cards','order','small_credit') if enhanced else optional)
     start,end = body.get('start','0001-01-01'),body.get('end','9999-12-31')
     if not all(isinstance(day,str) and len(day)==10 and civil(day)==day for day in (start,end)) or start>end:
         invalid('INVALID_PERIOD')
@@ -67,10 +67,11 @@ def _proposal(kind,left,right,reason):
 def _transfer_suggestions(sources, labels, accounts, allocated, days, enhanced):
     index,applications,movements = defaultdict(list),defaultdict(list),[]
     for source in sources:
-        if not source.is_bank or source.ref[1:3] not in accounts or source.ref in allocated or not source.valid:
+        owner_declared = source.ref[1:3] in accounts
+        if not source.is_bank or (not enhanced and not owner_declared) or source.ref in allocated or not source.valid:
             continue
         desc = labels[source.ref]
-        if (enhanced and source.direction=='outgoing'
+        if (enhanced and owner_declared and source.direction=='outgoing'
             and source.nature=='AUTOMATIC_APPLICATION'):
             applications[source.ref[1:3],source.currency,source.amount,source.date].append(source)
         if (source.nature not in ('OWN_TRANSFER','UNKNOWN','INTERNAL') or not source.amount
@@ -92,7 +93,10 @@ def _transfer_suggestions(sources, labels, accounts, allocated, days, enhanced):
             continue
         pairs = candidates(source)
         status,reason,proposal = 'REVIEW','OWN_TRANSFER_COUNTERPART_UNOBSERVED',None
-        if len(pairs)==1:
+        declared = source.ref[1:3] in accounts
+        if enhanced and (not declared or any(pair.ref[1:3] not in accounts for pair in pairs)):
+            reason = 'OWN_TRANSFER_OWNER_UNCONFIRMED'
+        elif len(pairs)==1:
             other = pairs[0]
             reciprocal = candidates(other)
             if len(reciprocal)==1 and reciprocal[0].ref==source.ref:
@@ -109,8 +113,10 @@ def _transfer_suggestions(sources, labels, accounts, allocated, days, enhanced):
         elif pairs:
             reason = 'OWN_TRANSFER_AMBIGUOUS'
         entry = _item('OWN_TRANSFER',status,reason,source,pairs,proposal)
-        if enhanced and not pairs:
-            entry['counterpart_coverage'] = 'NOT_OBSERVED_IN_CONNECTED_ACCOUNTS'
+        if enhanced:
+            entry.update(counterpart_coverage='OBSERVED_CANDIDATES' if pairs else 'NOT_OBSERVED_IN_CONNECTED_ACCOUNTS',
+                         ownership='DECLARED' if declared and all(pair.ref[1:3] in accounts for pair in pairs) else 'UNCONFIRMED',
+                         tolerance_days=days)
         if enhanced and not pairs and source.direction=='incoming':
             followups = [application for day in _days(source.date,days) if day>source.date
                          for application in applications[source.ref[1:3],source.currency,source.amount,day]]
@@ -218,7 +224,8 @@ def _reversal_suggestions(sources, labels, books, enhanced):
             continue
         label = labels[source.ref]
         match = REVERSAL.match(label)
-        if not source.amount or not match and (not enhanced or source.nature!='REVERSAL'):
+        same_day_card_evidence = bool(enhanced and source.card and source.bill and not match and source.nature=='UNKNOWN')
+        if not source.amount or not match and (not enhanced or source.nature!='REVERSAL') and not same_day_card_evidence:
             continue
         entity = merchant(label,match)
         partial = bool(match and ' parcial ' in match[0])
@@ -226,11 +233,18 @@ def _reversal_suggestions(sources, labels, books, enhanced):
         candidates = [other for other in purchases[source.ref[1:3],source.currency,entity]
                       if 0<=before-date.fromisoformat(other.date).toordinal()<=(365 if enhanced else 120)
                       and (other.amount==source.amount or (partial or enhanced) and other.amount>source.amount)
+                      and (not same_day_card_evidence or other.date==source.date and other.bill==source.bill)
                       and (not enhanced or books.used[other.ref]<other.amount)]
         reason = ('REVERSAL_COUNTERPART_UNPROVEN' if not candidates else 'REVERSAL_COUNTERPART_AMBIGUOUS'
                   if len(candidates)>1 else 'REVERSAL_PARTIAL_MATCH' if partial else 'REVERSAL_EXACT_MATCH')
         if enhanced and len(candidates)==1:
             original = candidates[0]
+            if original.classification.get('state')!='CLASSIFIED':
+                yield _item('REVERSAL','REVIEW','ORIGINAL_CLASSIFICATION_REQUIRED',source,candidates)
+                continue
+            if original.classification.get('included') is False:
+                yield _item('REVERSAL','REVIEW','REVERSAL_COUNTERPART_UNPROVEN',source,candidates)
+                continue
             amount = min(source.amount-books.used[source.ref],original.amount-books.used[original.ref])
             if amount>0:
                 reason = 'REVERSAL_EXACT_MATCH' if amount==original.amount else 'REVERSAL_PARTIAL_MATCH'
@@ -263,6 +277,31 @@ def _salary_suggestions(sources, labels, accounts, allocated, days):
         else:
             reason = 'SALARY_PORTABILITY_AMBIGUOUS' if candidates else 'SALARY_ORIGIN_NOT_OBSERVED'
             yield _item('SALARY_PORTABILITY','REVIEW',reason,s,candidates)
+
+
+def _small_credit_groups(sources,labels,books,specification,start,end):
+    fields(specification,('currency','maximum'))
+    currency,maximum = specification['currency'],money(specification['maximum'])
+    if not currency_code(currency) or maximum is None or maximum<=0:
+        invalid()
+    groups = {}
+    for source in sources:
+        if (not source.card or not source.valid or source.direction!='incoming' or source.currency!=currency
+            or source.nature not in ('UNKNOWN','REVERSAL','ADJUSTMENT') or not start<=source.date<=end
+            or not 0<source.amount<=maximum):
+            continue
+        remaining = source.amount-books.used[source.ref]
+        if remaining<=0:
+            continue
+        label = labels[source.ref]
+        reason = 'EXPLICIT_ROUNDING_LABEL' if 'arredondamento' in label.split() else 'SMALL_CREDIT_UNASSIGNED'
+        key = (source.ref[1:3],source.bill or (),label,reason)
+        item = groups.setdefault(key,{'description':source.description,'bill':list(source.bill) if source.bill else None,
+                                      'currency':currency,'amount':Decimal(0),'count':0,'reason':reason})
+        item['amount']+=remaining
+        item['count']+=1
+    rows = sorted(groups.values(),key=lambda row:(-row['amount'],row['description'] or ''))
+    return {'total':len(rows),'items':[{**row,'amount':decimal_text(row['amount'])} for row in rows[:50]]}
 
 
 def suggestions(snapshot,body,*,enhanced=False):
@@ -308,5 +347,8 @@ def suggestions(snapshot,body,*,enhanced=False):
         for entry in eligible:
             entry['proposal']['evidence'] = f"OPERATIONAL:{entry['reason']}:{token}"
     snapshot.guard()
-    return {'contract':'FINANCE-RECONCILIATION-SUGGESTIONS/1','total':len(ordered),'offset':offset,
-            'counts':dict(Counter(entry['reason'] for entry in ordered)),'items':items}
+    result = {'contract':'FINANCE-RECONCILIATION-SUGGESTIONS/1','total':len(ordered),'offset':offset,
+              'counts':dict(Counter(entry['reason'] for entry in ordered)),'items':items}
+    if enhanced and 'small_credit' in body:
+        result['small_credit_groups'] = _small_credit_groups(sources,labels,books,body['small_credit'],start,end)
+    return result

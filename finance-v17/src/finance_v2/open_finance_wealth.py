@@ -250,6 +250,7 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
     total=0
     income=defaultdict(lambda: defaultdict(Decimal))
     cash_components=defaultdict(lambda: defaultdict(Decimal))
+    observed_dividends=defaultdict(list)
     precision=4 if q.get('group')=='year' else 7
     page_size,number=q['page_size'],q['page']
     offset=(number-1)*page_size
@@ -287,6 +288,8 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
                 continue
             label,currency,amount=combined['kind'],combined['currency'],combined['amount']
             component = _cash_component(combined)
+            if component=='DIVIDEND_CASH' and row['instrument_id'] and currency:
+                observed_dividends[row['account_id'],row['instrument_id'],row['date'],currency].append(row['activity_id'])
             if component and currency:
                 cash_components[(row['date'][:precision],currency)][component]+=Decimal(amount)
                 combined['cash_component']=component
@@ -302,6 +305,18 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
                 combined.update(presented_amount=_format(value),fx=quote)
                 items.append(combined)
             total+=1
+    for item in items:
+        component = item.get('cash_component')
+        if component not in ('WITHHOLDING','WITHHOLDING_ADJUSTMENT','UNVERIFIED_TAX_SIGN','UNIDENTIFIED'):
+            continue
+        key = (item['account_id'],item['instrument_id'],item['date'],item['currency'])
+        candidates = observed_dividends.get(key,())
+        state = ('TYPE_OR_SIGN_UNPROVEN' if component in ('UNIDENTIFIED','UNVERIFIED_TAX_SIGN')
+                 else 'CANDIDATE' if len(candidates)==1 else 'AMBIGUOUS' if candidates else 'UNOBSERVED')
+        item['dividend_association'] = {'state':state,'candidate_count':len(candidates),
+                                        'basis':'OBSERVED_ACCOUNT_ASSET_DATE_CURRENCY'}
+        if state=='CANDIDATE':
+            item['dividend_association']['activity_reference'] = ['ST_ACTIVITY',item['account_id'],candidates[0]]
     totals=[{'month':period,'currency':currency,'components':{k:_format(v) for k,v in values.items()}}
             for (period,currency),values in sorted(income.items(),reverse=True)]
     dividends = []

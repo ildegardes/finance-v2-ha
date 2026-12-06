@@ -3,7 +3,8 @@ import {countBR} from './open-finance-labels.js';
 
 const key=()=>'finv17-'+Array.from(crypto.getRandomValues(new Uint8Array(16)),value=>value.toString(16).padStart(2,'0')).join('');
 const paths={reconciliation:'/open-finance/reconciliation/bulk/',rules:'/open-finance/classification/bulk-rules/',
-  taxonomy:'/open-finance/classification/taxonomy/'};
+  taxonomy:'/open-finance/classification/taxonomy/',
+  catalogBatch:'/open-finance/classification/taxonomy/batch/',categoryPatch:'/open-finance/classification/category-patch/'};
 const kinds={OWN_TRANSFER:'Transferência própria',BILL_PAYMENT:'Pagamento de fatura',REVERSAL:'Estorno',
   SALARY_PORTABILITY:'Portabilidade salarial',BILL_BASIS:'Base da fatura',MANUAL_IMPORT:'Vínculo com lançamento manual',
   CROSS_CURRENCY_TRANSFER:'Remessa entre moedas',EXTERNAL_BALANCE_TRANSFER:'Transferência de saldo externo'};
@@ -14,7 +15,9 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
   const source=ref=>Array.isArray(ref)?ref.join(' / '):'';
   const insertion=section.querySelector('.actions');
   for(const [label,open] of [['Conciliar em massa',openReconciliation],['Cadastrar regras em massa',openRules],
-    ['Organizar categorias',openTaxonomy]]){
+    ['Organizar categorias',openTaxonomy],['Cadastrar taxonomia em lote',()=>openBulkEdit('catalogBatch','Cadastrar taxonomia em lote')],
+    ['Corrigir somente categorias',()=>openBulkEdit('categoryPatch','Corrigir somente categorias')],
+    ['Revisar finalidades',openPurposeReview]]){
     const button=document.createElement('button');
     button.type='button';
     button.className='quiet';
@@ -41,6 +44,9 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
       (data.details_truncated?'<div class="actions"><button type="button" data-preview-prev '+
         (!body.detail_offset?'disabled':'')+'>Anterior</button><button type="button" data-preview-next '+
         (data.next_detail_offset==null?'disabled':'')+'>Próximos vínculos</button></div>':'')+
+      (data.financial_findings?.length?'<ul>'+data.financial_findings.map(finding=>html('li',
+        'Pagamento '+finding.link_id+' voltaria às pendências em '+finding.payment_returning_to_pending+
+        ' '+finding.currency+' após o estorno. Revise a composição da fatura.')).join('')+'</ul>':'')+
       financialPreviewSummary(data.adjusted,esc)+(data.confirmable?
         '<form><label><input type="checkbox" required> Confirmo a seleção e o impacto apresentados.</label>'+
         '<button type="submit">'+(undo?'Confirmar reversão':'Confirmar lote')+'</button></form>':'');
@@ -97,6 +103,62 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
   const lookup='<form data-find-batch><label>ID do lote ou chave de confirmação<input name="id" required pattern="(finv17-)?[0-9a-f]{32}"></label>'+
     '<button type="submit">Consultar auditoria</button></form>';
   const close='<button type="button" class="quiet" data-close-editor>Fechar</button>';
+
+  function openBulkEdit(type,title){
+    const box=dialog(title,'<form data-plan><label>Solicitação no formato JSON<textarea name="proposal" rows="8" required></textarea></label>'+
+      '<button type="submit">Simular alterações</button>'+close+'</form><div data-plan-result></div>');
+    const form=box.querySelector('[data-plan]'),node=box.querySelector('[data-plan-result]');
+    let revision=0;
+    form.oninput=()=>{revision++;node.replaceChildren();};
+    dialogSubmit(box,form,async()=>{
+      const current=revision;
+      let body;
+      try{body=JSON.parse(form.elements.proposal.value);}catch{throw {code:'CLASSIFICATION_INVALID'};}
+      const data=await request(type,'preview',body);
+      if(!box.open||current!==revision)return;
+      node.innerHTML=html('p',countBR.format(data.eligible??data.count)+' itens na prévia')+
+        '<ul>'+((data.items||data.groups)||[]).map(item=>html('li',item.name?
+          [item.name,item.kind,item.action].join(' · '):'Categoria '+item.category_id+' · '+item.applied+' registros')).join('')+'</ul>'+
+        financialPreviewSummary(data.adjusted,esc)+(data.confirmation_token?
+        '<form><label><input type="checkbox" required> Confirmo as alterações da prévia.</label>'+
+        '<button type="submit">Confirmar alterações</button></form>':'');
+      if(!data.confirmation_token)return;
+      const proof={request:body,digest:data.digest,confirmation_token:data.confirmation_token,confirmed:true};
+      if(type==='catalogBatch')proof.idempotency_key=key();
+      if(data.financial_digest)proof.financial_digest=data.financial_digest;
+      dialogSubmit(box,node.querySelector('form'),async()=>{
+        if(current!==revision)return;
+        const result=await request(type,'confirm',proof);
+        node.textContent=result.event?'Evento '+result.event+' registrado.':'Lote '+result.id+' registrado.';
+        onRulesChanged();
+        reload();
+      });
+    });
+  }
+
+  function openPurposeReview(){
+    const box=dialog('Revisar finalidades','<form><label>Situação<select name="resolution"><option value="">Todas</option>'+
+      '<option value="PROVISIONAL">Provisória</option><option value="PROBABLE">Provável</option>'+
+      '<option value="LEGACY_GENERIC">Categoria genérica anterior</option></select></label>'+
+      '<button type="submit">Consultar</button>'+close+'</form><div data-purpose></div>');
+    const form=box.querySelector('form'),node=box.querySelector('[data-purpose]');
+    const {start,end}=getScope();
+    let offset=0;
+    async function load(){
+      const resolution=form.elements.resolution.value;
+      const data=await api('/open-finance/classification/bulk/purpose-review',{method:'POST',body:{
+        scope:{...(start?{start}:{}),...(end?{end}:{})},offset,limit:20,...(resolution?{resolution}:{})}});
+      if(!box.open||form.elements.resolution.value!==resolution)return;
+      node.innerHTML=html('p',countBR.format(data.total)+' registros')+'<ul class="of-category-list">'+
+        data.items.map(item=>html('li',[item.description,item.previous.category,
+          item.previous.currency,item.previous.date].filter(Boolean).join(' · '))).join('')+'</ul>'+
+        (data.next_offset==null?'':'<button type="button" data-next-purpose>Mais registros</button>');
+      const next=node.querySelector('[data-next-purpose]');
+      if(next)next.onclick=()=>{offset=data.next_offset;load().catch(error=>{node.textContent=error.code||'Consulta indisponível.';});};
+    }
+    dialogSubmit(box,form,()=>{offset=0;return load();});
+    form.requestSubmit();
+  }
 
   function openTaxonomy(){
     const box=dialog('Organizar categorias e subcategorias',

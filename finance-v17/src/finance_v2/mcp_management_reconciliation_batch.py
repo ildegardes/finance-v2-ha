@@ -18,7 +18,8 @@ BATCH_PROPOSAL = obj({**PROPOSAL['properties'],'kind':choices(*sorted(LINK_KINDS
                       'destination_amount':DECIMAL,'destination_currency':CURRENCY,
                       'owner_attested':choices(True),'intermediary':string(120),
                       'card_credit':PROPOSAL['properties']['left'],'identified_fees':CHARGE,
-                      'identified_taxes':CHARGE},PROPOSAL['required'])
+                      'identified_taxes':CHARGE,'external_card':obj({'label':string(80),'due_date':DATE},
+                                                                     ('label','due_date'))},PROPOSAL['required'])
 PREVIEW = obj({"proposals":array(BATCH_PROPOSAL,domain.LIMIT,1),"selection":array(INDEX,domain.LIMIT,1),
                "scope":SCOPE,"detail_offset":INDEX},("proposals",))
 UNDO = obj({"ids":array(HEX_ID,domain.LIMIT,1),"reason":string(500),"scope":SCOPE,"detail_offset":INDEX},("ids","reason"))
@@ -33,6 +34,7 @@ def _confirm_schema(request):
 
 
 GROUPS = obj({**OPERATIONAL_SUGGESTIONS['properties'],"own_cards":OPERATIONAL_SUGGESTIONS['properties']['own_accounts'],
+              "small_credit":obj({"currency":CURRENCY,"maximum":DECIMAL},("currency","maximum")),
               "order":choices("date","amount","status"),
               "kind":choices("OWN_TRANSFER","BILL_PAYMENT","REVERSAL","SALARY_PORTABILITY")})
 SCHEMAS = {"groups":GROUPS,"preview":PREVIEW,"confirm":_confirm_schema(PREVIEW),

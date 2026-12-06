@@ -12,7 +12,7 @@ from .open_finance import SyncError
 from .open_finance_adjusted_sources import PROJECTION_SECONDS
 from .open_finance_classification import (
     Classifier, Facts, NATURES, bank_name, classification_contract, custom_decision,
-    encode, invalid, native, normalize, string,
+    encode, invalid, money, native, normalize, string,
 )
 from .open_finance_classification_admin import (
     MAX_MATCHES, RESULT_INPUT, _append, _category_key, _identity, _impact, _manual_result, _required,
@@ -28,7 +28,8 @@ SCOPE = (*IDENTITY[:2], 'start', 'end', 'product', 'direction', 'currency', 'sta
 CONFIDENCE = ('HIGH','MEDIUM','LOW')
 GEOGRAPHY = re.compile(r'(?: *niter(?:oi|o|i) *bra| *rio *de *janeiro? *bra)$')
 INSTALLMENT = re.compile(r' (?:parcela|parc) [0-9]{1,2} [0-9]{1,2}$')
-GENERIC = re.compile(r'^(?:pix|pagamento|transferencia|mercado pago|paypal|picpay|pagseguro|mercado livre|amazon|shopee)(?: |$)')
+CARD_INSTALLMENT = re.compile(r'\s+(?:parc(?:ela)?\s*)?(\d{1,2})\s*/\s*(\d{1,2})\s*$',re.I)
+GENERIC = re.compile(r'^(?:pix|pagamento|transferencia|mercado pago|paypal|picpay|pagseguro|mercado livre|amazon|shopee|zigpay|paygo)(?: |$)')
 
 
 @dataclass
@@ -44,7 +45,11 @@ class Movement:
 
     @property
     def merchant(self):
-        value = INSTALLMENT.sub('', GEOGRAPHY.sub('', self.facts.normalized))
+        original = self.facts.description
+        installment = CARD_INSTALLMENT.search(original) if self.facts.product=='CREDIT' else None
+        text = (normalize(original[:installment.start()]) if installment and
+                0<int(installment[1])<=int(installment[2])<=48 else self.facts.normalized)
+        value = INSTALLMENT.sub('', GEOGRAPHY.sub('', text))
         value = GEOGRAPHY.sub('',value)
         if re.fullmatch(r'raia(?:[0-9]+| drogasil(?: sa)?)',value):
             value = 'raia drogasil'
@@ -53,7 +58,7 @@ class Movement:
     @property
     def context(self):
         facts = self.facts
-        return (facts.key[0], facts.product, facts.direction, facts.currency, self.merchant)
+        return (*facts.key[:2], facts.product, facts.direction, facts.currency, self.merchant)
 
 
 def _scope(raw):
@@ -73,14 +78,17 @@ def _scope(raw):
     return raw
 
 
-def _movements(db, settings, scope):
+def _movements(db, settings, scope, *, identities=None):
     views = connection_views(db,settings)
     ids = sorted(cid for cid,view in views.items() if view.enabled and not view.historical
                  and cid==scope.get('connection_id',cid))
     norm = lru_cache(maxsize=4096)(normalize)
     classifier = Classifier(db,ids,normalize_text=norm)
     evidence = {cid:classifier.scope(cid) for cid in ids}
-    rows = db.execute("""SELECT t.connection_id,t.parent_id,t.external_id,t.payload_json,t.payload_hash,t.last_run_id,
+    selected = ("""AND (t.connection_id,t.parent_id,t.external_id) IN
+          (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?))"""
+                if identities is not None else '')
+    rows = db.execute(f"""SELECT t.connection_id,t.parent_id,t.external_id,t.payload_json,t.payload_hash,t.last_run_id,
             coalesce(o.sequence,0) AS first_sequence,json_extract(a.payload_json,'$.type') AS product,
             a.payload_hash AS account_hash,e.decision_json AS previous_json
         FROM of_resource_records t JOIN of_resource_records a
@@ -97,10 +105,11 @@ def _movements(db, settings, scope):
           AND (? IS NULL OR json_extract(t.payload_json,'$.currencyCode')=?)
           AND (? IS NULL OR substr(json_extract(t.payload_json,'$.date'),1,10)>=?)
           AND (? IS NULL OR substr(json_extract(t.payload_json,'$.date'),1,10)<=?)
+          {selected}
         ORDER BY t.connection_id,t.parent_id,t.external_id LIMIT ?""",
         (encode(ids),*(scope.get(k) for k in ('account_id','account_id','product','product','currency','currency',
                                              'start','start','end','end')),
-         MAX_MATCHES+1)).fetchall()
+         *((encode(list(identities)),) if identities is not None else ()),MAX_MATCHES+1)).fetchall()
     if len(rows)>MAX_MATCHES:
         raise SyncError('CLASSIFICATION_LIMIT',409)
     decode = json.JSONDecoder(parse_float=Decimal).decode
@@ -119,7 +128,9 @@ def _movements(db, settings, scope):
         merchant = data.get('merchant')
         merchant = merchant if isinstance(merchant,dict) else {}
         label = merchant.get('name')
-        mcc = str(merchant.get('mcc',data.get('mcc','')))
+        card = data.get('creditCardMetadata')
+        card_mcc = card.get('payeeMCC') if isinstance(card,dict) else None
+        mcc = str(card_mcc or merchant.get('mcc') or data.get('mcc',''))
         movements.append(Movement(facts,decision,state,fingerprint,row['previous_json'],protected,
                                   norm(label) if isinstance(label,str) and label.strip() else None,
                                   mcc if re.fullmatch(r'[0-9]{4}',mcc) else None))
@@ -313,9 +324,39 @@ def read(db,settings,action,body):
             'offset':offset,'amount_order':'WITHIN_CURRENCY' if order=='amount' else None}
 
 
+def purpose_review(db,settings,body):
+    _required(body,(),('scope','offset','limit','resolution'))
+    offset,limit = _page(body)
+    scope = _scope(body.get('scope',{}))
+    resolution = body.get('resolution')
+    if resolution not in (None,'PROVISIONAL','PROBABLE','LEGACY_GENERIC'):
+        invalid()
+    _,movements = _movements(db,settings,scope)
+    results = []
+    for movement in movements:
+        facts = movement.facts
+        if not _in_scope(movement,scope):
+            continue
+        decision = classification_contract(movement.decision,facts)
+        purpose = decision['purpose_resolution']
+        if purpose in ('PROVISIONAL','PROBABLE','LEGACY_GENERIC') and (not resolution or resolution==purpose):
+            results.append((facts.currency or '',-abs(facts.amount or Decimal(0)),facts.key,movement))
+    results.sort()
+    return {'total':len(results),'offset':offset,'next_offset':offset+limit if offset+limit<len(results) else None,
+            'items':[_details(item[3]) for item in results[offset:offset+limit]]}
+
+
 def _plan(db,settings,request):
-    _required(request,('groups',),('scope','exclude','confidence','category','nature','max_items'))
+    _required(request,('groups',),('scope','exclude','confidence','category','nature','max_items','materiality'))
     scope = _scope(request.get('scope',{}))
+    limits = None
+    if 'materiality' in request:
+        budget = request['materiality']
+        _required(budget,('movement_max','group_max','total_max'))
+        limits = tuple(money(budget[name]) for name in ('movement_max','group_max','total_max'))
+        if (any(value is None or value<=0 for value in limits) or not limits[0]<=limits[1]<=limits[2]
+            or scope.get('direction')!='outgoing' or not scope.get('currency')):
+            invalid('CLASSIFICATION_MATERIALITY_SCOPE')
     entries,excluded = request['groups'],request.get('exclude',[])
     limit = request.get('max_items',DEFAULT_LIMIT)
     if (not isinstance(entries,list) or len(entries)>MAX_LIMIT or not isinstance(excluded,list)
@@ -367,10 +408,24 @@ def _plan(db,settings,request):
             raise SyncError('CLASSIFICATION_DECISION_REQUIRED',422)
         result = {'id':key,'proposed':after,'confidence':group['confidence'],'rules':group['rules'],'reason':group['reason'],
                   'applied':0,'excluded':0}
+        if limits:
+            candidates = [movement for movement in group['rows'] if movement.facts.key not in excludes
+                          and movement.facts.status=='POSTED' and abs(movement.facts.amount)<=limits[0]
+                          and (movement.facts.product=='CREDIT' or not GENERIC.match(movement.merchant))
+                          and movement.decision.get('nature') not in ('OWN_TRANSFER','CARD_PAYMENT','SALARY','APPLICATION','REDEMPTION')]
+            amount = sum((abs(movement.facts.amount) for movement in candidates),Decimal(0))
+            if after['nature']!='EXPENSE' or amount>limits[1] or approved_amounts[scope['currency']]+amount>limits[2]:
+                candidates = []
+            eligible_keys = {movement.facts.key for movement in candidates}
+            after['purpose_resolution'] = 'PROVISIONAL'
         for movement in group['rows']:
             facts,before = movement.facts,movement.decision
             if facts.key in excludes or facts.status!='POSTED':
                 reasons['EXPLICIT_EXCLUSION' if facts.key in excludes else 'BANK_PENDING']+=1
+                result['excluded']+=1
+                continue
+            if limits and facts.key not in eligible_keys:
+                reasons['MATERIALITY_OR_PROTECTED']+=1
                 result['excluded']+=1
                 continue
             if len(plan)>=limit:
@@ -393,18 +448,74 @@ def _plan(db,settings,request):
               'start':min(dates),'end':max(dates),'impact':_impact(impact),'exclusions':reasons,
               'amounts':{currency:format(amount,'f') for currency,amount in sorted(approved_amounts.items())},
               'group_count':len(results),'groups':results[:PAGE_LIMIT],'sample':sample}
+    if limits:
+        direct['materiality'] = {'currency':scope['currency'],**request['materiality']}
     return direct,plan,results
 
 
-def preview(admin,db,request,deadline,*,token_only=False):
+def preview(admin,db,request,deadline,*,token_only=False,category_only=False):
     from .open_finance_adjusted import financial_preview
     with localcontext() as context:
         context.prec = 90
-        direct,plan,groups = _plan(db,admin.service.settings,request)
+        planner = _category_plan if category_only else _plan
+        direct,plan,groups = planner(db,admin.service.settings,request)
     scope = {'start':direct['start'],'end':direct['end'],'currency':'ALL','history':False}
     adjusted = financial_preview(db,admin.service.settings,admin.service.clock.today(),scope,plan,
                                  deadline=deadline,token_only=token_only,include_affected_dates=True)
     return {**direct,'adjusted':adjusted,'financial_digest':admin._financial_digest(direct['digest'],adjusted)},plan,groups
+
+
+def _category_plan(db,settings,request):
+    _required(request,('patches',))
+    patches = request['patches']
+    if not isinstance(patches,list) or not 1<=len(patches)<=MAX_LIMIT:
+        invalid('CLASSIFICATION_LIMIT')
+    entries = {}
+    for patch in patches:
+        _required(patch,('identity','event','category_id'),('subcategory_id',))
+        key = _identity(patch['identity'])
+        if key in entries or any(type(value) is not int or not 0<value<2**63 for value in
+                (patch['category_id'],*(patch[key] for key in ('event','subcategory_id') if patch.get(key) is not None))):
+            invalid()
+        entries[key] = patch
+    _, movements = _movements(db,settings,{},identities=entries)
+    if len(movements)!=len(entries):
+        raise SyncError('CLASSIFICATION_STALE',409)
+    category_ids = encode(sorted({entry['category_id'] for entry in entries.values()}))
+    categories = dict(db.execute("SELECT id,name FROM categories WHERE active=1 AND id IN (SELECT value FROM json_each(?))",
+                                 (category_ids,)).fetchall())
+    children = {(row['category_id'],row['id']):row['name'] for row in db.execute("""SELECT id,category_id,name
+        FROM of_finance_subcategories WHERE active=1 AND category_id IN (SELECT value FROM json_each(?))""",(category_ids,))}
+    taxonomy = {'category','category_id','subcategory','subcategory_id'}
+    signature = sha256(encode(request).encode())
+    plan, rows, dates = [],[],[]
+    groups = {}
+    for movement in movements:
+        facts,before = movement.facts,movement.decision
+        patch = entries[facts.key]
+        event,category,child = patch['event'],patch['category_id'],patch.get('subcategory_id')
+        if movement.state!='CLASSIFIED' or facts.status!='POSTED' or before.get('event')!=event:
+            raise SyncError('CLASSIFICATION_STALE',409)
+        if category not in categories or child is not None and (category,child) not in children:
+            raise SyncError('RESOURCE_NOT_FOUND',404)
+        after = {key:value for key,value in before.items() if key not in taxonomy|{'event'}}
+        after.update(category=categories[category],category_id=category)
+        if child is not None:
+            after.update(subcategory=children[category,child],subcategory_id=child)
+        if {key:before[key] for key in taxonomy if key in before}=={key:after[key] for key in taxonomy if key in after}:
+            continue
+        signature.update(encode([facts.key,movement.fingerprint,before,after]).encode())
+        plan.append((facts.key,event,movement.previous_json,encode(before),encode(after)))
+        rows.append((facts,before,after,'category_only'))
+        dates.append(facts.date)
+        group = groups.setdefault((category,child),{'category_id':category,'subcategory_id':child,'applied':0})
+        group['applied'] += 1
+    if not plan:
+        raise SyncError('CLASSIFICATION_EMPTY_SELECTION',422)
+    grouped = list(groups.values())
+    return {'digest':signature.hexdigest(),'mode':'CATEGORY_ONLY','eligible':len(plan),'fields':sorted(taxonomy),
+            'start':min(dates),'end':max(dates),'impact':_impact(rows),
+            'group_count':len(groups),'groups':grouped[:PAGE_LIMIT]},plan,grouped
 
 
 def _replay(db,body,actor,digest,financial):
@@ -416,10 +527,12 @@ def _replay(db,body,actor,digest,financial):
         return {'id':existing['id'],'applied':existing['applied_count'],'replayed':True}
 
 
-def apply(admin,db,body,actor):
+def apply(admin,db,body,actor,*,category_only=False):
     _required(body,('request','digest','financial_digest','confirmed'))
     if body['confirmed'] is not True:
         invalid('CLASSIFICATION_CONFIRMATION_REQUIRED')
+    if not isinstance(body['request'],dict) or category_only != ('patches' in body['request']):
+        invalid()
     digest = string(body['digest'],64)
     financial = string(body['financial_digest'],64)
     request_fields = {'bulk':body['request'],'financial_digest':financial}
@@ -429,7 +542,7 @@ def apply(admin,db,body,actor):
         if existing:
             return existing
         try:
-            direct,plan,groups = preview(admin,db,body['request'],deadline,token_only=True)
+            direct,plan,groups = preview(admin,db,body['request'],deadline,token_only=True,category_only=category_only)
         except SyncError as error:
             if error.code in ('CLASSIFICATION_EMPTY_SELECTION','CLASSIFICATION_LIMIT','RESOURCE_NOT_FOUND'):
                 raise SyncError('CLASSIFICATION_STALE',409) from error

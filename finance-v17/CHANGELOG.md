@@ -1,3 +1,11 @@
+## 0.1.51-open-finance.1 — estabilização operacional
+
+- Prévia de estorno identifica pagamentos que voltariam às pendências e exige revisão da composição da fatura.
+- Fallback explícito de consumo para pagamentos de cartão externo e substituição progressiva por detalhes vinculados.
+- Revisão de estornos compostos e microcréditos, correções de ocorrência por data de compra e invariantes da projeção.
+- Identidade utilizável de atividades SnapTrade e evidência de associação de retenções a dividendos.
+- Cadastro em lote da taxonomia, correção somente de categorias, aliases com escopo e revisão de finalidades provisórias.
+
 ## 0.1.50-open-finance.1 — qualidade e conciliação financeira
 
 - Conciliação em lote com prévia ajustada, seleção explícita, auditoria e reversão.

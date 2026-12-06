@@ -309,12 +309,25 @@ def build(snapshot,overrides=None,*,diagnose=False):
             _issue(issues,s,'REVERSAL_COUNTERPART_UNPROVEN',amount=decimal_text(amount))
         for bill,link in payments.get(s.ref,()):
             capacity = budgets.get(bill,ZERO)
-            covered = min(money(link['amount']),capacity,amount)
+            allocation = money(link['amount'])
+            covered = min(allocation,capacity,amount)
             if covered:
                 budgets[bill] -= covered
                 amount -= covered
                 items.append(Fact(s,covered,'pending_outgoing','BILL_PAYMENT_DUPLICATE','suppressed',
                                   'BILL_AMOUNT_REPRESENTED',related=(bill,),link=link['link_id']))
+            if external:=link.get('external_card'):
+                if amount:
+                    estimate = replace(s,date=external['due_date'],nature='EXPENSE',category='Cartão externo estimado',
+                                       category_id=None,subcategory=None,subcategory_id=None)
+                    _append_disposition(items,estimate,amount,'EXTERNAL_CARD_ESTIMATED_CONSUMPTION',
+                                        related=(bill,),link=link['link_id'],group='consumption')
+                    _issue(issues,estimate,'EXTERNAL_CARD_PARTIAL_COVERAGE',amount=decimal_text(amount))
+                    amount = ZERO
+            elif covered < allocation:
+                _issue(issues,s,'BILL_PAYMENT_COVERAGE_GAP',link_id=link['link_id'],bill=list(bill),
+                       allocated=decimal_text(allocation),suppressed=decimal_text(covered),
+                       amount=decimal_text(allocation-covered))
         if s.ref[0]=='LOCAL_INVOICE_PAYMENT':
             covered = min(amount,local_payment_budget.get(s.bill,ZERO))
             if covered:

@@ -11,10 +11,10 @@ from uuid import uuid4
 from .open_finance import OpenFinanceService, SyncError
 from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, currency_code, decimal_text, load_snapshot
 from .open_finance_classification import encode, money, normalize, string
-from .open_finance_query import read_view
+from .open_finance_query import civil, read_view
 
 OFFICIAL = {'EXPENSE_PAYMENT','REVENUE_RECEIPT','LOCAL_CARD'}
-SOURCE_TYPES = OFFICIAL | {'OF_TRANSACTION','OF_BILL','LOCAL_INVOICE','ST_ACTIVITY'}
+SOURCE_TYPES = OFFICIAL | {'OF_TRANSACTION','OF_BILL','LOCAL_INVOICE','ST_ACTIVITY','EXTERNAL_STATEMENT'}
 BASIS_FIELDS = ('previous_balance','refinanced_principal','new_charges','credits')
 LEGACY_LINK_KINDS = {'MANUAL_IMPORT','OWN_TRANSFER','BILL_PAYMENT','BILL_BASIS'}
 LINK_KINDS = LEGACY_LINK_KINDS | {'REVERSAL','SALARY_PORTABILITY','CROSS_CURRENCY_TRANSFER','EXTERNAL_BALANCE_TRANSFER'}
@@ -33,7 +33,7 @@ def reference(raw):
     if not isinstance(raw,list) or not raw or not isinstance(raw[0],str) or raw[0] not in SOURCE_TYPES:
         invalid()
     kind = raw[0]
-    if len(raw)!=(4 if kind.startswith('OF_') else 3 if kind=='ST_ACTIVITY' else 2):
+    if len(raw)!=(4 if kind.startswith('OF_') else 3 if kind in ('ST_ACTIVITY','EXTERNAL_STATEMENT') else 2):
         invalid()
     ref = tuple(string(value,200) for value in raw)
     if len(ref)==2 and (not ref[1].isascii() or not ref[1].isdecimal() or len(ref[1])>19 or not 0<int(ref[1])<2**63 or str(int(ref[1]))!=ref[1]):
@@ -53,7 +53,7 @@ def amount_text(raw, *, zero=False):
 def definition(body):
     fx_fields = ('destination_amount','destination_currency','owner_attested','intermediary')
     fields(body,('kind','left','currency','evidence'),
-           ('right','amount','components','card_credit','identified_fees','identified_taxes',*fx_fields))
+           ('right','amount','components','card_credit','identified_fees','identified_taxes','external_card',*fx_fields))
     kind = body['kind']
     if not isinstance(kind,str) or kind not in LINK_KINDS or not currency_code(body['currency']):
         invalid()
@@ -90,6 +90,16 @@ def definition(body):
         invalid()
     if kind!='CROSS_CURRENCY_TRANSFER' and ('identified_fees' in body or 'identified_taxes' in body):
         invalid()
+    if 'external_card' in body:
+        external = body['external_card']
+        fields(external,('label','due_date'))
+        if kind!='BILL_PAYMENT' or result.get('owner_attested') is not True or 'card_credit' in body:
+            invalid()
+        label = string(external['label'],80).strip()
+        day = external['due_date']
+        if not label or not isinstance(day,str) or civil(day)!=day:
+            invalid()
+        result['external_card'] = {'label':label,'due_date':day}
     if 'card_credit' in body:
         credit = reference(body['card_credit'])
         if kind!='BILL_PAYMENT' or credit[0]!='OF_TRANSACTION' or not result.get('owner_attested'):
@@ -111,7 +121,12 @@ def definition(body):
             or kind=='OWN_TRANSFER' and (right[0]!='OF_TRANSACTION' or left[1:3]==right[1:3])
             or kind in ('REVERSAL','SALARY_PORTABILITY') and right[0]!='OF_TRANSACTION'
             or kind=='CROSS_CURRENCY_TRANSFER' and right[0]!='ST_ACTIVITY'
-            or kind=='BILL_PAYMENT' and right[0] not in ('OF_BILL','LOCAL_INVOICE')):
+            or kind=='BILL_PAYMENT' and right[0] not in ('OF_BILL','LOCAL_INVOICE','EXTERNAL_STATEMENT')):
+            invalid()
+        external = result.get('external_card')
+        if right[0]=='EXTERNAL_STATEMENT' and (not external or right[2]!='cycle-'+external['due_date']):
+            invalid()
+        if external and right[0] not in ('OF_BILL','EXTERNAL_STATEMENT'):
             invalid()
         if kind=='OWN_TRANSFER' and right<left:
             left,right = right,left
@@ -148,6 +163,23 @@ class Allocations:
             self.basis[left] = item
             return None
         source = snapshot.sources.get(left)
+        if kind=='BILL_PAYMENT' and 'external_card' in item:
+            target = snapshot.bills.get(right)
+            amount = money(item['amount'])
+            if (not source or not source.valid or not source.is_bank or source.reversed_on
+                or source.direction!='outgoing' or source.currency!=currency or source.nature!='CARD_PAYMENT'
+                or source.classification.get('state')!='CLASSIFIED'
+                or source.classification.get('participation')!='INCLUDE'):
+                return 'EXTERNAL_CARD_PAYMENT_UNPROVEN'
+            if target and (target.historical or target.currency!=currency
+                           or target.date!=item['external_card']['due_date']):
+                return 'EXTERNAL_STATEMENT_CONFLICT'
+            if amount!=source.amount or self.used[left] or not self._available(left,source.amount,amount,kind):
+                return 'ALLOCATION_EXCEEDS_SOURCE'
+            self.used[left]+=amount
+            self.used[right]+=amount
+            self.kinds[left]=kind
+            return None
         if kind=='EXTERNAL_BALANCE_TRANSFER':
             amount = money(item['amount'])
             if (not source or not source.valid or not source.is_bank or source.currency!=currency
@@ -311,11 +343,14 @@ def _candidates(snapshot, body):
         if (other.ref[0] not in OFFICIAL or not other.valid or other.reversed_on or other.currency!=source.currency
             or other.direction!=source.direction or bool(other.card)!=bool(source.card)):
             continue
-        days = abs((date.fromisoformat(other.date)-date.fromisoformat(source.date)).days)
+        comparable = other.original_date or other.date
+        origin = source.original_date or source.date
+        days = abs((date.fromisoformat(comparable)-date.fromisoformat(origin)).days)
         if days<=7:
             candidates.append((abs(other.amount-source.amount),days,other.ref,other))
     return {'contract':'FINANCE-RECONCILIATION/1','confirmed':False,'count':len(candidates),
             'items':[{'reference':list(other.ref),'category':other.category,'date':other.date,
+                      'purchase_date':other.original_date,'appropriation_date':other.date,
                       'amount':decimal_text(other.amount),'currency':other.currency,'distance_days':days}
                      for _,days,_,other in sorted(candidates)[:50]]}
 
@@ -401,7 +436,8 @@ def execute(app, op, actor, body, query, *, scoped_replay=False):
         invalid()
     if op in ('reconciliation_preview','reconciliation_confirm'):
         item = body.get('proposal',{}) if op=='reconciliation_confirm' else body
-        if isinstance(item,dict) and isinstance(item.get('kind'),str) and item['kind'] in LINK_KINDS-LEGACY_LINK_KINDS:
+        if isinstance(item,dict) and ('external_card' in item or
+           isinstance(item.get('kind'),str) and item['kind'] in LINK_KINDS-LEGACY_LINK_KINDS):
             invalid()
     service = OpenFinanceService(app.settings,app.clock)
     today = service.clock.today()

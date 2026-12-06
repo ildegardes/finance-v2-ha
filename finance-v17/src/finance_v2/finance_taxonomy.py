@@ -106,3 +106,134 @@ def confirm(db, request, digest, actor, clock, key, correlation_id):
     result,replayed = execute_financial(db,client_id=actor,operation='taxonomy_update',key=key,
                                        payload={'request':request,'digest':digest},clock=clock,effect=effect)
     return {**result,'replayed':replayed}
+
+
+TAXONOMY_LIMIT = 200
+
+
+def _entry_name(value):
+    name = string(value,80).strip()
+    if not name:
+        invalid('TAXONOMY_INVALID')
+    return name,normalize_name(name)
+
+
+def _bulk_create_plan(db,request):
+    fields(request,(),('categories','subcategories'))
+    categories,children = request.get('categories',[]),request.get('subcategories',[])
+    if not isinstance(categories,list) or not isinstance(children,list) or not 1<=len(categories)+len(children)<=TAXONOMY_LIMIT:
+        invalid('TAXONOMY_LIMIT')
+    defaults = {row['normalized_name']:dict(row) for row in db.execute('SELECT * FROM categories')}
+    subcategories = {(row['category_id'],row['normalized_name']):dict(row)
+                     for row in db.execute('SELECT * FROM of_finance_subcategories')}
+    parents,seen,categories_out,children_out = {},set(),[],[]
+    for entry in categories:
+        fields(entry,('key','name'))
+        key = string(entry['key'],64).strip()
+        name,norm = _entry_name(entry['name'])
+        if not key or key in parents or norm in seen:
+            invalid('TAXONOMY_DUPLICATE',409)
+        stored = defaults.get(norm)
+        if stored and not stored['active']:
+            invalid('TAXONOMY_PARENT_ARCHIVED',409)
+        parents[key] = stored['id'] if stored else key
+        seen.add(norm)
+        categories_out.append({'kind':'category','key':key,'name':name,'normalized_name':norm,
+                               'id':stored['id'] if stored else None,'action':'REUSE' if stored else 'CREATE'})
+    seen.clear()
+    for entry in children:
+        fields(entry,('name',),('category_id','parent_key'))
+        if ('category_id' in entry)==('parent_key' in entry):
+            invalid('TAXONOMY_INVALID')
+        if 'parent_key' in entry:
+            parent = parents.get(string(entry['parent_key'],64).strip())
+        else:
+            parent = entry['category_id']
+            if type(parent) is not int or not any(row['active'] and row['id']==parent for row in defaults.values()):
+                parent = None
+        if parent is None:
+            invalid('RESOURCE_NOT_FOUND',404)
+        name,norm = _entry_name(entry['name'])
+        pair = (parent,norm)
+        if pair in seen:
+            invalid('TAXONOMY_DUPLICATE',409)
+        seen.add(pair)
+        stored = subcategories.get(pair)
+        if stored and not stored['active']:
+            invalid('TAXONOMY_NAME_CONFLICT',409)
+        children_out.append({'kind':'subcategory','parent':parent,'name':name,'normalized_name':norm,
+                             'id':stored['id'] if stored else None,'action':'REUSE' if stored else 'CREATE'})
+    return [*categories_out,*children_out]
+
+
+def batch_event(db,id):
+    row = db.execute("SELECT * FROM lifecycle_events WHERE id=? AND entity_type='TAXONOMY_BATCH'",(id,)).fetchone()
+    if row is None:
+        invalid('RESOURCE_NOT_FOUND',404)
+    return {'event':row['id'],'event_type':row['event_type'],'actor':row['actor'],'recorded_at':row['created_at'],
+            **json.loads(row['metadata_json'])}
+
+
+def _archive_plan(db,request):
+    fields(request,('reverse_event',))
+    source = batch_event(db,request['reverse_event'])
+    if source['event_type']!='BATCH_CREATED' or db.execute("""SELECT 1 FROM lifecycle_events
+            WHERE entity_type='TAXONOMY_BATCH' AND event_type='BATCH_REVERSED'
+            AND entity_id=?""",(source['event'],)).fetchone():
+        invalid('TAXONOMY_STALE',409)
+    created = [item for item in source['items'] if item['action']=='CREATE']
+    result = []
+    for item in reversed(created):
+        kind,id = item['kind'],item['id']
+        current = _row(db,kind,id)
+        counts = _counts(db,kind,id)
+        covered_children = sum(child['kind']=='subcategory' and child.get('category_id')==id for child in created)
+        if current['name']!=item['name'] or not current['active'] or current['display_order'] or any(
+            count>(covered_children if key=='of_finance_subcategories' else 0) for key,count in counts.items()
+        ):
+            invalid('TAXONOMY_REFERENCES_OR_CHANGE',409)
+        result.append({**item,'action':'ARCHIVE'})
+    return result
+
+
+def preview_batch(db,request):
+    items = _archive_plan(db,request) if 'reverse_event' in request else _bulk_create_plan(db,request)
+    digest = sha256(encode([CONTRACT,request,items]).encode()).hexdigest()
+    return {'contract':CONTRACT,'digest':digest,'confirmable':any(item['action']!='REUSE' for item in items),
+            'items':items,'count':len(items)}
+
+
+def confirm_batch(db,request,digest,actor,clock,key,correlation_id):
+    def effect():
+        plan = preview_batch(db,request)
+        if not plan['confirmable'] or plan['digest']!=digest:
+            invalid('TAXONOMY_STALE',409)
+        parents,items = {},[]
+        for item in plan['items']:
+            item = dict(item)
+            kind,action = item['kind'],item['action']
+            if action=='ARCHIVE':
+                db.execute(f"UPDATE {TABLES[kind]} SET active=0 WHERE id=?",(item['id'],))
+            elif kind=='category':
+                if action=='CREATE':
+                    item['id'] = db.execute("INSERT INTO categories(name,normalized_name,active) VALUES(?,?,1)",
+                                            (item['name'],item['normalized_name'])).lastrowid
+                parents[item['key']] = item['id']
+            elif kind=='subcategory':
+                parent = item.pop('parent')
+                item['category_id'] = parents[parent] if isinstance(parent,str) else parent
+                if action=='CREATE':
+                    item['id'] = db.execute("""INSERT INTO of_finance_subcategories(category_id,name,normalized_name)
+                        VALUES(?,?,?)""",(item['category_id'],item['name'],item['normalized_name'])).lastrowid
+            item.pop('normalized_name',None)
+            items.append(item)
+        reverse = request.get('reverse_event')
+        event = audit_event(db,'TAXONOMY_BATCH',reverse or 0,'BATCH_REVERSED' if reverse else 'BATCH_CREATED',
+                            actor,correlation_id,clock,{'items':items,'digest':digest,'reverse_event':reverse})
+        return 'TAXONOMY_BATCH',event,{'event':event,'count':sum(item['action']!='REUSE' for item in items)}
+    result,replayed = execute_financial(db,client_id=actor,operation='taxonomy_batch',key=key,
+                                       payload={'request':request,'digest':digest},clock=clock,effect=effect)
+    if 'event' not in result:
+        recorded = batch_event(db,result['resource_id'])
+        result = {'event':recorded['event'],'count':sum(item['action']!='REUSE' for item in recorded['items'])}
+    return {**result,'replayed':replayed}

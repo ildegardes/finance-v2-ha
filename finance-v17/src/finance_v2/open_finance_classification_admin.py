@@ -34,7 +34,7 @@ SEEDS = (
     ('jcp','COR JSCP','incoming','INVESTMENT_INCOME','Proventos','JCP','entrada'),
 )
 RESULT_INPUT = {'category','nature','review','participation','exclusion_reason','category_id','subcategory_id',
-                'subcategory','investment','note','provent','asset','principal_only'}
+                'subcategory','investment','note','provent','asset','principal_only','purpose_resolution'}
 
 
 def _present_movement(db,key):
@@ -208,11 +208,13 @@ class ClassificationAdmin:
             from . import open_finance_bulk as bulk
             from .open_finance_adjusted_sources import PROJECTION_SECONDS
             with closing(self.service._db()) as db:
-                if action=='bulk_apply':
-                    return bulk.apply(self,db,body,actor)
+                if action in ('bulk_apply','bulk_category_apply'):
+                    return bulk.apply(self,db,body,actor,category_only=action=='bulk_category_apply')
                 with read_view(db,seconds=PROJECTION_SECONDS) as deadline:
-                    if action=='bulk_preview':
-                        return bulk.preview(self,db,body,deadline)[0]
+                    if action in ('bulk_preview','bulk_category_preview'):
+                        return bulk.preview(self,db,body,deadline,category_only=action=='bulk_category_preview')[0]
+                    if action=='bulk_purpose_review':
+                        return bulk.purpose_review(db,self.service.settings,body)
                     if action=='bulk_result':
                         return bulk.result(db,body)
                     if action in ('bulk_groups','bulk_coverage'):

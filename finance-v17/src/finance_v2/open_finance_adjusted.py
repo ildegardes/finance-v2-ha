@@ -122,6 +122,8 @@ class Totals:
                 self.breakdown['investment_settlements_'+fact.source.direction] += fact.amount
             if fact.rule=='CONFIRMED_EXTERNAL_CONTRIBUTION':
                 self.breakdown['external_contributions'] += fact.amount
+            if fact.rule=='EXTERNAL_CARD_ESTIMATED_CONSUMPTION':
+                self.breakdown['estimated_external_card_consumption'] += fact.amount
             if fact.source.nature=='REVERSAL' and fact.group!='consumption':
                 self.breakdown['reversals_outside_consumption'] += fact.amount
         elif fact.rule=='OWN_TRANSFER':
@@ -220,17 +222,17 @@ def _coverage(snapshot,filters):
             'collection_total':len(rows),'period_completeness_established':False}
 
 
-def report(snapshot,filters,overrides=None,*,include_detail=True):
+def report(snapshot,filters,overrides=None,*,include_detail=True,prepared=None):
     with localcontext() as context:
         context.prec = 96
-        return _report(snapshot,filters,overrides,include_detail=include_detail)
+        return _report(snapshot,filters,overrides,include_detail=include_detail,prepared=prepared)
 
 
-def _report(snapshot,filters,overrides,*,include_detail):
+def _report(snapshot,filters,overrides,*,include_detail,prepared=None):
     if include_detail and filters.view=='facts':
         return _facts_view(snapshot,filters)
     detail = include_detail and filters.diagnostics
-    facts,issues,stale,clinic,links = build(snapshot,overrides,diagnose=detail)
+    facts,issues,stale,clinic,links = prepared if prepared is not None else build(snapshot,overrides,diagnose=detail)
     visible = [fact for fact in facts if fact.source.date<=snapshot.today and filters.matches(fact.source,fact.group)]
     selected_issues = [(s,reason,extra) for s,reason,extra in issues if filters.matches(s,unknown=True)
                        and (s.date is None or s.date<=snapshot.today)]

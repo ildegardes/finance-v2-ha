@@ -24,6 +24,11 @@ def _definition(rule):
 
 
 def _proven_overlap(first,second):
+    if 'aliases' in first or 'aliases' in second:
+        def conditions_for(rule):
+            base = {key:value for key,value in rule.items() if key!='aliases'}
+            return [base,*({**base,'description':alias} for alias in rule.get('aliases',()))]
+        return any(_proven_overlap(left,right) for left in conditions_for(first) for right in conditions_for(second))
     common = ('connection_id','account_id','product','direction','category','operation','currency','connector_id')
     if any(key in first and key in second and first[key]!=second[key] for key in common):
         return False
