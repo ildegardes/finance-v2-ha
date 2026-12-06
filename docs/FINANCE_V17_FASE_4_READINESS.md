@@ -14,4 +14,3 @@ A futura camada de visualização deve consumir os fatos e os mesmos totais can�
 | Homologação operacional física | Pendente. |
 
 A conclusão requer ausência de divergência financeira inexplicada e risco relevante de duplicidade, além da aprovação operacional. Finalidades pendentes e lacunas de cobertura podem continuar visíveis. O percentual da fila classificada, por si só, é insuficiente como critério.
-

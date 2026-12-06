@@ -19,4 +19,3 @@
 ## Critério para poker
 
 Enquanto houver apenas PIX, preserve `ADJUSTMENT` e o efeito em caixa. Um futuro contrato pode receber `session_id`, moeda, identidade da partida, instante e referência da evidência. Registre cacife, compra adicional e devolução de principal como movimentos de principal. Vincule transferências entre jogadores à liquidação comprovada. Registre ganho ou perda realizados somente com a liquidação e o principal reconciliados. A soma líquida de PIX é insuficiente para inferir o resultado de uma partida.
-

@@ -42,4 +42,3 @@ Referência `0.1.50-open-finance.1` no commit `2ba77fe15ccfe1fe47a38ce17f83e76bd
 | Despesas não identificadas | Revisão / Despesa sem finalidade confirmada | Finalidade provisória com retorno à fila de revisão. |
 
 As propostas não foram aplicadas. Quantifique a cobertura por moeda e confira exemplos antes da criação. Use patch histórico com revisão explícita para as transações já classificadas que forem selecionadas.
-
