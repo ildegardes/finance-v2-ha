@@ -1,3 +1,12 @@
+## 0.1.53-open-finance.1 — Fluxos financeiros
+
+- Seis vistas do Sankey para fluxo econômico, fluxo de caixa, categorias, lançamentos, comparação e qualidade financeira.
+- Contrato somente leitura FINANCE-SANKEY/1, baseado na projeção FINANCE-ADJUSTED/1. Inclui gráficos conservados, alternativas tabulares, privacidade e exportações.
+- Nova ferramenta MCP finance_get_financial_sankey. As 103 definições anteriores e o schema 22 são preservados.
+- Atualização manual pelo canal regular do Supervisor. Consulte o procedimento de backup e rollback antes de atualizar.
+
+O Supervisor exige confirmação manual para instalar esta versão. [Validação pós-atualização e rollback](../docs/FINANCE_V17_FASE_4_POS_ATUALIZACAO.md)
+
 ## 0.1.52-open-finance.1 — Correções da homologação da Fase 3.6
 
 - O fallback de cartão externo informa o pré-requisito ausente na própria prévia e rejeita datas marcadas como estimadas.
