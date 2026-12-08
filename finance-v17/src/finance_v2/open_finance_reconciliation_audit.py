@@ -47,7 +47,7 @@ def describe(source):
 
 def result_row(kind, status, reason, source, alternatives=(), **extra):
     refs = [item['reference'] for item in alternatives]
-    return {'id': identifier(kind, source.ref, refs, reason), 'kind': kind, 'status': status,
+    return {'id': identifier(kind, source.ref, refs, reason, extra.get('link_id')), 'kind': kind, 'status': status,
             'reason': reason, 'confidence': CONFIDENCE[status], 'source': describe(source),
             'alternatives': list(alternatives), **extra}
 

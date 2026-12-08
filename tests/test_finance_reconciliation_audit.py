@@ -1,6 +1,10 @@
 """Read-only audit, authenticated correction and regression patterns."""
+from dataclasses import replace
+from decimal import Decimal
 import unittest
 
+from finance_v2.open_finance_adjusted_sources import Bill, Snapshot, Source
+from finance_v2.open_finance_reconciliation import Allocations, definition
 import test_mcp_management as management
 from test_open_finance_adjusted import STAMP
 
@@ -108,6 +112,41 @@ class ReconciliationAuditTests(unittest.TestCase):
         self.assertEqual(overlap['counts'],{'AMBIGUOUS':1})
         self.assertIsNone(overlap['items'][0]['impact'])
         self.assertNotIn('proposal',overlap['items'][0])
+
+    def test_card_evidence_checks_the_statement_due_date_and_the_actual_installment(self):
+        left = ('OF_TRANSACTION','bank-test','account-CREDIT','card-item')
+        right = ('LOCAL_CARD','53')
+        bank_bill = ('OF_BILL','bank-test','account-CREDIT','bank-statement')
+        local_bill = ('LOCAL_INVOICE','15')
+        shared = {'currency':'BRL','direction':'outgoing','original_date':'2026-11-02','date':'2026-11-02',
+                  'status':'POSTED','nature':'EXPENSE','classification':{'state':'CLASSIFIED','included':True}}
+        observed = Source(left,Decimal('89.49'),card='account-CREDIT',bill=bank_bill,installment=(2,12),**shared)
+        manual = Source(right,Decimal('85.13'),card='local:7',bill=local_bill,installment=(17,2),**shared)
+        a = Bill(bank_bill,'2026-11-12','BRL',Decimal('110.65'),'bank-test',None,None,'account-CREDIT',None)
+        b = Bill(local_bill,'2026-11-13','BRL',Decimal('110.65'),None,None,None,'local:7',None)
+        snapshot = Snapshot({left:observed,right:manual},{bank_bill:a,local_bill:b},[],{},[],{},'2026-12-31',{},0)
+        plan = definition({'kind':'MANUAL_IMPORT','left':list(left),'right':list(right),'amount':'89.49',
+                           'currency':'BRL','evidence':'Synthetic statement',
+                           'manual_evidence':{'recorded_amount':'85.13','statement_reference':'case-15',
+                                              'account_verified':True}})
+        self.assertEqual(Allocations().accept(snapshot,plan),'MANUAL_CARD_STATEMENT_MISMATCH')
+        snapshot.bills[local_bill] = replace(b,date=a.date)
+        snapshot.sources[right] = replace(manual,installment=(17,3))
+        self.assertEqual(Allocations().accept(snapshot,plan),'MANUAL_CARD_INSTALLMENT_MISMATCH')
+        snapshot.sources[right] = manual
+        books = Allocations()
+        self.assertIsNone(books.accept(snapshot,plan))
+        self.assertEqual((books.used[left],books.used[right]),(Decimal('89.49'),Decimal('85.13')))
+        self.assertIsNotNone(books.accept(snapshot,plan))
+
+    def test_linked_allocations_remain_distinct_across_pages(self):
+        manual = self.manual('Amber Residence', 69500, '2026-11-15')
+        observed = self.imported('amber', 'PIX Amber Residence', '695.00', '2026-11-15')
+        self.fixture.link('MANUAL_IMPORT',observed,manual,'300')
+        self.fixture.link('MANUAL_IMPORT',observed,manual,'395')
+        audit = self.audit(kind='MANUAL_IMPORT',status='LINKED')
+        self.assertEqual(audit['pagination']['total'],2)
+        self.assertEqual(len({row['id'] for row in audit['items']}),2)
 
     def test_batch_confirmation_and_reversal_restore_original(self):
         self.manual('Velarium Services', 123456, '2026-10-03','2026-10-05')
