@@ -1,0 +1,411 @@
+"""Read-only consistency and duplicate audit over the canonical snapshot."""
+from collections import Counter, defaultdict
+from datetime import date
+from decimal import Decimal, localcontext
+from hashlib import sha256
+
+from .open_finance_adjusted import PARAMS, Filters
+from .open_finance_adjusted_facts import _group, build
+from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, decimal_text, load_snapshot
+from .open_finance_audit_evidence import broker_rows, brokerage, recurrence_rows, recurring
+from .open_finance_classification import encode, normalize
+from .open_finance_operational_reconciliation import _days, _salary_suggestions, operational_entries
+from .open_finance_query import read_view
+from .open_finance_reconciliation import Allocations, OFFICIAL, accepted_links, invalid, snapshot_token
+
+CONTRACT = 'FINANCE-RECONCILIATION-AUDIT/1'
+MAX_ALTERNATIVES = 12
+EXTRA = {'window', 'status', 'kind', 'origin', 'confidence', 'snapshot'}
+ORIGINS = ('OFFICIAL', 'OF_TRANSACTION', 'OF_BILL', 'ST_ACTIVITY', 'LOCAL_INVOICE_PAYMENT')
+STATES = ('PREVIEWABLE', 'REVIEW', 'AMBIGUOUS', 'LINKED', 'INELIGIBLE')
+KINDS = ('MANUAL_IMPORT', 'OWN_TRANSFER', 'SALARY_PORTABILITY', 'BILL_PAYMENT', 'REVERSAL', 'INVESTMENT',
+         'RECURRENCE', 'SOURCE_QUALITY', 'IMPORTED_OVERLAP')
+CONFIDENCE = {'PREVIEWABLE':'EVIDENCE_TO_REVIEW', 'REVIEW':'UNPROVEN', 'AMBIGUOUS':'CONFLICTING',
+              'LINKED':'EXPLICITLY_CONFIRMED', 'INELIGIBLE':'UNAVAILABLE'}
+LOCAL_ORIGINS = OFFICIAL | {'LOCAL_INVOICE', 'REVENUE_OCCURRENCE', 'EXPENSE_OCCURRENCE'}
+NOISE = frozenset(('pix', 'ted', 'pagamento', 'compra', 'cartao', 'debito', 'credito', 'transferencia',
+                   'recebido', 'enviado', 'ltda', 'santander', 'itau', 'banco', 'ref', 'mensalidade'))
+
+
+def terms(description):
+    return {word for word in normalize(description or '').split() if len(word) >= 3 and any(c.isalpha() for c in word)
+            and word not in NOISE}
+
+
+def identifier(*fields):
+    return sha256(encode(fields).encode()).hexdigest()
+
+
+def describe(source):
+    return {'reference': list(source.ref), 'origin': 'OFFICIAL' if source.ref[0] in LOCAL_ORIGINS else source.ref[0],
+            'description': source.description, 'amount': decimal_text(source.amount), 'currency': source.currency,
+            'direction': source.direction,
+            'date': source.date, 'original_date': source.original_date, 'institution': source.institution,
+            'account_id': source.account, 'card_id': source.card, 'nature': source.nature, 'status': source.status,
+            'bill': list(source.bill) if source.bill else None, 'installment': list(source.installment) if source.installment else None}
+
+
+def result_row(kind, status, reason, source, alternatives=(), **extra):
+    refs = [item['reference'] for item in alternatives]
+    return {'id': identifier(kind, source.ref, refs, reason), 'kind': kind, 'status': status,
+            'reason': reason, 'confidence': CONFIDENCE[status], 'source': describe(source),
+            'alternatives': list(alternatives), **extra}
+
+
+def cycle_date(snapshot, source):
+    bill = snapshot.bills.get(source.bill)
+    return bill.date if bill and bill.currency == source.currency else None
+
+
+def manual_matches(snapshot, scope, days, token, included, links, spent):
+    by_day = defaultdict(list)
+    by_term = defaultdict(list)
+    words = {}
+    manual = []
+    linked = defaultdict(list)
+    for link in links:
+        if link['kind'] == 'MANUAL_IMPORT':
+            linked[tuple(link['right'])].append(link)
+    for source in snapshot.sources.values():
+        if (source.ref[0] not in OFFICIAL | {'OF_TRANSACTION'} or not source.currency or not source.amount
+                or not source.date or source.date > snapshot.today or source.historical and not scope.history):
+            continue
+        words[source.ref] = terms(source.description)
+        if source.ref[0] in OFFICIAL:
+            manual.append(source)
+            continue
+        comparison_day = source.original_date if source.card else source.date
+        if not comparison_day:
+            continue
+        key = (source.direction, source.currency, bool(source.card), comparison_day)
+        by_day[key, source.amount].append(source)
+        for term in words[source.ref]:
+            by_term[key, term].append(source)
+
+    rows = []
+    claims = Counter()
+    unsafe_claims = set()
+    seen_oversize = set()
+    for booked in manual:
+        snapshot.guard()
+        current = linked.get(booked.ref, ())
+        if current:
+            for link in current:
+                imported = snapshot.sources.get(tuple(link['left']))
+                if imported and (matches(scope, booked) or matches(scope, imported)):
+                    rows.append(result_row('MANUAL_IMPORT', 'LINKED', 'CONFIRMED_MANUAL_IMPORT', booked,
+                                            [describe(imported)], link_id=link['link_id'], impact=None))
+            continue
+        if booked.reversed_on or not booked.valid:
+            if matches(scope, booked):
+                rows.append(result_row('MANUAL_IMPORT','INELIGIBLE','MANUAL_REVERSED_OR_UNAVAILABLE',booked,impact=None))
+            continue
+        start = booked.original_date if booked.card else booked.date
+        if not start:
+            continue
+        candidates = {}
+        overflow = False
+        for day in _days(start, days):
+            key = (booked.direction, booked.currency, bool(booked.card), day)
+            buckets = [by_day[key, booked.amount], *(by_term[key, term] for term in sorted(words[booked.ref]))]
+            for bucket in buckets:
+                if len(bucket) > MAX_ALTERNATIVES:
+                    overflow = True
+                    if id(bucket) not in seen_oversize:
+                        unsafe_claims.update(item.ref for item in bucket)
+                        seen_oversize.add(id(bucket))
+                for observed in bucket[:MAX_ALTERNATIVES]:
+                    if observed.reversed_on or observed.ref in spent:
+                        continue
+                    common = words[booked.ref] & words[observed.ref]
+                    amount_matches = booked.amount == observed.amount
+                    if not common and (not amount_matches or day != start):
+                        continue
+                    signals = []
+                    risks = ['ACCOUNT_BINDING_NOT_PROVEN']
+                    if common:
+                        signals.append('BENEFICIARY_TOKEN')
+                    else:
+                        risks.append('BENEFICIARY_NOT_PROVEN')
+                    if amount_matches:
+                        signals.append('EXACT_AMOUNT')
+                    else:
+                        risks.append('AMOUNT_DIVERGENCE')
+                    if day == start:
+                        signals.append('EXACT_EVENT_DATE')
+                    if booked.card:
+                        if cycle_date(snapshot, booked) and cycle_date(snapshot, booked) == cycle_date(snapshot, observed):
+                            signals.append('MATCHING_STATEMENT_DUE_DATE')
+                        else:
+                            risks.append('CARD_CYCLE_NOT_PROVEN')
+                        risks.append('CARD_BINDING_NOT_PROVEN')
+                    if not observed.valid:
+                        risks.append('IMPORT_NOT_POSTED_OR_INELIGIBLE')
+                    if observed.nature not in ('EXPENSE','INCOME','UNKNOWN','CHARGE','TAX') and observed.nature != booked.nature:
+                        risks.append('NATURE_MISMATCH')
+                    accounted = (included.get(booked.ref) == booked.amount and included.get(observed.ref) == observed.amount)
+                    if not accounted:
+                        risks.append('DOUBLE_COUNT_NOT_PROVEN')
+                    entry = {**describe(observed), 'signals':signals, 'risks':risks,
+                             'amount_difference':decimal_text(observed.amount-booked.amount),
+                             'distance_days':abs((date.fromisoformat(day)-date.fromisoformat(start)).days)}
+                    rank = (not common,not amount_matches,entry['distance_days'],observed.ref)
+                    candidates[observed.ref] = (rank, entry, observed)
+        if not candidates and not overflow:
+            continue
+        ordered = sorted(candidates.values())
+        for _, _, observed in ordered:
+            claims[observed.ref] += 1
+        rows.append((booked, ordered, overflow or len(ordered) > MAX_ALTERNATIVES))
+
+    for row in rows:
+        if isinstance(row, dict):
+            yield row
+            continue
+        booked, ordered, overflow = row
+        if not (matches(scope, booked) or any(matches(scope, observed) for _, _, observed in ordered)):
+            continue
+        alternatives = [entry for _, entry, _ in ordered[:MAX_ALTERNATIVES]]
+        ambiguous = overflow or len(ordered) > 1 or any(
+            claims[observed.ref] > 1 or observed.ref in unsafe_claims for _, _, observed in ordered)
+        status, reason, proposal, impact = 'REVIEW', 'MANUAL_EVENT_EVIDENCE_REQUIRED', None, None
+        if ambiguous:
+            status, reason = 'AMBIGUOUS', 'COMPETING_OR_TRUNCATED_CANDIDATES'
+        elif alternatives:
+            _, entry, observed = ordered[0]
+            if 'AMOUNT_DIVERGENCE' in entry['risks']:
+                reason = 'MANUAL_AMOUNT_DIVERGES'
+            if set(entry['risks']) == {'ACCOUNT_BINDING_NOT_PROVEN'}:
+                proposed = {'kind': 'MANUAL_IMPORT','left': list(observed.ref),'right': list(booked.ref),
+                            'amount': decimal_text(booked.amount),'currency': booked.currency,
+                            'evidence': f'OPERATIONAL:CONSISTENCY_AUDIT:{token}'}
+                if Allocations().accept(snapshot, proposed) is None:
+                    status, reason, proposal = 'PREVIEWABLE', 'EXACT_EVENT_REQUIRES_OWNER_REVIEW', proposed
+                    impact = booked.amount if matches(scope, booked) and matches(scope, observed) else None
+        yield result_row('MANUAL_IMPORT',status,reason,booked,alternatives,
+                         candidates_total=len(ordered),truncated=overflow,impact=decimal_text(impact),
+                         **({'proposal':proposal} if proposal else {}))
+
+
+def matches(scope, source):
+    return scope.matches(source, _group(source) if source.direction in ('incoming', 'outgoing') else None)
+
+
+def operational_matches(snapshot, scope, days, token, books, links, kind):
+    supported = ('OWN_TRANSFER', 'REVERSAL', 'BILL_PAYMENT')
+    if kind and kind not in (*supported, 'SALARY_PORTABILITY'):
+        return
+    sources = [source for source in snapshot.sources.values()
+               if source.ref[0] == 'OF_TRANSACTION' and source.date and source.date <= snapshot.today
+               and source.currency and source.amount is not None and (scope.history or not source.historical)]
+    # Ownership is never inferred from connector labels or imported movements.
+    entries, labels = operational_entries(snapshot, books, links, sources, days, kind, set(), set(), enhanced=True)
+    if kind in (None, 'SALARY_PORTABILITY'):
+        bank_accounts = {source.ref[1:3] for source in sources if source.is_bank}
+        used = {ref for ref,value in books.used.items() if value>ZERO}
+        for entry in _salary_suggestions(sources, labels, bank_accounts, used, days):
+            if entry.pop('proposal', None):
+                entry['reason'] = 'SALARY_PORTABILITY_OWNER_UNCONFIRMED'
+            entries.append(entry)
+    for entry in entries:
+        snapshot.guard()
+        source = snapshot.sources[tuple(entry['source'])]
+        candidates = [snapshot.sources[tuple(ref)] for ref in entry['candidates']]
+        if not (matches(scope, source) or any(matches(scope, other) for other in candidates)):
+            continue
+        status = 'AMBIGUOUS' if entry['candidate_count'] > 1 or 'AMBIGUOUS' in entry['reason'] else 'REVIEW'
+        proposal = entry.get('proposal')
+        extra = {}
+        if proposal and Allocations().accept(snapshot, proposal) is None:
+            status = 'PREVIEWABLE'
+            extra['proposal'] = {**proposal, 'evidence': f"OPERATIONAL:{entry['reason']}:{token}"}
+        yield result_row(entry['kind'], status, entry['reason'], source, [describe(other) for other in candidates],
+                         candidates_total=entry['candidate_count'], truncated=len(candidates)<entry['candidate_count'],
+                         impact=None, **extra)
+
+
+def imported_overlap(snapshot, scope, included, spent):
+    movements = defaultdict(list)
+    for source in snapshot.sources.values():
+        if (source.ref[0] != 'OF_TRANSACTION' or source.ref in spent or source.date is None
+            or source.date > snapshot.today or source.historical and not scope.history
+            or not source.valid or included.get(source.ref) != source.amount or not source.amount):
+            continue
+        merchant = normalize(source.description or '')
+        if not terms(merchant):
+            continue
+        day = source.original_date if source.card else source.date
+        movements[source.currency, source.direction, source.amount, day, bool(source.card), merchant].append(source)
+    for bucket in movements.values():
+        snapshot.guard()
+        if len(bucket)<2 or not any(matches(scope, source) for source in bucket):
+            continue
+        ordered = sorted(bucket, key=lambda source: source.ref)
+        source, *alternatives = ordered
+        accounts = {(item.connection,item.account) for item in ordered}
+        yield result_row('IMPORTED_OVERLAP','AMBIGUOUS','REPEATED_IMPORT_WITHOUT_EVENT_ID',source,
+                         [describe(item) for item in alternatives[:MAX_ALTERNATIVES]],
+                         candidates_total=len(alternatives),truncated=len(alternatives)>MAX_ALTERNATIVES,
+                         distinct_accounts=len(accounts),impact=None)
+
+
+def transfer_scope(snapshot, scope, links):
+    by_currency = defaultdict(lambda: {'incoming':ZERO,'outgoing':ZERO,'both_legs':0,'one_leg':0})
+    for link in links:
+        if link['kind']!='OWN_TRANSFER':
+            continue
+        left, right = (snapshot.sources.get(tuple(link[key])) for key in ('left','right'))
+        if not left or not right:
+            continue
+        selected = [source for source in (left,right) if source.date<=snapshot.today and matches(scope, source)]
+        if selected:
+            bucket = by_currency[left.currency]
+            bucket['both_legs' if len(selected)==2 else 'one_leg'] += 1
+            for source in selected:
+                bucket[source.direction] += Decimal(link['amount'])
+    return {currency:{**bucket, 'incoming':decimal_text(bucket['incoming']),
+                      'outgoing':decimal_text(bucket['outgoing']), 'difference':decimal_text(bucket['incoming']-bucket['outgoing'])}
+            for currency,bucket in sorted(by_currency.items())}
+
+
+def audit_snapshot(snapshot, scope, *, days, state=None, kind=None, origin=None, confidence=None, prepared=None, expected=None,
+                   recurrence=None, brokers=()):
+    token = snapshot_token(snapshot)
+    signature = identifier(token, list((recurrence or {}).values()), brokers)
+    if expected and expected != signature:
+        invalid('PROJECTION_STALE',409)
+    with localcontext() as context:
+        context.prec = 96
+        facts, issues, stale, _, _ = prepared if prepared is not None else build(snapshot)
+        books, links, _ = accepted_links(snapshot)
+        included = defaultdict(lambda: ZERO)
+        buckets = defaultdict(lambda: [0,ZERO])
+        fact_ids = set()
+        duplicate_ids = 0
+        for fact in facts:
+            s = fact.source
+            if s.date > snapshot.today:
+                continue
+            if fact.disposition == 'included':
+                included[s.ref] += fact.amount
+            if scope.matches(s,fact.group):
+                key = (s.currency,s.direction,fact.group,fact.disposition)
+                buckets[key][0] += 1
+                buckets[key][1] += fact.amount
+                identity = fact.public()['id']
+                duplicate_ids += identity in fact_ids
+                fact_ids.add(identity)
+        spent = {ref for ref,value in books.used.items() if value>ZERO}
+        records = []
+        if kind in (None,'MANUAL_IMPORT'):
+            records.extend(manual_matches(snapshot,scope,days,token,included,links,spent))
+        if kind in (None,'IMPORTED_OVERLAP'):
+            records.extend(imported_overlap(snapshot,scope,included,spent))
+        if kind != 'MANUAL_IMPORT':
+            records.extend(operational_matches(snapshot, scope, days, token, books, links, kind))
+            recorded = {(tuple(row['source']['reference']), row['reason']) for row in records}
+            for source, reason, _ in issues:
+                if not scope.matches(source,unknown=True) or (source.date and source.date>snapshot.today):
+                    continue
+                if source.nature == 'REVERSAL' or 'REVERSAL' in reason:
+                    family = 'REVERSAL'
+                elif source.nature in ('INVESTMENT_INCOME','APPLICATION','REDEMPTION','CAPITAL_RETURN','INVESTMENT_SETTLEMENT'):
+                    family = 'INVESTMENT'
+                elif source.nature == 'SALARY':
+                    family = 'SALARY_PORTABILITY'
+                elif 'TRANSFER' in reason or source.nature == 'OWN_TRANSFER':
+                    family = 'OWN_TRANSFER'
+                elif source.card or source.bill or source.nature=='CARD_PAYMENT':
+                    family = 'BILL_PAYMENT'
+                else:
+                    family = 'SOURCE_QUALITY'
+                if (not kind or kind == family) and (source.ref,reason) not in recorded:
+                    recorded.add((source.ref,reason))
+                    records.append(result_row(family,'REVIEW',reason,source,impact=None))
+            for link in links:
+                family = link['kind']
+                if family == 'CROSS_CURRENCY_TRANSFER':
+                    family = 'INVESTMENT'
+                elif family == 'EXTERNAL_BALANCE_TRANSFER':
+                    family = 'OWN_TRANSFER'
+                if family not in KINDS or family=='MANUAL_IMPORT' or kind and kind!=family:
+                    continue
+                left = snapshot.sources.get(tuple(link['left']))
+                ref = tuple(link.get('right', ()))
+                right = snapshot.sources.get(ref) or snapshot.broker_transfers.get(ref)
+                if left and (matches(scope, left) or right and matches(scope, right)):
+                    records.append(result_row(family,'LINKED','CONFIRMED_LINK',left,
+                                              [describe(right)] if right else [],link_id=link['link_id'],impact=None))
+        if kind in (None, 'RECURRENCE'):
+            for source, flags, detail in recurrence_rows(recurrence or {}):
+                snapshot.guard()
+                if flags and (matches(scope, source) or scope.matches(source, _group(source), original=True)):
+                    records.append(result_row('RECURRENCE', 'REVIEW', flags[0], source, impact=None,
+                                              findings=flags, occurrence=detail))
+        if kind in (None, 'INVESTMENT'):
+            linked_brokers = {tuple(link['right']) for link in links if link['kind']=='CROSS_CURRENCY_TRANSFER'}
+            for source, detail in broker_rows(brokers):
+                snapshot.guard()
+                if source.ref not in linked_brokers and scope.matches(source, unknown=True):
+                    reason = ('BROKER_SETTLEMENT_UNOBSERVED' if not detail['settlement_date']
+                              else 'BROKER_BANK_COUNTERPART_UNPROVEN' if source.nature=='TRANSFER'
+                              else 'BROKER_ACTIVITY_CLASSIFICATION_REQUIRED' if source.nature in ('UNKNOWN','ADJUSTMENT')
+                              else 'BROKER_OPERATION_AND_SETTLEMENT_OBSERVED')
+                    records.append(result_row('INVESTMENT','REVIEW',reason,source,impact=None,operation=detail))
+        records = [row for row in records if (not state or row['status']==state)
+                   and (not confidence or row['confidence']==confidence)
+                   and (not origin or row['source']['origin']==origin or any(o['origin']==origin for o in row['alternatives']))]
+        records.sort(key=lambda row:(row['source']['date'] or '',row['id']),reverse=True)
+        status_counts = Counter(row['status'] for row in records)
+        by_currency = defaultdict(lambda: {'count':0, 'hypothetical_removal':ZERO, 'hypothetical_net':ZERO})
+        for row in records:
+            currency = row['source']['currency']
+            if currency:
+                by_currency[currency]['count'] += 1
+                if row['impact'] is not None:
+                    amount = Decimal(row['impact'])
+                    by_currency[currency]['hypothetical_removal'] += amount
+                    by_currency[currency]['hypothetical_net'] += amount if row['source']['direction']=='outgoing' else -amount
+        origins = Counter('OFFICIAL' if source.ref[0] in OFFICIAL else source.ref[0]
+                          for source in snapshot.sources.values() if scope.matches(source,unknown=True)
+                          and (not source.date or source.date<=snapshot.today))
+        start = (scope.page-1)*scope.page_size
+        snapshot.guard()
+        return {'contract':CONTRACT,'snapshot':signature,'projection_snapshot':token,'coverage':'PARTIAL_OR_UNPROVEN','window':days,
+                'coverage_limits':{'provider_checkpoints':dict(Counter(row['state'] for row in snapshot.coverage)),
+                                   'alternatives_per_source':MAX_ALTERNATIVES,'source_counts':dict(origins),
+                                   'local_occurrences':len(recurrence or {}),'broker_activities':len(brokers)},
+                'pagination':{'page':scope.page,'per_page':scope.page_size,'total':len(records),
+                              'has_more':start+scope.page_size<len(records)},'counts':dict(status_counts),
+                'by_kind':dict(Counter(row['kind'] for row in records)),
+                'confirmed_own_transfer_scope':transfer_scope(snapshot, scope, links),
+                'by_currency':{c:{**v,'hypothetical_removal':decimal_text(v['hypothetical_removal']),
+                                  'hypothetical_net':decimal_text(v['hypothetical_net'])} for c,v in sorted(by_currency.items())},
+                'fact_integrity':{'count':len(fact_ids)+duplicate_ids,'duplicate_ids':duplicate_ids,'stale_links':len(stale),
+                                  'totals':[{'currency':c,'direction':d,'group':g,'disposition':s,'count':n,
+                                             'amount':decimal_text(a)} for (c,d,g,s),(n,a) in sorted(buckets.items())]},
+                'items':records[start:start+scope.page_size]}
+
+
+def query_audit(db, settings, query, today):
+    if set(query) - (EXTRA | (PARAMS - {'view', 'diagnostics', 'disposition'})):
+        invalid()
+    extra = {key: value for key,value in query.items() if key in EXTRA}
+    if any(len(value)!=1 for value in extra.values()):
+        invalid()
+    scope = Filters.from_query({key:value for key,value in query.items() if key not in EXTRA})
+    opts = {key:value[0] for key,value in extra.items()}
+    days = opts.get('window','3')
+    if (days not in tuple(str(i) for i in range(8)) or opts.get('status') not in (*STATES,None)
+            or opts.get('kind') not in (*KINDS,None) or opts.get('origin') not in (*ORIGINS,None)
+            or opts.get('confidence') not in (*CONFIDENCE.values(),None)
+            or opts.get('snapshot') is not None and (len(opts['snapshot']) != 64
+            or any(c not in '0123456789abcdef' for c in opts['snapshot']))):
+        invalid()
+    with read_view(db,seconds=PROJECTION_SECONDS) as deadline:
+        snapshot = load_snapshot(db,settings,today,deadline)
+        occurrences = recurring(db,scope,snapshot.today)
+        activities = brokerage(db,scope,snapshot.today)
+        return audit_snapshot(snapshot,scope,days=int(days),state=opts.get('status'),kind=opts.get('kind'),
+                              origin=opts.get('origin'),confidence=opts.get('confidence'),expected=opts.get('snapshot'),
+                              recurrence=occurrences,brokers=activities)

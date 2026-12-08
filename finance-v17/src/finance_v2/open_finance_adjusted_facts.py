@@ -247,14 +247,17 @@ def build(snapshot,overrides=None,*,diagnose=False):
             continue
         imported, official = prepared[left],prepared[right]
         amount = money(link['amount'])
+        recorded = money(link['manual_evidence']['recorded_amount']) if 'manual_evidence' in link else amount
         used[left] += amount
-        used[right] += amount
-        matched = replace(imported,nature=official.nature,category=official.category,
-                          category_id=official.category_id,subcategory=official.subcategory,
-                          subcategory_id=official.subcategory_id,classification={**imported.classification,
+        used[right] += recorded
+        authoritative = (imported if 'manual_evidence' in link and official.nature=='INCOME'
+                         and imported.nature in ('SALARY','INVESTMENT_INCOME') else official)
+        matched = replace(imported,nature=authoritative.nature,category=authoritative.category,
+                          category_id=authoritative.category_id,subcategory=authoritative.subcategory,
+                          subcategory_id=authoritative.subcategory_id,classification={**imported.classification,
                           'effective_origin':'OFFICIAL','state':'CLASSIFIED'})
         _append_disposition(items,matched,amount,'MANUAL_CONCILIATION',related=(right,),link=link['link_id'])
-        items.append(Fact(official,amount,_group(official),'MANUAL_DUPLICATE','suppressed',
+        items.append(Fact(official,recorded,_group(official),'MANUAL_DUPLICATE','suppressed',
                           'CONFIRMED_MANUAL_IMPORT',related=(left,),link=link['link_id']))
     # Payment capacity is determined before filters and independently of payment dates.
     budgets = _report_budget(snapshot,bill_totals,books,items,issues,diagnostics)

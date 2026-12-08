@@ -10,6 +10,7 @@ from time import perf_counter, process_time
 from benchmark_open_finance_adjusted import peak_mib, seed
 from finance_v2.db import connect
 from finance_v2.finance_sankey import query_sankey
+from finance_v2.open_finance_reconciliation_audit import query_audit
 from finance_v2.open_finance_adjusted import query_report
 from test_open_finance_adjusted import ProjectionTests, TODAY
 
@@ -51,6 +52,7 @@ def run_benchmark(months, per_month, samples, stress):
         jobs = {'cards': lambda: execute(query_report, view='cards'),
                 'economic': lambda: execute(query_sankey, mode='economic'),
                 'details': lambda: execute(query_sankey, mode='details', page='2', page_size='25'),
+                'audit': lambda: execute(query_audit, page_size='25'),
                 'comparison': lambda: execute(query_sankey, mode='comparison',
                                               a_start='2026-10-01', a_end='2026-10-31')}
         print(json.dumps({'months': months, 'fixture_resource_rows': records, 'per_month': per_month}))

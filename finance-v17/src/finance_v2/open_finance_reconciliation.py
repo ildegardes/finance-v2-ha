@@ -53,12 +53,24 @@ def amount_text(raw, *, zero=False):
 def definition(body):
     fx_fields = ('destination_amount','destination_currency','owner_attested','intermediary')
     fields(body,('kind','left','currency','evidence'),
-           ('right','amount','components','card_credit','identified_fees','identified_taxes','external_card',*fx_fields))
+           ('right','amount','components','card_credit','identified_fees','identified_taxes','external_card','manual_evidence',*fx_fields))
     kind = body['kind']
     if not isinstance(kind,str) or kind not in LINK_KINDS or not currency_code(body['currency']):
         invalid()
     left = reference(body['left'])
     result = {'kind':kind,'left':list(left),'currency':body['currency'],'evidence':string(body['evidence'],500).strip()}
+    if 'manual_evidence' in body:
+        proof = body['manual_evidence']
+        fields(proof, ('recorded_amount', 'statement_reference', 'account_verified'))
+        if kind != 'MANUAL_IMPORT' or proof['account_verified'] is not True or not result['evidence']:
+            invalid('MANUAL_EVENT_EVIDENCE_REQUIRED')
+        result['manual_evidence'] = {
+            'recorded_amount': amount_text(proof['recorded_amount']),
+            'statement_reference': string(proof['statement_reference'], 120).strip(),
+            'account_verified': True,
+        }
+        if not result['manual_evidence']['statement_reference']:
+            invalid('MANUAL_EVENT_EVIDENCE_REQUIRED')
     if 'external_card' in body:
         external = body['external_card']
         if (kind!='BILL_PAYMENT' or 'card_credit' in body or 'components' in body
@@ -239,6 +251,28 @@ class Allocations:
         amount = money(item['amount'])
         if amount is None or not self._available(left,source.amount,amount,kind):
             return 'ALLOCATION_EXCEEDS_SOURCE'
+        right_amount = amount
+        proof = item.get('manual_evidence')
+        if proof and kind == 'MANUAL_IMPORT':
+            right_amount = money(proof['recorded_amount'])
+            if (right_amount != target.amount or amount != source.amount or self.used[left] or self.used[right]
+                or not target.valid or target.reversed_on or target.date > snapshot.today or source.date > snapshot.today
+                or source.classification.get('included') is False or
+                source.nature not in ('EXPENSE', 'INCOME', 'SALARY', 'INVESTMENT_INCOME', 'UNKNOWN', 'CHARGE', 'TAX')):
+                return 'MANUAL_EVENT_EVIDENCE_CHANGED'
+            source_day = source.original_date if source.card else source.date
+            target_day = target.original_date if target.card else target.date
+            if (not source_day or not target_day
+                or abs((date.fromisoformat(source_day) - date.fromisoformat(target_day)).days) > 7):
+                return 'MANUAL_EVENT_DATE_MISMATCH'
+            if source.card:
+                observed = snapshot.bills.get(source.bill)
+                booked = snapshot.bills.get(target.bill)
+                if not observed or not booked or not observed.date or observed.date != booked.date or booked.currency != currency:
+                    return 'MANUAL_CARD_STATEMENT_MISMATCH'
+                if (source.installment and target.installment
+                    and source.installment[0] != target.installment[-1]):
+                    return 'MANUAL_CARD_INSTALLMENT_MISMATCH'
         if kind=='BILL_PAYMENT':
             if not source.is_bank or source.direction!='outgoing' or source.nature not in ('CARD_PAYMENT','UNKNOWN','SETTLEMENT'):
                 return 'PAYMENT_SOURCE_INCOMPATIBLE'
@@ -247,7 +281,7 @@ class Allocations:
         else:
             if not target.valid or target.reversed_on:
                 return 'SOURCE_UNAVAILABLE'
-            if not self._available(right,target.amount,amount,kind):
+            if not self._available(right,target.amount,right_amount,kind):
                 return 'ALLOCATION_EXCEEDS_SOURCE'
             if kind=='OWN_TRANSFER':
                 if not source.is_bank or not target.is_bank or source.direction==target.direction:
@@ -282,7 +316,7 @@ class Allocations:
                                      or source.nature not in ('EXPENSE','UNKNOWN','TAX','CHARGE'))):
                 return 'MANUAL_SOURCE_INCOMPATIBLE'
         self.used[left] += amount
-        self.used[right] += amount
+        self.used[right] += right_amount
         self.kinds[left] = kind
         self.kinds[right] = kind
         return None

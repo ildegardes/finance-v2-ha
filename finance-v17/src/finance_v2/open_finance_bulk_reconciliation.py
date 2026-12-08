@@ -95,6 +95,17 @@ def _prospective(snapshot, proposals, ids, token):
                         brokerage=target.institution,effective_source_per_destination=decimal_text(amount/target.amount))
         context = {key:item[key] for key in ('source_date','destination_date','brokerage','external_coverage',
                                             'effective_source_per_destination') if key in item}
+        if 'manual_evidence' in item:
+            recorded = money(item['manual_evidence']['recorded_amount'])
+            realized = money(item['amount'])
+            manual = snapshot.sources.get(refs[1])
+            context['manual_impact'] = {
+                'recorded_amount':decimal_text(recorded), 'observed_amount':decimal_text(realized),
+                'difference':decimal_text(realized-recorded), 'currency':item['currency'],
+                'recorded_account':manual.account if manual else None,
+                'observed_account':source.card or source.account if source else None,
+                'recorded_date':manual.date if manual else None, 'observed_date':source.date if source else None,
+            }
         items.append({'position':index,'proposal':proposal,'state':'ELIGIBLE' if reason is None else 'EXCLUDED'
                       if reason=='NOT_SELECTED' else 'REJECTED','reason':reason,**context})
         if reason is None:
@@ -134,6 +145,27 @@ def _payment_findings(before, after):
                              'suppressed_before':decimal_text(fact.amount),'suppressed_after':decimal_text(covered),
                              'payment_returning_to_pending':decimal_text(fact.amount-covered)})
     return findings
+
+
+def _category_changes(snapshot, filters, before, after):
+    def totals(prepared):
+        amounts = defaultdict(lambda: ZERO)
+        for fact in prepared[0]:
+            source = fact.source
+            if fact.disposition=='included' and source.date<=snapshot.today and filters.matches(source,fact.group):
+                key = (source.currency,fact.group,source.category_id,source.category)
+                amounts[key] += fact.amount
+        return amounts
+
+    previous, next_amounts = totals(before), totals(after)
+    changes = []
+    for key in sorted(previous.keys() | next_amounts.keys(), key=lambda key:(key[0],key[1],key[2] or 0,key[3] or '')):
+        old, new = previous[key], next_amounts[key]
+        if old!=new:
+            currency,group,category_id,category = key
+            changes.append({'currency':currency,'group':group,'category_id':category_id,'category':category,
+                            'before':decimal_text(old),'after':decimal_text(new),'delta':decimal_text(new-old)})
+    return changes
 
 
 def _plan(snapshot, request, undo, *, financial=True):
@@ -189,6 +221,13 @@ def _plan(snapshot, request, undo, *, financial=True):
     if financial:
         output['adjusted'] = {'before':report(snapshot,filters,include_detail=False,prepared=before_facts),
                               'after':report(after,filters,include_detail=False,prepared=after_facts)}
+        if any('manual_evidence' in item or item['evidence'].startswith('OPERATIONAL:CONSISTENCY_AUDIT:')
+               for _,item in plan if 'evidence' in item):
+            changes = _category_changes(snapshot,filters,before_facts,after_facts)
+            output['category_changes'] = changes[offset:offset+50]
+            output['category_change_count'] = len(changes)
+            if offset+50<len(changes):
+                output.update(details_truncated=True,next_detail_offset=offset+50)
         old,new = (output['adjusted'][state]['currencies'] for state in ('before','after'))
         output['adjusted_delta'] = {
             currency:{key:decimal_text(money(new.get(currency,{}).get(key,'0'))-money(old.get(currency,{}).get(key,'0')))

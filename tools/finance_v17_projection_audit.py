@@ -151,6 +151,40 @@ def audit(rest, mcp, scope, page_size):
         }
 
 
+def audit_reconciliation(rest, mcp, scope, page_size):
+    snapshot = None
+    ids = set()
+    page = 1
+    while True:
+        query = {**scope,'page':page,'page_size':page_size,**({'snapshot':snapshot} if snapshot else {})}
+        left,right = (get(query) for get in (rest,mcp))
+        for output in (left,right):
+            output.pop('request_id',None)
+        if left!=right or left['contract']!='FINANCE-RECONCILIATION-AUDIT/1':
+            raise AuditError('Divergência REST/MCP na auditoria de conciliação.')
+        pagination = left['pagination']
+        if snapshot is None:
+            snapshot = left['snapshot']
+            total = pagination['total']
+        if (left['snapshot']!=snapshot or pagination['page']!=page
+            or pagination['per_page']!=page_size or pagination['total']!=total
+            or len(left['items'])!=min(page_size,total-(page-1)*page_size)
+            or pagination['has_more']!=(page*page_size<total)):
+            raise AuditError('Snapshot ou paginação da auditoria mudou.')
+        for item in left['items']:
+            if not item['id'] or item['id'] in ids:
+                raise AuditError('Identidade de auditoria ausente ou repetida.')
+            ids.add(item['id'])
+        if not pagination['has_more']:
+            break
+        page += 1
+    integrity = left['fact_integrity']
+    return {'contract':left['contract'],'coverage':left['coverage'],'candidates':len(ids),'pages_per_api':page,
+            'counts':left['counts'],'by_kind':left['by_kind'],'facts':integrity['count'],
+            'duplicate_ids':integrity['duplicate_ids'],'stale_links':integrity['stale_links'],
+            'passed':len(ids)==total and not integrity['duplicate_ids'] and not integrity['stale_links']}
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--rest-base',required=True)
@@ -158,6 +192,8 @@ def main():
     parser.add_argument('--start',type=date.fromisoformat,required=True)
     parser.add_argument('--end',type=date.fromisoformat,required=True)
     parser.add_argument('--page-size',type=int,choices=(25,50,100),default=50)
+    parser.add_argument('--reconciliation',action='store_true')
+    parser.add_argument('--sanitized',action='store_true')
     args = parser.parse_args()
     if args.start>args.end:
         parser.error('Início posterior ao fim.')
@@ -169,18 +205,25 @@ def main():
         if not rest_token or not mcp_token:
             raise AuditError('Forneça FINANCE_AUDIT_REST_TOKEN e FINANCE_AUDIT_MCP_TOKEN no processo local.')
 
+        route,tool = ('reconciliation/audit','finance_audit_reconciliation') if args.reconciliation else (
+            'adjusted','finance_get_adjusted_projection')
+
         def rest(params):
             query = {k:int(v) if isinstance(v,bool) else v for k,v in params.items()}
-            return transport(rest_base+'/api/v2/open-finance/adjusted?'+urlencode(query),rest_token)
+            return transport(rest_base+'/api/v2/open-finance/'+route+'?'+urlencode(query),rest_token)
 
         def mcp(params):
             envelope = transport(mcp_base+'/mcp',mcp_token,{'jsonrpc':'2.0','id':1,'method':'tools/call',
-                                 'params':{'name':'finance_get_adjusted_projection','arguments':params}})
+                                 'params':{'name':tool,'arguments':params}})
             if 'error' in envelope:
                 raise AuditError('MCP recusou a consulta de projeção.')
             return envelope['result']['structuredContent']
 
-        result = audit(rest,mcp,{'start':args.start.isoformat(),'end':args.end.isoformat()},args.page_size)
+        run = audit_reconciliation if args.reconciliation else audit
+        result = run(rest,mcp,{'start':args.start.isoformat(),'end':args.end.isoformat()},args.page_size)
+        if args.sanitized and not args.reconciliation:
+            result = {key:value for key,value in result.items() if key not in ('snapshot','grouped_amounts','differences')}
+
         print(json.dumps(result,ensure_ascii=False,indent=2))
         return 0 if result['passed'] else 1
     except (AuditError,OSError,ValueError,KeyError) as error:

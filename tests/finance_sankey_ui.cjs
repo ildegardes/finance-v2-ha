@@ -96,6 +96,15 @@ Status ${await page.locator('body').innerText()}`);
     await page.getByRole('button',{name:'Voltar ao fluxo'}).click();
     await ready(page,'Comparação entre Períodos');
     assert.match(await page.locator('.sk-head p').innerText(),/01\/11\/2026/);
+    const revenue=page.locator('details.sk-data').filter({has:page.locator('summary').filter({hasText:'Salários'})}).last();
+    await revenue.locator('summary').click();
+    await revenue.locator('[data-sk-revenue]').first().click();
+    await ready(page,'Lançamentos');
+    assert.match(await page.locator('.sk-breadcrumb').innerText(),/Salários/);
+    await page.getByRole('button',{name:'Qualidade Financeira',exact:true}).click();
+    await ready(page,'Qualidade Financeira');
+    await page.getByRole('button',{name:'Buscar candidatos no recorte',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('[data-sk-audit-result]')?.textContent.includes('Disponíveis para prévia'));
     const widths=evidence?[[1440,900],[1920,1080],[768,1024],[390,844]]:[[390,844]];
     if(evidence)fs.mkdirSync(evidence,{recursive:true});
     for(const [width,height] of widths){

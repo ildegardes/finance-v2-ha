@@ -10,6 +10,8 @@ from .open_finance_adjusted import GROUPS
 from .open_finance_classification import NATURES
 from .open_finance_http import _dispatch_raw
 from .open_finance_output_privacy import public_payload
+from .open_finance_reconciliation_audit import CONFIDENCE as AUDIT_CONFIDENCE
+from .open_finance_reconciliation_audit import KINDS as AUDIT_KINDS, ORIGINS as AUDIT_ORIGINS, STATES as AUDIT_STATES
 
 CONNECTION = {"type": "string", "pattern": r"^[a-z][a-z0-9-]{1,79}$"}
 NATURE = choices(*sorted(NATURES))
@@ -19,6 +21,9 @@ FILTERS = {**PERIOD, "currency": {"type": "string", "pattern": r"^(all|[A-Z]{3})
            "card_id": string(200), "category_id": ID, "category": string(200),
            "subcategory_id": ID, "subcategory": string(200), "ticker": string(80),
            "nature": NATURE, "group": choices(*GROUPS), "history": BOOL, "direction": DIRECTION}
+AUDIT = obj({**FILTERS, **PAGE, 'window':{'type':'integer','minimum':0,'maximum':7},
+             'origin':choices(*AUDIT_ORIGINS),'kind':choices(*AUDIT_KINDS),'status':choices(*AUDIT_STATES),
+             'confidence':choices(*AUDIT_CONFIDENCE.values()), 'snapshot':DIGEST}, ('start','end'))
 PROJECTION = obj({**FILTERS, "category_id": string(19), "subcategory_id": string(19),
                   "history": choices("0", "1")}, ("start", "end"))
 _CLASSIFICATION = ("version identity nature legacy_nature state included participation exclusion_reason "
@@ -169,6 +174,10 @@ TOOLS = (
                "classification": string(40), "reconciliation": choices("CONFIRMED","UNLINKED","all"),
                "reason": string(160), "disposition": choices("all","included","excluded","suppressed")},
               ("start","end","currency")), lambda payload: payload),
+    _read("audit_reconciliation", "reconciliation", "open_finance_reconciliation_audit",
+          "Audit FINANCE-RECONCILIATION-AUDIT/1 in one read snapshot. Keep returned snapshot when paging. "
+          "Exact matches are proposals for manual review only. Conflicts and divergences are not automatically reconciled.",
+          AUDIT, lambda payload: payload),
     _read("get_investment_portfolio", "investment", "open_finance_portfolio",
           "Read normalized Pluggy and SnapTrade positions, investments, income or portfolio history.",
           obj({**PERIOD, **PAGE, "provider": choices("PLUGGY", "SNAPTRADE"), "connection_id": CONNECTION,

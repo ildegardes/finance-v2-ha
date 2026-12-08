@@ -102,12 +102,15 @@ OPERATIONS = (
     ('GET','sync-preferences','sync_preferences'), ('POST','sync-preferences','sync_preferences_write'),
     ('GET','catalogs','catalogs'), ('GET','analytics','analytics'),
     ('GET','adjusted','adjusted'), ('GET','sankey','sankey'),
+    ('GET','reconciliation/audit','reconciliation_audit'),
     ('GET','reconciliation/links','reconciliation_links'),
     ('POST','reconciliation/candidates','reconciliation_candidates'),
     ('POST','reconciliation/suggestions','reconciliation_suggestions'),
     ('POST','reconciliation/preview','reconciliation_preview'),
     ('POST','reconciliation/confirm','reconciliation_confirm'),
     ('POST','reconciliation/reverse','reconciliation_reverse'),
+    ('POST','reconciliation/bulk/evidence-preview','reconciliation_bulk_evidence_preview'),
+    ('POST','reconciliation/bulk/evidence-confirm','reconciliation_bulk_evidence_confirm'),
     ('POST','reconciliation/bulk/groups','reconciliation_bulk_groups'),
     ('POST','reconciliation/bulk/preview','reconciliation_bulk_preview'),
     ('POST','reconciliation/bulk/confirm','reconciliation_bulk_confirm'),
@@ -323,6 +326,13 @@ def _dispatch_raw(app,operation,identity,body,query,request_id):
         from .open_finance_adjusted import query_report
         with closing(app.db()) as c:
             return query_report(c,app.settings,query,app.clock.today()),200
+    if op=='reconciliation_audit':
+        if body:
+            raise SyncError('INVALID_REQUEST',422)
+        from .open_finance_reconciliation_audit import query_audit
+        from .mcp_management_open_finance import _clean
+        with closing(app.db()) as db:
+            return _clean(query_audit(db,app.settings,query,str(app.clock.today()))),200
     if op.startswith('reconciliation_bulk_'):
         from .mcp_management_reconciliation_batch import dispatch as batch_reconciliation
         return batch_reconciliation(app,op.removeprefix('reconciliation_bulk_'),identity,body,query)
@@ -659,6 +669,17 @@ def openapi_paths():
                                   'cards':{'type':'array','items':{'type':'object'}},'totals':{'type':'object'}},
                     'anyOf':[{'required':['currencies','coverage','quality','hierarchy']},{'required':['totals']}]}
             statuses.append(409)
+        elif op=='reconciliation_audit':
+            from .mcp_management_open_finance import AUDIT
+            parameters=[{'name':key,'in':'query','required':key in AUDIT['required'],'schema':value}
+                        for key,value in AUDIT['properties'].items()]
+            spec['parameters']=parameters
+            spec['description']='Read FINANCE-RECONCILIATION-AUDIT/1 candidates and fact integrity. HTTP 409 requires a new audit snapshot.'
+            statuses += [409]
+            schema={'type':'object','required':['contract','snapshot','pagination','counts','fact_integrity','items'],
+                    'properties':{'contract':{'enum':['FINANCE-RECONCILIATION-AUDIT/1']},'snapshot':{'type':'string'},
+                                  'pagination':{'type':'object'},'counts':{'type':'object'},'fact_integrity':{'type':'object'},
+                                  'items':{'type':'array','items':{'type':'object'}}}}
         elif op.startswith('reconciliation_'):
             spec['description']='Vínculos explícitos e auditáveis para a projeção ajustada. Requer sessão do proprietário.'
             if method=='POST':

@@ -1,5 +1,6 @@
 import {financialPreviewSummary} from './open-finance-adjusted.js';
 import {countBR} from './open-finance-labels.js';
+import {privacyMode} from './privacy.js';
 
 const key=()=>'finv17-'+Array.from(crypto.getRandomValues(new Uint8Array(16)),value=>value.toString(16).padStart(2,'0')).join('');
 const paths={reconciliation:'/open-finance/reconciliation/bulk/',rules:'/open-finance/classification/bulk-rules/',
@@ -27,7 +28,7 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
   }
 
   async function preview(box,node,type,body,undo=false,valid=()=>true){
-    const prefix=undo?'undo-':'';
+    const prefix=undo?'undo-':body.proposals?.every(item=>item.manual_evidence)?'evidence-':'';
     const data=await request(type,prefix+'preview',body);
     if(!box.open||!valid())return;
     node.innerHTML='<p>'+countBR.format(data.counts.ELIGIBLE||0)+' elegíveis · '+
@@ -37,6 +38,7 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
         item.rule?.result?.category,
         item.proposal?.left?source(item.proposal.left)+' → '+source(item.proposal.right):'',
         item.effective_source_per_destination,
+        item.manual_impact?'Diferença apurada '+item.manual_impact.difference+' '+item.manual_impact.currency:'',
         item.external_coverage==='PARTIAL_BANK_SIDE_ONLY'?'Cobertura parcial do saldo externo':'',
         item.state,item.reason,
         item.observed?Object.entries(item.observed).map(([status,total])=>status+' '+countBR.format(total)).join(', '):'',
@@ -245,7 +247,10 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
       '<label>Tolerância em dias<input type="number" name="days" min="0" max="7" value="2" required></label>'+
       '<details><summary>Contas e cartões de mesma titularidade</summary>'+ownerAccounts+'</details>'+
       '<div class="actions"><button type="submit">Consultar candidatos</button>'+close+'</div></form>'+
-      '<div data-candidate-items></div><details><summary>Informar contrapartidas e evidências</summary>'+
+      '<div data-candidate-items></div><details><summary>Auditoria histórica e novas ocorrências</summary>'+
+      '<p>Use os filtros do período para buscar pares manuais/importados, divergências e outros sinais de conciliação.</p>'+
+      '<button type="button" data-consistency-audit>Consultar auditoria</button><div data-consistency-items></div></details>'+
+      '<details><summary>Informar contrapartidas e evidências</summary>'+
       '<form data-manual-links><label>Propostas de vínculo no formato JSON<textarea name="proposals" rows="6" required></textarea></label>'+
       '<button type="submit">Simular propostas informadas</button></form></details>'+lookup+'<div data-batch-review></div>');
     const list=box.querySelector('[data-candidate-items]'),node=box.querySelector('[data-batch-review]'),form=box.querySelector('[data-candidates]');
@@ -284,6 +289,50 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
       };
     }
     const period={...(scope.start?{start:scope.start}:{}),...(scope.end?{end:scope.end}:{})};
+    const auditNode=box.querySelector('[data-consistency-items]');
+    const auditButton=box.querySelector('[data-consistency-audit]');
+    let auditSnapshot, auditPage=1, auditGeneration=0;
+    const auditSelected=new Map();
+    async function auditPageLoad(){
+      const generation=++auditGeneration;
+      const describe=item=>privacyMode()==='visible'?(item.source.description||item.source.origin):item.source.origin;
+      const params=new URLSearchParams({start:period.start||'0001-01-01',end:period.end||'9999-12-31',
+        page:String(auditPage),page_size:'25',...(scope.currency?{currency:scope.currency}:{})});
+      if(auditSnapshot)params.set('snapshot',auditSnapshot);
+      try{
+        const data=await api('/open-finance/reconciliation/audit?'+params);
+        if(!box.open||generation!==auditGeneration)return;
+        auditSnapshot=data.snapshot;
+        auditNode.innerHTML=html('p',countBR.format(data.pagination.total)+' ocorrências · Cobertura parcial ou não comprovada')+
+          '<ul class="of-category-list">'+data.items.map((item,index)=>'<li>'+
+            (item.proposal?'<label><input type="checkbox" data-consistency-item="'+index+'" '+
+             (auditSelected.has(item.id)?'checked':'')+'> '+esc(describe(item))+'</label>':
+             html('span',describe(item)))+
+            html('small',[item.status,item.reason,item.source.date,item.source.currency].filter(Boolean).join(' · '))+'</li>').join('')+'</ul>'+
+          '<div class="actions"><button type="button" data-consistency-prev '+(auditPage<=1?'disabled':'')+'>Anterior</button>'+
+          '<button type="button" data-consistency-next '+(data.pagination.has_more?'':'disabled')+'>Próxima</button>'+
+          '<button type="button" data-consistency-preview>Simular vínculos da auditoria</button></div>';
+        auditNode.querySelectorAll('[data-consistency-item]').forEach(input=>input.onchange=()=>{
+          const selectedItem=data.items[Number(input.dataset.consistencyItem)];
+          if(input.checked)auditSelected.set(selectedItem.id,selectedItem.proposal);else auditSelected.delete(selectedItem.id);
+          revision++;node.replaceChildren();
+        });
+        for(const [direction,step] of [['prev',-1],['next',1]]){
+          auditNode.querySelector('[data-consistency-'+direction+']').onclick=()=>{auditPage+=step;return auditPageLoad();};
+        }
+        auditNode.querySelector('[data-consistency-preview]').onclick=async()=>{
+          if(!auditSelected.size){node.textContent='Selecione os vínculos a simular.';return;}
+          const current=++revision;
+          try{await preview(box,node,'reconciliation',{proposals:[...auditSelected.values()],scope:period},
+            false,()=>current===revision);}
+          catch(error){if(box.open)node.textContent=error.code||'A prévia precisa ser refeita.';}
+        };
+      }catch(error){
+        if(box.open&&generation===auditGeneration)auditNode.textContent=error.status===409?
+          'O snapshot mudou. Selecione Consultar auditoria para reiniciar.':'A auditoria está indisponível.';
+      }
+    }
+    auditButton.onclick=()=>{auditSnapshot=null;auditPage=1;auditSelected.clear();revision++;node.replaceChildren();return auditPageLoad();};
     const manual=box.querySelector('[data-manual-links]');
     manual.oninput=()=>{revision++;node.replaceChildren();};
     dialogSubmit(box,manual,async()=>{

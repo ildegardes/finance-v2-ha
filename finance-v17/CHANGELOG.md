@@ -1,3 +1,12 @@
+## 0.1.54-open-finance.1 — Consistência financeira e conciliação
+
+- Auditoria histórica e prospectiva com snapshot, paginação e evidências explicáveis no REST, MCP, na qualidade financeira e na central de conciliação.
+- Prévia e confirmação explícita de eventos manuais e importados com divergência comprovada de conta ou valor. A reversão usa a trilha de vínculos existente.
+- Hierarquia de receitas, memória de cálculo no Sankey e identificação do escopo dos indicadores locais.
+- Schema 22 e 104 definições MCP da versão anterior preservados. A atualização pelo Supervisor exige confirmação manual.
+
+[Auditoria, atualização e rollback](../docs/FINANCE_V17_FASE_4_8_CONCILIACAO.md)
+
 ## 0.1.53-open-finance.1 — Fluxos financeiros
 
 - Seis vistas do Sankey para fluxo econômico, fluxo de caixa, categorias, lançamentos, comparação e qualidade financeira.

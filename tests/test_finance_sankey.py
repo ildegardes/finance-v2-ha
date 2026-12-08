@@ -62,6 +62,8 @@ class SankeyTests(unittest.TestCase):
         funding = next(row for row in graph['edges'] if row['semantics'] == 'funding_required')
         self.assertEqual(Decimal(funding['amount']), 1950)
         self.assertEqual(Decimal(funding['signed_amount']), -1950)
+        self.assertEqual(funding['target'], 'consumption')
+        self.assertEqual(next(node for node in graph['nodes'] if node['id']=='funding')['label'], 'Déficit econômico')
         self.assertTrue(conserved(graph['nodes'], graph['edges']))
         quality = self.read('quality')
         self.assertFalse(quality['coverage']['period_completeness_established'])
@@ -84,8 +86,13 @@ class SankeyTests(unittest.TestCase):
             self.assertEqual(self.read(mode, **arguments), self.harness.tool(
                 'get_financial_sankey', {**self.scope, 'mode': mode, **arguments}, token=management.READONLY))
         self.assertEqual(self.harness.tool('get_financial_sankey', self.scope, token=management.LEGACY, status=403), 'FORBIDDEN')
-        before = Application.mcp_tools(None) + [
-            tool.definition() for name, tool in TOOLS.items() if name != 'finance_get_financial_sankey']
+        additions = {'finance_audit_reconciliation', 'finance_preview_reconciliation_evidence',
+                     'finance_confirm_reconciliation_evidence'}
+        previous = Application.mcp_tools(None) + [tool.definition() for name, tool in TOOLS.items() if name not in additions]
+        previous_bytes = json.dumps(sorted(previous, key=lambda tool: tool['name']), sort_keys=True).encode()
+        self.assertEqual(len(previous), 104)
+        self.assertEqual(sha256(previous_bytes).hexdigest(), '2f0f3335ea76d148f1f3295a3e7bb8b54a7f1d333cd7ce67a4deb2f25af88873')
+        before = [tool for tool in previous if tool['name'] != 'finance_get_financial_sankey']
         encoded = json.dumps(sorted(before, key=lambda tool: tool['name']), sort_keys=True).encode()
         self.assertEqual(len(before), 103)
         self.assertEqual(sha256(encoded).hexdigest(), 'c44f2669dee20de0d71cb1ae71c32445686c11ac45ef84d8b07bc0ce3512c7e7')

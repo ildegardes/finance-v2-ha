@@ -7,7 +7,7 @@ import json
 import re
 
 from .finance_sankey_graph import CONTRACT, conserved, edge, financial_graph, node, ratio
-from .open_finance_adjusted import Filters, Totals, _traced, report
+from .open_finance_adjusted import EFFECTIVE, Filters, Totals, _traced, report
 from .open_finance_adjusted_facts import build
 from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, load_snapshot, decimal_text
 from .open_finance_query import read_view
@@ -156,6 +156,22 @@ def expand_consumption(graph, hierarchy):
         graph.update(nodes=candidate, edges=graph['edges'] + edges)
 
 
+def revenue_hierarchy(included, totals):
+    members = defaultdict(list)
+    for fact in included:
+        if fact.group in EFFECTIVE:
+            members[fact.group].append(fact)
+    return {group: {
+        'amount': totals['by_group'][group],
+        'categories': [
+            {'id': key, 'label': label or 'Sem categoria', 'category_id': tax_id,
+             'amount': decimal_text(amount), 'count': count, 'selection': {'group': group, 'selection': key}}
+            for key, label, tax_id, amount, count in summarize(
+                members[group], category_key, lambda source: source.category, lambda source: source.category_id)
+        ],
+    } for group in EFFECTIVE}
+
+
 def current_view(snapshot, prepared, filters, mode, options):
     facts, issues, *_ = prepared
     currency = filters.conditions['currency']
@@ -176,6 +192,12 @@ def current_view(snapshot, prepared, filters, mode, options):
               'currency': currency, 'totals': totals,
               'coverage': {key: coverage[key] for key in ('state', 'collection_counts', 'period_completeness_established')},
               'count': len(scoped), 'quality': {key: source['quality'][key] for key in ('count', 'by_reason', 'stale_link_count')}}
+    if mode in ('economic', 'comparison', 'cash', 'details'):
+        output['revenue_hierarchy'] = revenue_hierarchy(included, totals)
+        output['calculations'] = {
+            'saving_capacity': {'terms': ['effective_income', 'net_consumption'], 'operation': 'subtraction'},
+            'available_result': {'terms': ['adjusted_incoming', 'adjusted_outgoing'], 'operation': 'subtraction'},
+        }
     if mode in ('economic', 'comparison', 'cash'):
         output['graph'] = financial_graph(currency, totals, tally, 'cash' if mode == 'cash' else 'economic')
     if mode in ('economic', 'categories', 'details', 'comparison'):
@@ -252,7 +274,7 @@ def detail_view(snapshot, facts, issues, filters, options):
         source = fact.source
         account = source.card or source.account
         row = {key: data[key] for key in ('id', 'source_date', 'appropriation_date', 'invoice_due_date', 'amount',
-               'currency', 'nature', 'category', 'category_id', 'subcategory', 'subcategory_id', 'institution',
+               'currency', 'nature', 'category', 'category_id', 'subcategory', 'subcategory_id', 'institution', 'original_amount',
                'reconciliation', 'disposition', 'reason', 'rule', 'sources', 'link_id')}
         row.update(description=source.description, account_label=('•••' + account[-4:]) if account else None,
                    classification_state=source.classification.get('state'),

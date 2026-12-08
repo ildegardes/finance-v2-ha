@@ -37,13 +37,21 @@ GROUPS = obj({**OPERATIONAL_SUGGESTIONS['properties'],"own_cards":OPERATIONAL_SU
               "small_credit":obj({"currency":CURRENCY,"maximum":DECIMAL},("currency","maximum")),
               "order":choices("date","amount","status"),
               "kind":choices("OWN_TRANSFER","BILL_PAYMENT","REVERSAL","SALARY_PORTABILITY")})
-SCHEMAS = {"groups":GROUPS,"preview":PREVIEW,"confirm":_confirm_schema(PREVIEW),
+EVIDENCE_PROPOSAL = obj({
+    **BATCH_PROPOSAL['properties'], 'kind':choices('MANUAL_IMPORT'),
+    'manual_evidence':obj({'recorded_amount':DECIMAL, 'statement_reference':string(120),
+                           'account_verified':choices(True)}, ('recorded_amount','statement_reference','account_verified')),
+}, (*BATCH_PROPOSAL['required'], 'manual_evidence'))
+EVIDENCE_PREVIEW = obj({**PREVIEW['properties'], 'proposals':array(EVIDENCE_PROPOSAL,domain.LIMIT,1)}, ('proposals',))
+SCHEMAS = {"evidence_preview":EVIDENCE_PREVIEW,"evidence_confirm":_confirm_schema(EVIDENCE_PREVIEW),
+           "groups":GROUPS,"preview":PREVIEW,"confirm":_confirm_schema(PREVIEW),
            "result":RESULT,"undo_preview":UNDO,"undo_confirm":_confirm_schema(UNDO)}
 
 
 def run(app,identity,arguments,action):
     undo = action.startswith('undo_')
-    operation = 'bulk_reconciliation_undo' if undo else 'bulk_reconciliation'
+    operation = 'reconciliation_manual_evidence' if action.startswith('evidence_') else (
+        'bulk_reconciliation_undo' if undo else 'bulk_reconciliation')
     if action=='groups':
         result = domain.groups(app,arguments)
     elif action=='result':
@@ -84,6 +92,10 @@ TOOLS = tuple(
     Tool(name,'reconciliation',scope,help,SCHEMAS[action],_handler(action),write=action.endswith('confirm'),
          destructive=action.endswith('confirm'),phase=phase,canonical='reconciliation_bulk_'+action)
     for name,action,scope,phase,help in (
+        ('preview_reconciliation_evidence','evidence_preview',RECONCILIATION_WRITE,'preview',
+         'Preview a proven manual and imported event with verified account and original amount. Report the discrepancy without modifying the local record.'),
+        ('confirm_reconciliation_evidence','evidence_confirm',RECONCILIATION_WRITE,'confirm',
+         'Apply the reviewed manual/import batch with an authenticated preview and explicit owner confirmation. Use bulk undo to reverse.'),
         ('get_bulk_reconciliation_groups','groups',OPEN_FINANCE_READ,None,'Review candidate links. Results are paginated.'),
         ('preview_bulk_reconciliation','preview',RECONCILIATION_WRITE,'preview',
          'Preview an ordered selection of reconciliation proposals and its financial impact. A rejected selected proposal prevents confirmation.'),

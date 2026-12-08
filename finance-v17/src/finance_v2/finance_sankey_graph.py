@@ -16,7 +16,7 @@ LABELS = {
     'adjustment_outgoing': 'Ajustes de saída', 'pending_outgoing': 'Saídas pendentes',
     'effective_income': 'Receitas efetivas', 'adjusted_incoming': 'Entradas ajustadas',
     'adjusted_outgoing': 'Saídas ajustadas', 'saving_capacity': 'Capacidade de poupança',
-    'available_result': 'Resultado disponível', 'funding': 'Necessidade de financiamento',
+    'available_result': 'Variação líquida de caixa', 'funding': 'Déficit econômico',
     'consumption_credit': 'Crédito líquido de consumo',
 }
 
@@ -97,17 +97,20 @@ def _financial_graph(currency, totals, counts, view):
         add(group, groups[group], 'sink', 2 if economic else 3, tone,
             income_key if economic else 'adjusted_outgoing', income if economic else outgoing, group)
     add(result_key, result, 'sink', 2, 'saving' if result >= ZERO else 'alert', income_key, income)
-    if result < ZERO:
-        add('funding', -result, 'source', 0, 'alert')
-        connect('funding', income_key, -result, 'funding_required', result)
+    gap = max(ZERO, -result)
+    if gap:
+        add('funding', gap, 'source', 0, 'alert')
+        nodes[-1]['label'] = 'Déficit econômico' if economic else 'Insuficiência líquida de caixa'
+        nodes[-1]['calculation'] = result_key
+        connect('funding', 'consumption' if economic else 'adjusted_outgoing', gap, 'funding_required', result)
     if groups['consumption'] < ZERO and income >= ZERO:
         add('consumption_credit', -groups['consumption'], 'source', 0, 'consumption')
         connect('consumption_credit', income_key, -groups['consumption'], 'consumption_credit', groups['consumption'])
     if economic:
-        connect(income_key, 'consumption', max(ZERO, outgoing), 'consumption')
+        connect(income_key, 'consumption', max(ZERO, outgoing-gap), 'consumption')
     else:
         geometry_outgoing = sum((max(ZERO, groups[group]) for group in output_groups), ZERO)
-        connect(income_key, 'adjusted_outgoing', geometry_outgoing, 'adjusted_outgoing', outgoing)
+        connect(income_key, 'adjusted_outgoing', max(ZERO, geometry_outgoing-gap), 'adjusted_outgoing', outgoing-gap)
         for group in output_groups:
             connect('adjusted_outgoing', group, max(ZERO, groups[group]), group)
     connect(income_key, result_key, max(ZERO, result), result_key)

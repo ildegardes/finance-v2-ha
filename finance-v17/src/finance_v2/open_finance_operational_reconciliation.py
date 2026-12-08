@@ -64,7 +64,7 @@ def _proposal(kind,left,right,reason):
             'currency':left.currency,'evidence':reason}
 
 
-def _transfer_suggestions(sources, labels, accounts, allocated, days, enhanced):
+def _transfer_suggestions(sources, labels, accounts, allocated, days, enhanced, guard):
     index,applications,movements = defaultdict(list),defaultdict(list),[]
     for source in sources:
         owner_declared = source.ref[1:3] in accounts
@@ -89,6 +89,7 @@ def _transfer_suggestions(sources, labels, accounts, allocated, days, enhanced):
 
     emitted = set()
     for source in movements:
+        guard()
         if source.nature!='OWN_TRANSFER' and not OWN_HINT.search(labels[source.ref]):
             continue
         pairs = candidates(source)
@@ -156,10 +157,13 @@ def _bill_suggestions(snapshot, sources, allocated, books, links, days, accounts
             reserved.update(other.ref for day in _days(payment.date,days)
                             for other in credits[payment.currency,payment.amount,day]
                             if other.connection==bill.connection and other.card==bill.card and other.bill in (None,bill.ref))
-    matches = {source.ref:list({other.ref:other for day in _days(source.date,days)
-                           for other in credits[source.currency,source.amount,day] if other.ref not in reserved
-                           and (other.connection==source.connection or source.ref[1:3] in accounts
-                                and other.ref[1:3] in cards)}.values()) for source in bank}
+    matches = {}
+    for source in bank:
+        snapshot.guard()
+        matches[source.ref] = list({other.ref:other for day in _days(source.date,days)
+                                    for other in credits[source.currency,source.amount,day] if other.ref not in reserved
+                                    and (other.connection==source.connection or source.ref[1:3] in accounts
+                                         and other.ref[1:3] in cards)}.values())
     use = Counter(other.ref for candidates in matches.values() for other in candidates)
     planned_totals = defaultdict(Decimal)
     for source in sorted(bank,key=lambda x:(x.date,x.ref)):
@@ -206,7 +210,7 @@ def _bill_suggestions(snapshot, sources, allocated, books, links, days, accounts
                **({'unallocated_amount':unapplied} if unapplied is not None else {})}
 
 
-def _reversal_suggestions(sources, labels, books, enhanced):
+def _reversal_suggestions(sources, labels, books, enhanced, guard):
     def merchant(label, prefix=None):
         if not enhanced:
             return label[prefix.end():].strip() if prefix else label
@@ -220,6 +224,7 @@ def _reversal_suggestions(sources, labels, books, enhanced):
         if source.valid and source.direction=='outgoing' and source.nature in ('EXPENSE','CHARGE','UNKNOWN','TAX'):
             purchases[source.ref[1:3],source.currency,merchant(labels[source.ref])].append(source)
     for source in sources:
+        guard()
         if not source.valid or source.direction!='incoming' or source.nature not in ('REVERSAL','UNKNOWN'):
             continue
         label = labels[source.ref]
@@ -304,13 +309,9 @@ def _small_credit_groups(sources,labels,books,specification,start,end):
     return {'total':len(rows),'items':[{**row,'amount':decimal_text(row['amount'])} for row in rows[:50]]}
 
 
-def suggestions(snapshot,body,*,enhanced=False):
-    start,end,days,offset,limit,kind,accounts,cards = _request(body,enhanced=enhanced)
-    books,links,_ = accepted_links(snapshot)
+def operational_entries(snapshot, books, links, sources, days, kind, accounts, cards, *, enhanced):
     allocated = {tuple(link[side]) for link in links for side in ('left','right')
                  if side in link and link[side][0]=='OF_TRANSACTION'}
-    sources = [source for source in snapshot.sources.values() if source.ref[0]=='OF_TRANSACTION'
-               and not source.historical and source.date and source.currency and source.amount is not None]
     labels = {source.ref:normalize(source.description or '') for source in sources}
     available_accounts = {source.ref[1:3] for source in sources if source.is_bank}
     available_cards = {source.ref[1:3] for source in sources if source.card}
@@ -326,13 +327,22 @@ def suggestions(snapshot,body,*,enhanced=False):
         invalid('RECONCILIATION_OWN_ACCOUNT_UNAVAILABLE',404)
     entries = []
     if kind in (None,'OWN_TRANSFER'):
-        entries.extend(_transfer_suggestions(sources,labels,accounts,allocated,days,enhanced))
+        entries.extend(_transfer_suggestions(sources,labels,accounts,allocated,days,enhanced,snapshot.guard))
     if kind in (None,'BILL_PAYMENT'):
         entries.extend(_bill_suggestions(snapshot,sources,allocated,books,links,days,accounts,cards,enhanced))
     if kind in (None,'REVERSAL'):
-        entries.extend(_reversal_suggestions(sources,labels,books,enhanced))
+        entries.extend(_reversal_suggestions(sources,labels,books,enhanced,snapshot.guard))
     if enhanced and kind in (None,'SALARY_PORTABILITY'):
         entries.extend(_salary_suggestions(sources,labels,accounts,allocated,days))
+    return entries, labels
+
+
+def suggestions(snapshot,body,*,enhanced=False):
+    start,end,days,offset,limit,kind,accounts,cards = _request(body,enhanced=enhanced)
+    books,links,_ = accepted_links(snapshot)
+    sources = [source for source in snapshot.sources.values() if source.ref[0]=='OF_TRANSACTION'
+               and not source.historical and source.date and source.currency and source.amount is not None]
+    entries, labels = operational_entries(snapshot,books,links,sources,days,kind,accounts,cards,enhanced=enhanced)
     order = body.get('order','date')
     if not isinstance(order,str) or order not in ('amount','status','date'):
         invalid()

@@ -1,7 +1,7 @@
 import {createQueryGeneration} from './query-generation.js';
 import {privacyMode} from './privacy.js';
 import {bindGraph} from './finance-sankey-graph.js';
-import {detailColumns,detailRow,name,period,renderView,views} from './finance-sankey-view.js';
+import {currencyValue,detailColumns,detailRow,name,period,renderView,views} from './finance-sankey-view.js';
 
 const route='#open-finance?view=sankey';
 const endpoint='/open-finance/sankey';
@@ -288,6 +288,39 @@ export async function mountSankey({api,view,esc,navigation,today}){
       state.connection_id=previous;
     }
   };
+  async function loadAudit(button){
+    const target=host.querySelector('[data-sk-audit-result]');
+    const bundle=data, scope=new URLSearchParams();
+    for(const key of ['start','end','currency','connection_id','institution','account_id','card_id',
+      'category_id','subcategory_id','history'])if(state[key])scope.set(key,state[key]);
+    scope.set('page_size','10');
+    button.disabled=true;
+    target.textContent='Analisando os lançamentos…';
+    try{
+      const result=await api('/open-finance/reconciliation/audit?'+scope);
+      if(!navigation.current()||bundle!==data||!target.isConnected)return;
+      if(result.projection_snapshot!==bundle.snapshot)throw {status:409};
+      const counts=[['PREVIEWABLE','Disponíveis para prévia'],['REVIEW','A revisar'],
+        ['AMBIGUOUS','Ambíguos'],['LINKED','Vinculados'],['INELIGIBLE','Inelegíveis']];
+      const summary=document.createElement('p');
+      summary.textContent=counts.map(([key,label])=>label+' '+(result.counts[key]||0)).join(' · ');
+      const list=document.createElement('ul');
+      for(const row of result.items){
+        const item=document.createElement('li');
+        const text=privacyMode()==='visible'?row.source.description:null;
+        item.textContent=[text,row.reason,currencyValue(row.impact,row.source.currency)].filter(Boolean).join(' · ');
+        list.append(item);
+      }
+      const coverage=document.createElement('p');
+      coverage.textContent='Cobertura '+name(result.coverage).toLowerCase()+'. '+result.items.length+
+        ' de '+result.pagination.total+' ocorrências. O MCP permite revisão paginada e prévia por lote.';
+      target.replaceChildren(summary,list,coverage);
+    }catch(error){
+      if(target.isConnected)target.textContent=error.status===409?
+        'O snapshot mudou. Atualize o recorte para reiniciar a auditoria.':'A auditoria não está disponível neste momento.';
+    }finally{button.disabled=false}
+  }
+
   host.onclick=event=>{
     const button=event.target.closest('button');
     if(!button)return;
@@ -300,6 +333,14 @@ export async function mountSankey({api,view,esc,navigation,today}){
       state={};update({...defaults,mode:host.querySelector('[aria-current=page]')?.dataset.skMode||'economic'},{replace:true});return;
     }
     if('skRetry' in item){update({expected_snapshot:''},{replace:true});return}
+    if('skAudit' in item){loadAudit(button);return}
+    if(item.skRevenue){
+      const [chart,group,selection]=item.skRevenue.split('|');
+      const first=chart==='first'?data.comparison?.first:null;
+      const scope=first?{start:first.period.start,end:first.period.end,return_start:state.start,return_end:state.end}:{};
+      update({...scope,mode:'details',group,selection,child:'',reason:'',page:'1',disposition:'included',
+        from:state.mode==='details'?state.from:state.mode,expected_snapshot:data.snapshot},{focus:true});return;
+    }
     if(item.skPage){update({page:item.skPage,expected_snapshot:data.snapshot});return}
     if(item.skTableNode){const [chart,id]=item.skTableNode.split('|');selectNode(id,chart);return}
     if(item.skDetail){
