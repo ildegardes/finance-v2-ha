@@ -122,7 +122,7 @@ export function renderGraph(graph,{esc,currency,scale=graphScale([graph]),title,
     const value=masked?'••••••':bankMoney(item.amount,currency);
     const share=!masked&&item.ratio!=null&&item.denominator!==item.id?proportion(item.ratio):'';
     const tooltip=masked?item.label:`${item.label} · ${value}${share?' · '+share+' sobre '+bankMoney(item.denominator_amount,currency):''}`;
-    const usable=!!item.selection||item.id==='others';
+    const usable=!!(item.selection||item.calculation)||item.id==='others';
     const tx=centre?cardWidth/2:38, anchor=centre?'middle':'start';
     const labelFont=centre?23:paired?15:16, line=centre?24:14;
     const labelY=h/2-(label.length-1)*line/2-(centre?4:share?10:5);

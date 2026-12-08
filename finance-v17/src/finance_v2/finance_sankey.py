@@ -195,6 +195,7 @@ def current_view(snapshot, prepared, filters, mode, options):
     if mode in ('economic', 'comparison', 'cash', 'details'):
         output['revenue_hierarchy'] = revenue_hierarchy(included, totals)
         output['calculations'] = {
+            'effective_income': {'terms': list(EFFECTIVE), 'operation': 'addition'},
             'saving_capacity': {'terms': ['effective_income', 'net_consumption'], 'operation': 'subtraction'},
             'available_result': {'terms': ['adjusted_incoming', 'adjusted_outgoing'], 'operation': 'subtraction'},
         }

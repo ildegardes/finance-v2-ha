@@ -10,7 +10,7 @@ from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, decimal_tex
 from .open_finance_audit_evidence import broker_rows, brokerage, recurrence_rows, recurring
 from .open_finance_classification import encode, normalize
 from .open_finance_operational_reconciliation import _days, _salary_suggestions, operational_entries
-from .open_finance_query import read_view
+from .open_finance_query import civil, read_view
 from .open_finance_reconciliation import Allocations, OFFICIAL, accepted_links, invalid, snapshot_token
 
 CONTRACT = 'FINANCE-RECONCILIATION-AUDIT/1'
@@ -249,6 +249,57 @@ def imported_overlap(snapshot, scope, included, spent):
                          distinct_accounts=len(accounts),impact=None)
 
 
+def investment_matches(snapshot, scope, days, brokers, links, spent):
+    confirmed = {tuple(link['right']) for link in links if link['kind']=='CROSS_CURRENCY_TRANSFER'}
+    cash = defaultdict(list)
+    for source in snapshot.sources.values():
+        if (source.is_bank and source.valid and source.ref not in spent and source.date<=snapshot.today
+            and (scope.history or not source.historical)):
+            cash[source.date,source.currency,source.amount,source.nature,source.direction].append(source)
+    roles = {
+        'BUY':(('INVESTMENT_SETTLEMENT','outgoing'),),
+        'SELL':(('INVESTMENT_SETTLEMENT','incoming'),),
+        'CONTRIBUTION':(('APPLICATION','outgoing'),('OWN_TRANSFER','outgoing')),
+        'DEPOSIT':(('APPLICATION','outgoing'),('OWN_TRANSFER','outgoing')),
+        'WITHDRAWAL':(('REDEMPTION','incoming'),('CAPITAL_RETURN','incoming'),('OWN_TRANSFER','incoming')),
+        'DIVIDEND':(('INVESTMENT_INCOME','incoming'),),
+        'SUBSTITUTE_DIVIDEND':(('INVESTMENT_INCOME','incoming'),),
+        'INTEREST':(('INVESTMENT_INCOME','incoming'),),
+        'FEE':(('CHARGE','outgoing'),),
+        'TAX':(('TAX','outgoing'),),
+        'WITHHOLDING':(('TAX','outgoing'),),
+        'TAX_WITHHOLDING':(('TAX','outgoing'),),
+    }
+    for source, detail in broker_rows(brokers):
+        snapshot.guard()
+        if source.ref in confirmed:
+            continue
+        settlement = civil(detail['settlement_date'])
+        day = settlement or civil(source.date)
+        candidates = []
+        count = 0
+        if day and source.currency and source.amount and detail['provider_kind'] in roles:
+            for candidate_day in _days(day,days):
+                for nature,direction in roles[detail['provider_kind']]:
+                    hits = cash.get((candidate_day,source.currency,source.amount,nature,direction), ())
+                    count += len(hits)
+                    candidates.extend(hits[:MAX_ALTERNATIVES-len(candidates)])
+        if not (scope.matches(source, unknown=True) or any(matches(scope, candidate) for candidate in candidates)):
+            continue
+        status = 'AMBIGUOUS' if count>1 else 'REVIEW'
+        if count:
+            reason = 'INVESTMENT_CASH_COUNTERPART_UNPROVEN'
+        elif source.nature in ('UNKNOWN','ADJUSTMENT'):
+            reason = 'BROKER_ACTIVITY_CLASSIFICATION_REQUIRED'
+        elif not settlement:
+            reason = 'BROKER_SETTLEMENT_UNOBSERVED'
+        else:
+            reason = 'BROKER_BANK_COUNTERPART_UNOBSERVED'
+        # Matching amounts and dates establish a search result, not allocation of settlement or fees.
+        yield result_row('INVESTMENT',status,reason,source,[describe(other) for other in candidates],
+                         impact=None,operation=detail,candidates_total=count,truncated=count>len(candidates))
+
+
 def transfer_scope(snapshot, scope, links):
     by_currency = defaultdict(lambda: {'incoming':ZERO,'outgoing':ZERO,'both_legs':0,'one_leg':0})
     for link in links:
@@ -334,8 +385,11 @@ def audit_snapshot(snapshot, scope, *, days, state=None, kind=None, origin=None,
                 ref = tuple(link.get('right', ()))
                 right = snapshot.sources.get(ref) or snapshot.broker_transfers.get(ref)
                 if left and (matches(scope, left) or right and matches(scope, right)):
+                    settlement = {key:link[key] for key in ('destination_amount','destination_currency',
+                                                            'identified_fees','identified_taxes') if key in link}
                     records.append(result_row(family,'LINKED','CONFIRMED_LINK',left,
-                                              [describe(right)] if right else [],link_id=link['link_id'],impact=None))
+                                              [describe(right)] if right else [],link_id=link['link_id'],impact=None,
+                                              **({'settlement':settlement} if settlement else {})))
         if kind in (None, 'RECURRENCE'):
             for source, flags, detail in recurrence_rows(recurrence or {}):
                 snapshot.guard()
@@ -343,15 +397,7 @@ def audit_snapshot(snapshot, scope, *, days, state=None, kind=None, origin=None,
                     records.append(result_row('RECURRENCE', 'REVIEW', flags[0], source, impact=None,
                                               findings=flags, occurrence=detail))
         if kind in (None, 'INVESTMENT'):
-            linked_brokers = {tuple(link['right']) for link in links if link['kind']=='CROSS_CURRENCY_TRANSFER'}
-            for source, detail in broker_rows(brokers):
-                snapshot.guard()
-                if source.ref not in linked_brokers and scope.matches(source, unknown=True):
-                    reason = ('BROKER_SETTLEMENT_UNOBSERVED' if not detail['settlement_date']
-                              else 'BROKER_BANK_COUNTERPART_UNPROVEN' if source.nature=='TRANSFER'
-                              else 'BROKER_ACTIVITY_CLASSIFICATION_REQUIRED' if source.nature in ('UNKNOWN','ADJUSTMENT')
-                              else 'BROKER_OPERATION_AND_SETTLEMENT_OBSERVED')
-                    records.append(result_row('INVESTMENT','REVIEW',reason,source,impact=None,operation=detail))
+            records.extend(investment_matches(snapshot,scope,days,brokers,links,spent))
         records = [row for row in records if (not state or row['status']==state)
                    and (not confidence or row['confidence']==confidence)
                    and (not origin or row['source']['origin']==origin or any(o['origin']==origin for o in row['alternatives']))]

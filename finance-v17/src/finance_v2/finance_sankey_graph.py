@@ -88,15 +88,20 @@ def _financial_graph(currency, totals, counts, view):
         add(group, groups[group], 'source', 0, tone, denominator, Decimal(totals[denominator]), group)
         connect(group, income_key, groups[group], group)
     add(income_key, income, 'junction', 1, denominator=income_key, base=income)
-    if not economic:
+    if economic:
+        nodes[-1]['calculation'] = 'effective_income'
+    else:
+        nodes[-1]['selection'] = {'direction': 'incoming'}
         add('adjusted_outgoing', Decimal(totals['adjusted_outgoing']), 'junction', 2, 'consumption',
             income_key, income)
+        nodes[-1]['selection'] = {'direction': 'outgoing'}
     for group in output_groups:
         tone = ('pending' if group.startswith('pending') else 'adjustment' if group.startswith('adjustment')
                 else 'saving' if group == 'contributions' else 'consumption')
         add(group, groups[group], 'sink', 2 if economic else 3, tone,
             income_key if economic else 'adjusted_outgoing', income if economic else outgoing, group)
     add(result_key, result, 'sink', 2, 'saving' if result >= ZERO else 'alert', income_key, income)
+    nodes[-1]['calculation'] = result_key
     gap = max(ZERO, -result)
     if gap:
         add('funding', gap, 'source', 0, 'alert')

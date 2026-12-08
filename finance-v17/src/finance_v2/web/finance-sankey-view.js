@@ -72,7 +72,7 @@ export function renderView(data,{esc,state}){
     return `<div class="sk-figure">${visible?`<div class="sk-graph-scroll" tabindex="0" aria-label="Diagrama com rolagem horizontal">${visible}</div>`:''}
       ${reason?`<p class="sk-notice">${reason}</p>`:''}<details class="sk-data" ${fallback?'open':''}><summary>Ver dados em tabela</summary>${table(
       ['Componente','Valor','Base do percentual','Participação','Fatos'],
-      value.nodes.map(node=>[node.selection||node.id==='others'?button(node.label,'data-sk-table-node',prefix+'|'+node.id):node.label,
+      value.nodes.map(node=>[node.selection||node.calculation||node.id==='others'?button(node.label,'data-sk-table-node',prefix+'|'+node.id):node.label,
         money(node.amount),node.denominator_amount==null?'—':money(node.denominator_amount),percent(node.ratio),number(node.count)]),
       'Dados do diagrama')}</details></div>`;
   };
@@ -80,12 +80,12 @@ export function renderView(data,{esc,state}){
     <header>${icon('bars')}<div><h3>${e(title)}</h3><small>${e(note)}</small></div></header>
     <ul>${items.map(([label,amount,glyph])=>`<li>${icon(glyph)}<div><span>${e(label)}</span><strong>${e(amount)}</strong></div></li>`).join('')}</ul></section>`:'';
   const cards = keys => entries(keys.map(key=>[name(key),value(key)]));
-  const calculation = (key,bundle=data) => {
+  const calculation = (key,bundle=data,chart='main') => {
     const formula=bundle.calculations?.[key];
     if(!formula)return '';
-    return `<details class="sk-data"><summary>Como é calculado</summary>${entries(
-      [...formula.terms,key].map(term=>[name(term),currencyValue(bundle.totals[term],bundle.currency)]))}
-      <p>${e(name(formula.terms[0]))} − ${e(name(formula.terms[1]))}.</p>
+    return `<details class="sk-data" data-sk-calculation="${e(chart+'|'+key)}"><summary>Como se calcula ${e(name(key).toLowerCase())}</summary>${entries(
+      [...formula.terms,key].map(term=>[name(term),currencyValue(bundle.totals[term]??bundle.totals.by_group[term],bundle.currency)]))}
+      <p>${formula.terms.map(term=>e(name(term))).join(formula.operation==='addition'?' + ':' − ')}.</p>
       ${key==='available_result'?'<p>A variação do período é calculada sobre os movimentos observados. Saldos e crédito contratado exigem evidência própria.</p>':''}</details>`;
   };
   const revenue = (bundle,chart='main',only) => Object.entries(bundle.revenue_hierarchy||{})
@@ -112,7 +112,7 @@ export function renderView(data,{esc,state}){
       (data.hierarchy?.nodes.filter(item=>item.column===1)??[]);
     const summary=focus.filter(item=>item.ratio!=null).slice(0,5).map(item=>[item.label,percent(item.ratio),nodeIcon(item)]);
     return `${kpis}${graph(data.graph)}<div class="sk-panels">
-      ${box(adjusted?'Visão de caixa':'Visão econômica',cards(adjusted?cashKeys:econKeys)+calculation(adjusted?'available_result':'saving_capacity')+revenue(data),'income','money')}
+      ${box(adjusted?'Visão de caixa':'Visão econômica',cards(adjusted?cashKeys:econKeys)+calculation(adjusted?'available_result':'saving_capacity')+(adjusted?'':calculation('effective_income'))+revenue(data),'income','money')}
       ${box(adjusted?'Estrutura das saídas':'Fluxo ajustado',cards(adjusted?['net_consumption','gross_contributions','adjustment_outgoing','pending_outgoing']:cashKeys),'consumption','switch')}
       ${qc}</div>${highlights(adjusted?'Saídas em destaque':'Categorias em destaque',
         adjusted?'Participação nas saídas ajustadas':'Participação no consumo líquido',summary)}`;
@@ -132,7 +132,7 @@ export function renderView(data,{esc,state}){
     const group=data.hierarchy.nodes.find(n=>n.id===state.child);
     const revenueGroup=data.revenue_hierarchy?.[state.group];
     const revenueCategory=revenueGroup?.categories.find(row=>row.id===state.selection);
-    const crumb=[state.group?name(state.group):'Todos os fatos',revenueGroup?revenueCategory?.label:selector?.label,group?.label].filter(Boolean);
+    const crumb=[state.group?name(state.group):state.direction==='incoming'?'Entradas':state.direction==='outgoing'?'Saídas':'Todos os fatos',revenueGroup?revenueCategory?.label:selector?.label,group?.label].filter(Boolean);
     const stacked=(main,...lines)=>({markup:`<strong class="sk-cell-main">${e(main)}</strong>${lines.map(line=>`<small>${e(line)}</small>`).join('')}`});
     const rows=details.items.map(row=>{
       const [date,competence,due,description,institution,account,nature,category,subcategory,classification,purpose,reconciliation,amount,code]=
@@ -167,8 +167,8 @@ export function renderView(data,{esc,state}){
     const changesBand=[...comparison.increases.slice(0,2),...comparison.decreases.slice(0,2)]
       .map(item=>[item.label,money(item.absolute),nodeIcon({id:item.id,label:item.label})]);
     return `${econ(delta)}<p class="sk-scale-note">Escala monetária comum · A ${e(name(before.coverage.state))} · B ${e(name(coverage.state))}</p>
-      <div class="sk-compare"><section><h3>A · ${e(period(before.period))}</h3>${graph(before.graph,'first',scale)}${calculation('saving_capacity',before)}${revenue(before,'first')}</section>
-      <section><h3>B · ${e(period(data.period))}</h3>${graph(data.graph,'main',scale)}${calculation('saving_capacity')}${revenue(data)}</section></div>
+      <div class="sk-compare"><section><h3>A · ${e(period(before.period))}</h3>${graph(before.graph,'first',scale)}${calculation('saving_capacity',before,'first')}${calculation('effective_income',before,'first')}${revenue(before,'first')}</section>
+      <section><h3>B · ${e(period(data.period))}</h3>${graph(data.graph,'main',scale)}${calculation('saving_capacity')}${calculation('effective_income')}${revenue(data)}</section></div>
       <div class="sk-panels">${box('Síntese comparativa',table(['Indicador','Período A','Período B','Variação'],baselines,'Síntese'))}
       ${box('Variações por categoria',`<h4>Maiores aumentos</h4>${ranking(comparison.increases)}<h4>Maiores reduções</h4>${ranking(comparison.decreases)}`,'consumption','switch')}${qc}</div>
       ${highlights('Variações em destaque','Diferença monetária de B em relação a A',changesBand)}`;

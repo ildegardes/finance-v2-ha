@@ -3,8 +3,10 @@ from dataclasses import replace
 from decimal import Decimal
 import unittest
 
+from finance_v2.open_finance_adjusted import Filters
 from finance_v2.open_finance_adjusted_sources import Bill, Snapshot, Source
 from finance_v2.open_finance_reconciliation import Allocations, definition
+from finance_v2.open_finance_reconciliation_audit import investment_matches
 import test_mcp_management as management
 from test_open_finance_adjusted import STAMP
 
@@ -112,6 +114,23 @@ class ReconciliationAuditTests(unittest.TestCase):
         self.assertEqual(overlap['counts'],{'AMBIGUOUS':1})
         self.assertIsNone(overlap['items'][0]['impact'])
         self.assertNotIn('proposal',overlap['items'][0])
+
+    def test_brokerage_uses_settlement_date_currency_and_cash_role_without_allocating(self):
+        payment = Source(('OF_TRANSACTION','bank','account','settlement'),Decimal('276.31'),'BRL',
+                         'outgoing','2026-10-08','2026-10-08','POSTED','INVESTMENT_SETTLEMENT',
+                         classification={'product':'BANK','state':'CLASSIFIED'})
+        foreign = replace(payment,ref=('OF_TRANSACTION','bank','account','foreign'),currency='USD')
+        snapshot = Snapshot({source.ref:source for source in (payment,foreign)}, {}, [], {}, [], {},
+                            '2026-12-31', {}, 0)
+        broker = {'account_id':'synthetic-broker','activity_id':'purchase','kind':'CAPITAL','provider_kind':'BUY',
+                  'date':'2026-10-04','settled':'2026-10-08','currency':'BRL','amount':'-276.31',
+                  'fee':'3.15','description':'Synthetic purchase','institution':'Synthetic brokerage'}
+        scope = Filters.from_query({key:[value] for key,value in self.scope.items()})
+        result, = investment_matches(snapshot,scope,0,[broker],[],set())
+        self.assertEqual(result['status'],'REVIEW')
+        self.assertIsNone(result['impact'])
+        self.assertEqual(result['operation']['provider_fee'],'3.15')
+        self.assertEqual(result['alternatives'][0]['reference'],list(payment.ref))
 
     def test_card_evidence_checks_the_statement_due_date_and_the_actual_installment(self):
         left = ('OF_TRANSACTION','bank-test','account-CREDIT','card-item')

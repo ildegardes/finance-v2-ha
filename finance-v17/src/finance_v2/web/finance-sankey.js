@@ -6,7 +6,7 @@ import {currencyValue,detailColumns,detailRow,name,period,renderView,views} from
 const route='#open-finance?view=sankey';
 const endpoint='/open-finance/sankey';
 const publicKeys=['mode','start','end','a_start','a_end','currency','selection','child','expanded','page','group'];
-const documentKeys=['search','classification','reconciliation','order','reason','disposition','expected_snapshot','account_id',
+const documentKeys=['search','classification','reconciliation','order','reason','disposition','direction','expected_snapshot','account_id',
   'card_id','connection_id','institution','category_id','subcategory_id','history','from','return_start','return_end'];
 const selectorOptions={month:'Mês',quarter:'Trimestre',year:'Ano',previous:'Mês anterior',
   previous_year:'Mesmo mês do ano anterior',custom:'Personalizado'};
@@ -180,15 +180,20 @@ export async function mountSankey({api,view,esc,navigation,today}){
     const scope=chart==='first'?{start:bundle.period.start,end:bundle.period.end,
       return_start:state.start,return_end:state.end}:{};
     const nodes=[...(bundle.graph?.nodes||[]),...(bundle.hierarchy?.nodes||[])];
-    const node=nodes.find(item=>item.id===id&&item.selection);
+    const node=nodes.find(item=>item.id===id&&(item.selection||item.calculation));
     if(id==='others'){update({...scope,mode:'categories',expanded:state.expanded==='1'?'':'1',expected_snapshot:''},{focus:true});return}
     if(!node)return;
+    if(node.calculation){
+      const calculation=host.querySelector(`[data-sk-calculation="${chart}|${node.calculation}"]`);
+      if(calculation){calculation.open=true;calculation.querySelector('summary').focus();}
+      return;
+    }
     if(state.mode==='categories'&&node.column===1){
       update({selection:node.id,child:'',group:'',page:'',expected_snapshot:''},{nodeFocus:node.id});
     }else if(state.mode==='economic'&&id==='consumption'){
       update({mode:'categories',page:'',selection:'',child:'',group:'',expected_snapshot:data.snapshot,from:'economic'},{focus:true});
     }else{
-      update({...scope,mode:'details',page:'1',selection:'',child:'',group:'',...node.selection,
+      update({...scope,mode:'details',page:'1',selection:'',child:'',group:'',direction:'',...node.selection,
         disposition:'included',reason:'',expected_snapshot:data.snapshot,from:state.mode==='details'?state.from:state.mode},{focus:true});
     }
   }
@@ -326,7 +331,7 @@ export async function mountSankey({api,view,esc,navigation,today}){
     if(!button)return;
     const item=button.dataset;
     if(item.skMode){
-      update({mode:item.skMode,group:'',child:'',selection:'',reason:'',page:'',expected_snapshot:'',disposition:'',
+      update({mode:item.skMode,group:'',child:'',selection:'',direction:'',reason:'',page:'',expected_snapshot:'',disposition:'',
         from:state.mode},{focus:true});return;
     }
     if('skReset' in item){
@@ -338,7 +343,7 @@ export async function mountSankey({api,view,esc,navigation,today}){
       const [chart,group,selection]=item.skRevenue.split('|');
       const first=chart==='first'?data.comparison?.first:null;
       const scope=first?{start:first.period.start,end:first.period.end,return_start:state.start,return_end:state.end}:{};
-      update({...scope,mode:'details',group,selection,child:'',reason:'',page:'1',disposition:'included',
+      update({...scope,mode:'details',group,selection,child:'',direction:'',reason:'',page:'1',disposition:'included',
         from:state.mode==='details'?state.from:state.mode,expected_snapshot:data.snapshot},{focus:true});return;
     }
     if(item.skPage){update({page:item.skPage,expected_snapshot:data.snapshot});return}
@@ -355,7 +360,7 @@ export async function mountSankey({api,view,esc,navigation,today}){
     if('skPrevious' in item){
       const previous=state.from&&state.from!=='details'?state.from:'economic';
       const restored=previous==='comparison'&&state.return_start?{start:state.return_start,end:state.return_end}:{};
-      update({...restored,mode:previous,reason:'',child:'',group:'',return_start:'',return_end:'',
+      update({...restored,mode:previous,reason:'',child:'',group:'',direction:'',return_start:'',return_end:'',
         page:'',expected_snapshot:'',disposition:''},{focus:true});return;
     }
     for(const format of ['csv','svg','png'])if(button.hasAttribute('data-sk-'+format))exportClick(format);
