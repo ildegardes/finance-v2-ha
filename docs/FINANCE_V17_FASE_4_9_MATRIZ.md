@@ -20,7 +20,7 @@
 | FIN-04.16 | Categoria e aliases de vínculo anterior sugerem ocorrência variável para revisão. | Conferir compatibilidade de beneficiário e evidência. |
 | FIN-04.17 | Capacidade por fonte, alocação parcial, residual, moeda e cronologia. | Conferir pagamentos excedentes e próximos ciclos. |
 | FIN-04.18 | Estrutura possível, evidência insuficiente e confirmação tratadas separadamente. | Verificar proposta contra o comprovante original. |
-| FIN-04.19 | Contrato e autorização verificados em teste de servidor. | **BLOCKED na integração observada**. Confirmação real exige disponibilidade oficial e nova autorização. |
+| FIN-04.19 | Contrato e autorização verificados em teste de servidor. | **BLOCKED para reexecutar a confirmação histórica**. Ferramenta e escopo anunciados na leitura atual. A tentativa histórica não foi registrada. Uma confirmação real exige nova autorização. |
 | FIN-04.20 | Datas, valores e flags de escopo de cada perna no vínculo. | Conferir recortes integral e parcial. |
 | FIN-04.21 | Eventos, motivos, alternativas e impacto não alocado têm contagens próprias. | Verificar repetição e cobertura de fontes. |
 | FIN-04.22 | Operações internas da corretora separadas da necessidade de contraparte bancária externa. | Confirmar ajustes desconhecidos com documentação. |
