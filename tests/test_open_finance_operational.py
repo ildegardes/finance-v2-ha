@@ -54,7 +54,7 @@ class OperationalTests(unittest.TestCase):
             with closing(connect(path)) as db:
                 self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],20)
                 self.assertIsNone(db.execute("SELECT name FROM sqlite_schema WHERE name='of_classification_operational_cutoff'").fetchone())
-            self.assertEqual(migrations.migrate(path),[21,22])
+            self.assertEqual(migrations.migrate(path),[21,22,23])
             self.assertEqual(migrations.migrate(path),[])
             with closing(connect(path)) as db:
                 self.assertEqual(db.execute('SELECT name FROM categories').fetchone()[0],'Fixture 021')

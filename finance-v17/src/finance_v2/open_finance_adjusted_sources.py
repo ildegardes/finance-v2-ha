@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from functools import lru_cache
+from hashlib import sha256
 import json
 import re
 import time
@@ -58,6 +59,7 @@ class Source:
     description: str | None = None
     provider_transaction_date: str | None = None
     provider_bill_post_date: str | None = None
+    provider_event_identity: str | None = None
 
     @property
     def valid(self):
@@ -109,6 +111,7 @@ class Snapshot:
     deadline: float | None = None
     broker_transfers: dict = field(default_factory=dict)
     account_products: dict = field(default_factory=dict)
+    instrument_associations: dict = field(default_factory=dict)
 
     def guard(self):
         if self.deadline is not None and time.monotonic()>self.deadline:
@@ -212,6 +215,9 @@ def _provider(db, views, retain_facts):
         ref = ('OF_TRANSACTION',*facts.key)
         fingerprint = encode([record['payload_hash'],record['last_run_id'],match_run,product])
         installment = (meta.get('installmentNumber'),meta.get('totalInstallments'))
+        provider_id = data.get('providerId')
+        provider_event = (sha256(encode([facts.connector_id,provider_id]).encode()).hexdigest()
+                          if facts.connector_id and isinstance(provider_id,str) and 0<len(provider_id.strip())<=200 else None)
         sources[ref] = Source(
             ref,abs(facts.amount) if facts.amount is not None else None,currency_code(facts.currency),
             facts.direction,facts.date,facts.date,facts.status,connection=cid,
@@ -219,7 +225,7 @@ def _provider(db, views, retain_facts):
             card=aid if product=='CREDIT' else None,bill=bill,fingerprint=fingerprint,
             historical=view.historical or not view.enabled,description=facts.description,
             provider_transaction_date=civil(meta.get('transactionDateTime')),
-            provider_bill_post_date=civil(meta.get('billPostDate')),
+            provider_bill_post_date=civil(meta.get('billPostDate')),provider_event_identity=provider_event,
             installment=installment if type(installment[0]) is int and type(installment[1]) is int else None,
             **_decision_fields(contract,original['name'] if original['key']!='missing' else None),
         )
@@ -273,7 +279,12 @@ def load_snapshot(db, settings, today, deadline=None, *, retain_facts=(), broker
     link_revision = db.execute('SELECT coalesce(max(rowid),0) FROM finance_projection_link_events').fetchone()[0]
     refs = set(broker_refs)
     refs.update(tuple(row['definition']['right']) for row in links if row['kind']=='CROSS_CURRENCY_TRANSFER')
+    from collections import defaultdict
+    from .open_finance_instrument_evidence import active_associations
+    instruments = defaultdict(list)
+    for row in active_associations(db):
+        instruments[row['connection_id'],row['provider_ref']].append(row)
     snapshot = Snapshot(sources,bills,links,facts,coverage,views,str(today),bindings,link_revision,deadline,
-                        _broker_transfers(db,refs),accounts)
+                        _broker_transfers(db,refs),accounts,dict(instruments))
     snapshot.guard()
     return snapshot

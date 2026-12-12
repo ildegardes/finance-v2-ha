@@ -21,7 +21,7 @@ class UpgradeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)/'candidate.sqlite3'
             backup = Path(directory)/'schema21.sqlite3'
-            installed = migrations.MIGRATIONS
+            installed = migrations.MIGRATIONS[:22]
             with patch.object(migrations,'MIGRATIONS',installed[:21]):
                 self.assertEqual(migrations.migrate(target)[-1],21)
             with closing(connect(target)) as db:
@@ -43,8 +43,9 @@ class UpgradeTests(unittest.TestCase):
             with closing(connect(target)) as db:
                 self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],21)
                 self.assertEqual(db.execute('SELECT rowid FROM finance_projection_link_events').fetchone()[0],33)
-            self.assertEqual(migrations.migrate(target),[22])
-            self.assertEqual(migrations.migrate(target),[])
+            with patch.object(migrations,'MIGRATIONS',installed):
+                self.assertEqual(migrations.migrate(target),[22])
+                self.assertEqual(migrations.migrate(target),[])
             with patch.object(migrations,'MIGRATIONS',installed[:21]):
                 with self.assertRaises(migrations.MigrationError):
                     migrations.migrate(target)
@@ -235,6 +236,35 @@ class BatchTests(unittest.TestCase):
         self.tool('confirm_bulk_reconciliation_undo',self._confirmed(undo,preview,'phase35-aggregate-undo'))
         self.assertEqual(self.fixture.totals(),before)
 
+    def test_confirmed_payment_guard_requires_coordinated_statement_basis(self):
+        bill = self.fixture.bill('synthetic-recomposition','600')
+        debit = self.fixture.transaction('synthetic-card-purchase','600','EXPENSE',
+                                         account='account-CREDIT',bill=bill[-1])
+        credit = self.fixture.transaction('synthetic-card-refund','40',None,'CREDIT','2026-10-08',
+                                          account='account-CREDIT',bill=bill[-1])
+        payment = self.fixture.transaction('synthetic-bank-payment','600','CARD_PAYMENT',day='2026-10-20')
+        self.fixture.link('BILL_PAYMENT',payment,bill,'600')
+        before = self.fixture.totals()
+        reversal = {'kind':'REVERSAL','left':credit,'right':debit,'amount':'40','currency':'BRL',
+                    'evidence':'Observed purchase and original refund'}
+        reviewed = self.tool('preview_bulk_reconciliation',{'proposals':[reversal]})
+        self.assertFalse(reviewed['confirmable'])
+        self.assertEqual(reviewed['financial_findings'][0]['payment_returning_to_pending'],'40')
+        evidence = {'kind':'BILL_BASIS','left':bill,'currency':'BRL','evidence':'Official statement with net issued total',
+                    'components':{'previous_balance':'0','refinanced_principal':'0','new_charges':'0','credits':'40'}}
+        body = {'proposals':[reversal,evidence]}
+        preview = self.tool('preview_bulk_reconciliation',body)
+        self.assertTrue(preview['confirmable'],preview)
+        result = self.tool('confirm_bulk_reconciliation',self._confirmed(body,preview,'phase49-statement-coordinated'))
+        events = self.tool('get_bulk_reconciliation_result',{'id':result['id']})['items']
+        undo = {'ids':[events[1]['id']],'reason':'Synthetic basis-only unwind'}
+        self.assertFalse(self.tool('preview_bulk_reconciliation_undo',undo)['confirmable'])
+        undo['ids'].insert(0,events[0]['id'])
+        reverse = self.tool('preview_bulk_reconciliation_undo',undo)
+        self.assertTrue(reverse['confirmable'])
+        self.tool('confirm_bulk_reconciliation_undo',self._confirmed(undo,reverse,'phase49-statement-unwind'))
+        self.assertEqual(self.fixture.totals(),before)
+
     def test_nested_prospective_prefixes_conflict_without_historical_rows(self):
         rules = []
         for name,category,mode in (('Loja sintética','Serviços','prefix'),
@@ -253,15 +283,24 @@ class BatchTests(unittest.TestCase):
             VALUES ('broker-account','broker','Conta sintética','AVAILABLE','2026-10-01')""")
         for name,kind in (('cash-one','TRANSFER'),('cash-two','TRANSFER'),('security-buy','TRADE')):
             self.case.write("""INSERT INTO st_activities(account_id,activity_id,kind,provider_kind,date,currency,amount,observed_at)
-                VALUES ('broker-account',?,?,?,'2026-10-07','USD','13000','2026-10-07')""",(name,kind,kind))
+                VALUES ('broker-account',?,?,?,'2026-10-07','USD','300','2026-10-07')""",(name,kind,kind))
         proposals = [
             {'kind':'CROSS_CURRENCY_TRANSFER','left':self.fixture.transaction(name,amount,'OWN_TRANSFER'),
              'right':['ST_ACTIVITY','broker-account',target],'amount':amount,'currency':'BRL',
-             'destination_amount':'13000','destination_currency':'USD','owner_attested':True,
+             'destination_amount':'300','destination_currency':'USD','owner_attested':True,
              'intermediary':'Intermediário sintético','evidence':'Synthetic bilateral proof'}
-            for name,amount,target in (('brl-one','68758.39','cash-one'),('brl-two','64912.40','cash-two'))
+            for name,amount,target in (('brl-one','1111.23','cash-one'),('brl-two','987.47','cash-two'))
         ]
         proposals[0]['identified_fees'] = {'amount':'15','currency':'BRL'}
+        status, individual = self.fixture.call('reconciliation/preview',proposals[0])
+        self.assertEqual(status,200)
+        self.assertTrue(individual['valid'])
+        self.assertEqual(individual['confirmation_channel'],'BULK_RECONCILIATION')
+        self.assertEqual([leg['currency'] for leg in individual['currency_legs']],['BRL','USD'])
+        missing = {k:v for k,v in proposals[0].items() if k!='intermediary'}
+        invalid_terms = self.tool('preview_bulk_reconciliation',{'proposals':[missing]})
+        self.assertFalse(invalid_terms['confirmable'])
+        self.assertEqual(invalid_terms['items'][0]['reason'],'REMITTANCE_TERMS_REQUIRED')
         invalid = {**proposals[0],'right':['ST_ACTIVITY','broker-account','security-buy']}
         self.assertFalse(self.tool('preview_bulk_reconciliation',{'proposals':[invalid]})['confirmable'])
         request = {'proposals':proposals}
@@ -269,10 +308,14 @@ class BatchTests(unittest.TestCase):
         self.assertTrue(preview['confirmable'],preview['items'])
         for item,proposal in zip(preview['items'],proposals):
             self.assertAlmostEqual(Decimal(item['effective_source_per_destination']),
-                                   Decimal(proposal['amount'])/Decimal('13000'),places=22)
+                                   Decimal(proposal['amount'])/Decimal('300'),places=22)
         result = self.tool('confirm_bulk_reconciliation',self._confirmed(request,preview))
         facts = [item for item in self.fixture.read()['items'] if item['rule']=='CONFIRMED_EXTERNAL_CONTRIBUTION']
-        self.assertEqual(sum(Decimal(item['amount']) for item in facts),Decimal('133670.79'))
+        self.assertEqual(sum(Decimal(item['amount']) for item in facts),Decimal('2098.70'))
+        audit = self.tool('audit_reconciliation',{'start':'2026-10-01','end':'2026-10-31','kind':'INVESTMENT'})
+        balances = audit['patrimonial_scope']['confirmed_external_legs']
+        self.assertEqual(balances['BRL']['outgoing'],'2098.70')
+        self.assertEqual(balances['USD']['incoming'],'600')
         audited = self.tool('get_bulk_reconciliation_result',{'id':result['id']})
         self.assertEqual(audited['items'][0]['link']['identified_fees'],{'amount':'15','currency':'BRL'})
         undo = {'ids':[item['id'] for item in audited['items']],'reason':'Synthetic reversal'}

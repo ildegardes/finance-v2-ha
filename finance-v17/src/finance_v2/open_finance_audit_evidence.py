@@ -1,9 +1,11 @@
 """Occurrence and brokerage evidence read independently of ledger allocations."""
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, localcontext
+from hashlib import sha256
 
-from .open_finance_adjusted_sources import Source, _bounded, currency_code, decimal_text
-from .open_finance_classification import money
+from .open_finance_adjusted_sources import Source, ZERO, _bounded, currency_code, decimal_text
+from .open_finance_classification import encode, money
+from .open_finance_query import civil
 
 
 def recurring(db, scope, today):
@@ -75,6 +77,26 @@ def recurrence_rows(groups):
         }
 
 
+def local_statements(db, scope):
+    sql = """SELECT i.id,i.card_id,i.closing_date,i.due_date,i.period_start,i.period_end,i.state,
+                    coalesce((SELECT r.new_total_cents FROM invoice_total_revisions r
+                              WHERE r.invoice_id=i.id ORDER BY r.id DESC LIMIT 1),i.closed_total_cents) AS official_total,
+                    coalesce(sum(e.amount_cents),0) AS local_itemized
+             FROM invoices i LEFT JOIN expenses e ON e.invoice_id=i.id AND e.lifecycle_state='ACTIVE'
+             WHERE i.due_date BETWEEN ? AND ? AND i.state!='CANCELLED'
+             GROUP BY i.id ORDER BY i.id"""
+    return [dict(row) for row in _bounded(db,sql,(scope.start,scope.end))]
+
+
+def local_statement_payments(db, scope, today):
+    sql = """SELECT p.id,p.invoice_id,p.paid_on,p.amount_cents,p.source,p.account_id,
+                    i.card_id,i.due_date,i.closed_total_cents
+             FROM invoice_payments p JOIN invoices i ON i.id=p.invoice_id
+             WHERE p.paid_on BETWEEN ? AND ? AND (p.reversed_on IS NULL OR p.reversed_on>?)
+             ORDER BY p.id"""
+    return [dict(row) for row in _bounded(db,sql,(scope.start,min(scope.end,today),today))]
+
+
 def brokerage(db, scope, today):
     sql = """SELECT a.account_id, a.activity_id, a.kind, a.provider_kind, a.date, a.settled,
                     a.currency, a.amount, a.fee, a.description, c.institution
@@ -83,6 +105,63 @@ def brokerage(db, scope, today):
              WHERE a.date BETWEEN ? AND ? AND b.state='AVAILABLE' AND c.archived=0 AND c.excluded=0
              ORDER BY a.account_id,a.activity_id"""
     return [dict(row) for row in _bounded(db,sql,(scope.start,min(scope.end,today)))]
+
+
+def brokerage_balances(db, scope, today):
+    if {'connection_id','card_id','category','category_id','subcategory','subcategory_id','ticker',
+        'direction','nature','group'} & scope.conditions.keys():
+        return []
+    sql = """WITH ranked AS (
+        SELECT s.account_id,s.currency,s.reference_date,s.cash,s.market_value,c.institution,
+               row_number() OVER (PARTITION BY s.account_id,s.currency ORDER BY s.reference_date DESC) AS ordinal
+        FROM st_snapshots s JOIN st_accounts b ON b.id=s.account_id
+        JOIN st_connections c ON c.id=b.connection_id
+        WHERE s.reference_date<=? AND b.state='AVAILABLE' AND c.archived=0 AND c.excluded=0
+    ) SELECT account_id,currency,reference_date,cash,market_value,institution FROM ranked
+      WHERE ordinal=1 ORDER BY account_id,currency"""
+    return [dict(row) for row in _bounded(db,sql,(min(scope.end,today),))
+            if scope.conditions['currency'] in ('all',row['currency'])
+            and ('institution' not in scope.conditions or row['institution']==scope.conditions['institution'])
+            and ('account_id' not in scope.conditions or row['account_id']==scope.conditions['account_id'])]
+
+
+def patrimonial_scope(snapshot, scope, links, brokers, balances=()):
+    from .open_finance_adjusted_facts import _group
+    with localcontext() as context:
+        context.prec = 96
+        flows = defaultdict(lambda: {'incoming':ZERO,'outgoing':ZERO,'legs':0})
+        operations = defaultdict(lambda: {'count':0,'settled':0})
+        holdings = defaultdict(list)
+        for source, detail in broker_rows(brokers):
+            if scope.matches(source,unknown=True):
+                entry = operations[(source.currency or 'UNKNOWN',detail['operation_kind'])]
+                entry['count'] += 1
+                entry['settled'] += bool(civil(detail['settlement_date']))
+        for link in links:
+            if link['kind']!='CROSS_CURRENCY_TRANSFER':
+                continue
+            bank = snapshot.sources.get(tuple(link['left']))
+            broker = snapshot.broker_transfers.get(tuple(link['right']))
+            for source in (bank,broker):
+                if source and source.date<=snapshot.today and scope.matches(source,_group(source)):
+                    flows[source.currency][source.direction] += source.amount
+                    flows[source.currency]['legs'] += 1
+        for row in balances:
+            currency = currency_code(row['currency'])
+            if currency:
+                holdings[currency].append({'reference_date':row['reference_date'],
+                                           'reported_cash':decimal_text(money(row['cash'])),
+                                           'reported_market_value':decimal_text(money(row['market_value']))})
+        snapshot.guard()
+        return {'coverage':'PARTIAL_OR_UNPROVEN','basis':'ORIGINAL_CURRENCY_NO_CONVERSION',
+                'evidence_revision':sha256(encode([snapshot.link_revision,brokers,balances]).encode()).hexdigest(),
+                'confirmed_external_legs':{currency:{
+                    'incoming':decimal_text(entry['incoming']),'outgoing':decimal_text(entry['outgoing']),
+                    'legs':entry['legs'],
+                } for currency,entry in sorted(flows.items())},
+                'broker_operations':[{'currency':currency,'operation':kind,**entry}
+                                     for (currency,kind),entry in sorted(operations.items())],
+                'reported_positions_by_currency':dict(sorted(holdings.items()))}
 
 
 def broker_rows(rows):

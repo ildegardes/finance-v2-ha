@@ -1,3 +1,13 @@
+## 0.1.55-open-finance.1 — Homologação financeira e patrimonial
+
+- Histórico de associações de contas e cartões com vigência, confirmação e revogação.
+- Evidências de ciclos de cartão, pagamentos parciais, créditos e recomposição de fatura.
+- Diagnósticos de remessas e posição patrimonial nas moedas originais.
+- Auditoria com evidências de reimportação, fronteira de período e portabilidade salarial.
+- Migração 23 aditiva e catálogo anterior preservado. Instalação manual no Supervisor.
+
+[Validação operacional e rollback](../docs/FINANCE_V17_FASE_4_9.md)
+
 ## 0.1.54-open-finance.1 — Consistência financeira e conciliação
 
 - Auditoria histórica e prospectiva com snapshot, paginação e evidências explicáveis no REST, MCP, na qualidade financeira e na central de conciliação.

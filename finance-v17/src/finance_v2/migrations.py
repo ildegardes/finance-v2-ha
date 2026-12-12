@@ -50,6 +50,7 @@ MIGRATIONS = (
     Migration(20, "prospective_classification_audit", MIGRATIONS_DIR / "020_prospective_classification_audit.sql", "9d1494cfdb80a636f70154ed261b0fc6800ec1149cf41fa2b39427e80a42f0c4"),
     Migration(21, "operational_classification", MIGRATIONS_DIR / "021_operational_classification.sql", "550ba18e3989aab413740ab9415efef97632257cdd50b14873daec1571c8101b"),
     Migration(22, "financial_batch_audit", MIGRATIONS_DIR / "022_financial_batch_audit.sql", "216fb88425cdf789610bbd3269e5c8198e7ed8da38cacc7ad0cd7e64edfbede9", True),
+    Migration(23, "instrument_evidence", MIGRATIONS_DIR / "023_instrument_evidence.sql", "7640118648dfa4b8a356f61a1a3d900767e36775ea29cf9df306a6cc38da85e2"),
 )
 
 

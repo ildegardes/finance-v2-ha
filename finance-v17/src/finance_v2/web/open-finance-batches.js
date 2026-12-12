@@ -15,7 +15,7 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
   const html=(tag,value)=>'<'+tag+'>'+esc(value)+'</'+tag+'>';
   const source=ref=>Array.isArray(ref)?ref.join(' / '):'';
   const insertion=section.querySelector('.actions');
-  for(const [label,open] of [['Conciliar em massa',openReconciliation],['Cadastrar regras em massa',openRules],
+  for(const [label,open] of [['Conciliar em massa',openReconciliation],['Associar instrumentos',openInstruments],['Cadastrar regras em massa',openRules],
     ['Organizar categorias',openTaxonomy],['Cadastrar taxonomia em lote',()=>openBulkEdit('catalogBatch','Cadastrar taxonomia em lote')],
     ['Corrigir somente categorias',()=>openBulkEdit('categoryPatch','Corrigir somente categorias')],
     ['Revisar finalidades',openPurposeReview]]){
@@ -105,6 +105,90 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
   const lookup='<form data-find-batch><label>ID do lote ou chave de confirmação<input name="id" required pattern="(finv17-)?[0-9a-f]{32}"></label>'+
     '<button type="submit">Consultar auditoria</button></form>';
   const close='<button type="button" class="quiet" data-close-editor>Fechar</button>';
+
+  function openInstruments(){
+    const path='/open-finance/reconciliation/instruments';
+    const box=dialog('Evidências de instrumentos',
+      '<p>Comprove a titularidade, a identidade e a vigência do instrumento antes de associá-lo.</p>'+
+      '<form data-instrument class="form-grid"><label>Ação<select name="action"><option value="ATTEST">Associar</option>'+
+      '<option value="REVOKE">Revogar associação</option></select></label>'+
+      '<fieldset data-attest><legend>Instrumentos e vigência</legend><label>Tipo<select name="instrument">'+
+      '<option value="BANK">Conta bancária</option><option value="CREDIT">Cartão</option></select></label>'+
+      '<label>Instrumento local<select name="local_id" required></select></label>'+
+      '<label>Instrumento importado<select name="provider" required></select></label>'+
+      '<label>Início<input type="date" name="valid_from" required></label><label>Término<input type="date" name="valid_to"></label>'+
+      '<label><input type="checkbox" name="owner_attested" required> Conferi a titularidade e o instrumento no comprovante.</label>'+
+      '</fieldset><fieldset data-revoke hidden disabled><legend>Associação</legend>'+
+      '<label>ID da associação<input name="association_id" pattern="[0-9a-f]{32}" required></label></fieldset>'+
+      '<label>Referência ou motivo<input name="evidence" maxlength="240" required></label>'+
+      '<button type="submit">Revisar proposta</button>'+close+'</form>'+
+      '<div data-instrument-review></div><details><summary>Histórico de evidências</summary>'+
+      '<button type="button" data-load-instruments>Consultar histórico</button><div data-instrument-history></div></details>');
+    const form=box.querySelector('[data-instrument]'), review=box.querySelector('[data-instrument-review]');
+    const imported=catalog.accounts||[];
+    let local={},generation=0,historyGeneration=0;
+    const option=(value,label)=>'<option value="'+esc(value)+'">'+esc(label)+'</option>';
+    const renderOptions=()=>{
+      const type=form.elements.instrument.value;
+      form.elements.local_id.innerHTML=(local[type==='BANK'?'accounts':'cards']||[]).filter(row=>row.active)
+        .map(row=>option(String(row.id),row.name)).join('');
+      form.elements.provider.innerHTML=imported.map((row,index)=>row.type===type?
+        option(String(index),[row.institution,row.name||row.external_id].filter(Boolean).join(' · ')):'').join('');
+    };
+    api('/catalogs').then(data=>{if(box.open){local=data;renderOptions();}})
+      .catch(()=>{if(box.open)review.textContent='Catálogo local indisponível.';});
+    form.oninput=event=>{
+      generation++;review.replaceChildren();
+      const revoke=form.elements.action.value==='REVOKE';
+      for(const [name,hidden] of [['attest',revoke],['revoke',!revoke]]){
+        const fields=form.querySelector('[data-'+name+']');
+        fields.hidden=hidden;fields.disabled=hidden;
+      }
+      if(event.target===form.elements.instrument)renderOptions();
+    };
+    dialogSubmit(box,form,async()=>{
+      const current=++generation, values=new FormData(form);
+      const data={action:values.get('action'),evidence:values.get('evidence')};
+      let label=data.action==='REVOKE'?'Revogar '+values.get('association_id'):'';
+      if(data.action==='REVOKE')data.association_id=values.get('association_id');
+      else{
+        const provider=imported[Number(values.get('provider'))];
+        if(!provider||!values.get('local_id'))throw {code:'ASSOCIATION_INSTRUMENT_UNAVAILABLE'};
+        Object.assign(data,{instrument:values.get('instrument'),local_id:Number(values.get('local_id')),
+          connection_id:provider.connection_id,provider_ref:provider.external_id,owner_attested:true,
+          valid_from:values.get('valid_from'),...(values.get('valid_to')?{valid_to:values.get('valid_to')}:{})});
+        label=[form.elements.local_id.selectedOptions[0]?.textContent,provider.name||provider.external_id,
+          data.valid_from,data.valid_to].filter(Boolean).join(' · ');
+      }
+      const prepared=await api(path+'/preview',{method:'POST',body:data});
+      if(!box.open||current!==generation)return;
+      review.innerHTML=html('p',label)+'<form><label><input type="checkbox" required> Confirmo a evidência revisada.</label>'+
+        '<button type="submit">Confirmar evidência</button></form>';
+      dialogSubmit(box,review.querySelector('form'),async()=>{
+        if(current!==generation)return;
+        const result=await api(path+'/confirm',{method:'POST',body:{request:data,digest:prepared.digest,
+          confirmation_token:prepared.confirmation_token,confirmed:true,idempotency_key:key()}});
+        if(!box.open)return;
+        review.textContent='Evidência registrada · '+result.event.association_id;
+        reload();
+      });
+    });
+    const list=box.querySelector('[data-instrument-history]');
+    async function history(before){
+      const generation=++historyGeneration;
+      const result=await api(path+(before?'?before='+encodeURIComponent(before):''));
+      if(!box.open||generation!==historyGeneration)return;
+      list.innerHTML=result.items.length?'<ul>'+result.items.map(row=>html('li',[
+        row.action==='REVOKE'?'Revogada':'Atestada',row.association_id,row.valid_from,row.valid_to
+      ].filter(Boolean).join(' · '))).join('')+'</ul>':'<p>Sem evidências registradas.</p>';
+      if(result.before){
+        const next=document.createElement('button');next.type='button';next.textContent='Mais eventos';
+        next.onclick=()=>history(result.before).catch(()=>{list.textContent='Histórico indisponível.';});
+        list.append(next);
+      }
+    }
+    box.querySelector('[data-load-instruments]').onclick=()=>history().catch(()=>{list.textContent='Histórico indisponível.';});
+  }
 
   function openBulkEdit(type,title){
     const box=dialog(title,'<form data-plan><label>Solicitação no formato JSON<textarea name="proposal" rows="8" required></textarea></label>'+

@@ -55,7 +55,7 @@ class DatabaseCase(unittest.TestCase):
         with closing(connect(self.path)) as c:
             self.assertEqual(c.execute('PRAGMA integrity_check').fetchall()[0][0], 'ok')
             self.assertEqual(c.execute('PRAGMA foreign_key_check').fetchall(), [])
-            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 22)
+            self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0], 23)
             self.assertTrue(migration_status(c)['up_to_date'])
             active = c.execute("SELECT count(*) FROM of_connections WHERE lease_token IS NOT NULL").fetchone()[0]
             counts = {name:c.execute('SELECT count(*) FROM '+name).fetchone()[0] for name in

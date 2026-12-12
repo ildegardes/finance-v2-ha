@@ -15,7 +15,7 @@ from .open_finance_adjusted_facts import build
 from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, decimal_text, load_snapshot
 from .open_finance_classification import encode, money, normalize, string
 from .open_finance_query import read_view
-from .open_finance_reconciliation import _reverse, accepted_links, append_link, definition, fields, invalid, snapshot_token
+from .open_finance_reconciliation import _reverse, accepted_links, append_link, definition, fields, invalid, snapshot_token, verified_statement_cycle
 
 LIMIT = 2000
 VERSION = 'FINANCE-BULK-RECONCILIATION/1'
@@ -44,7 +44,7 @@ def _prospective(snapshot, proposals, ids, token):
             proposal = definition(raw)
         except SyncError as error:
             reason = error.code
-            if not reason.startswith('EXTERNAL_CARD_'):
+            if reason != 'REMITTANCE_TERMS_REQUIRED' and not reason.startswith('EXTERNAL_CARD_'):
                 if not isinstance(raw,dict) or 'external_card' not in raw or reason not in (
                     'PROJECTION_INVALID','CLASSIFICATION_INVALID'
                 ):
@@ -70,6 +70,7 @@ def _prospective(snapshot, proposals, ids, token):
                       and refs[1][0]=='OF_BILL' and refs[0][1]!=refs[1][1])
         credit_ref = tuple(item.get('card_credit',()))
         source = snapshot.sources.get(refs[0])
+        preallocation = books.used[refs[0]] if item['kind']=='BILL_PAYMENT' else ZERO
         credit = snapshot.sources.get(credit_ref)
         unproven = cross_bill and (
             not source or not source.valid or not credit or not credit.valid or credit_ref in used_credits
@@ -92,13 +93,32 @@ def _prospective(snapshot, proposals, ids, token):
             target = snapshot.broker_transfers[refs[1]]
             amount = money(item['amount'])
             item.update(source_date=snapshot.sources[refs[0]].date,destination_date=target.date,
-                        brokerage=target.institution,effective_source_per_destination=decimal_text(amount/target.amount))
+                        brokerage=target.institution,effective_source_per_destination=decimal_text(amount/target.amount),
+                        currency_legs=[{'currency':item['currency'],'amount':item['amount'],'direction':'outgoing'},
+                                       {'currency':target.currency,'amount':decimal_text(target.amount),'direction':'incoming'}])
         context = {key:item[key] for key in ('source_date','destination_date','brokerage','external_coverage',
-                                            'effective_source_per_destination') if key in item}
+                                            'effective_source_per_destination','currency_legs') if key in item}
+        if item['kind']=='BILL_PAYMENT' and source and source.amount is not None:
+            bill = snapshot.bills.get(refs[1])
+            due = item.get('external_card',{}).get('due_date') or (bill.date if bill else None)
+            applied = money(item['amount']) if reason is None else ZERO
+            position = ('BEFORE_DUE' if source.date<due else 'ON_DUE' if source.date==due else 'AFTER_DUE'
+                        ) if due and source.date else 'UNPROVEN'
+            context['payment_capacity'] = {
+                'currency':source.currency,'bank_amount':decimal_text(source.amount),
+                'already_allocated':decimal_text(preallocation),'this_allocation':decimal_text(applied),
+                'unallocated_after_selection':decimal_text(source.amount-preallocation-applied),
+                'posted_date':source.date,'statement_due':due,'timing':position,
+            }
         if 'manual_evidence' in item:
             recorded = money(item['manual_evidence']['recorded_amount'])
             realized = money(item['amount'])
             manual = snapshot.sources.get(refs[1])
+            if reason is None and source.card:
+                cycle = verified_statement_cycle(snapshot,source,manual)
+                if cycle:
+                    item['statement_cycle_evidence'] = cycle
+                    context['statement_cycle_evidence'] = cycle
             context['manual_impact'] = {
                 'recorded_amount':decimal_text(recorded), 'observed_amount':decimal_text(realized),
                 'difference':decimal_text(realized-recorded), 'currency':item['currency'],
@@ -131,11 +151,14 @@ def _undo(snapshot, requested, reason):
     return plan,items
 
 
-def _payment_findings(before, after):
-    after_amount = {fact.link:fact.amount for fact in after[0] if fact.rule=='BILL_PAYMENT_DUPLICATE'}
+def _payment_findings(before, after, protected):
+    after_amount = defaultdict(lambda:ZERO)
+    for fact in after[0]:
+        if fact.rule=='BILL_PAYMENT_DUPLICATE' and fact.link in protected:
+            after_amount[fact.link] += fact.amount
     findings = []
     for fact in before[0]:
-        if fact.rule!='BILL_PAYMENT_DUPLICATE':
+        if fact.rule!='BILL_PAYMENT_DUPLICATE' or fact.link not in protected:
             continue
         covered = after_amount.get(fact.link,ZERO)
         if covered < fact.amount:
@@ -200,10 +223,12 @@ def _plan(snapshot, request, undo, *, financial=True):
     # The integrity check is global even if the displayed interval excludes the payment.
     reversal_bills = {source.bill for _,item in plan if item['kind']=='REVERSAL'
                       and (source:=snapshot.sources.get(tuple(item['left']))) and source.card and source.bill}
-    check_payments = not undo and any(row['kind']=='BILL_PAYMENT' and tuple(row['definition']['right']) in reversal_bills
-                                      for row in snapshot.links)
-    before_facts,after_facts = (build(snapshot),build(after)) if financial or check_payments else (None,None)
-    findings = _payment_findings(before_facts,after_facts) if check_payments else []
+    affected_bills = reversal_bills | {tuple(item['left']) for _,item in plan if item['kind']=='BILL_BASIS'}
+    explicitly_undone = {item['id'] for _,item in plan if undo and item['kind']=='BILL_PAYMENT'}
+    protected = {row['link_id'] for row in snapshot.links if row['kind']=='BILL_PAYMENT'
+                 and tuple(row['definition']['right']) in affected_bills and row['link_id'] not in explicitly_undone}
+    before_facts,after_facts = (build(snapshot),build(after)) if financial or protected else (None,None)
+    findings = _payment_findings(before_facts,after_facts,protected) if protected else []
     financial_digest = _proof(digest,filters.start,filters.end,findings) if findings else _proof(digest,filters.start,filters.end)
     detail_count = max(len(items),len(findings))
     output = {'contract':VERSION,'digest':digest,'financial_digest':financial_digest,

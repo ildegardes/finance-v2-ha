@@ -110,7 +110,7 @@ Status ${await page.locator('body').innerText()}`);
     await ready(page,'Qualidade Financeira');
     await page.getByRole('button',{name:'Buscar candidatos no recorte',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('[data-sk-audit-result]')?.textContent.includes('Disponíveis para prévia'));
-    const widths=evidence?[[1440,900],[1920,1080],[768,1024],[390,844]]:[[390,844]];
+    const widths=[[1440,900],[1920,1080],[768,1024],[390,844]];
     if(evidence)fs.mkdirSync(evidence,{recursive:true});
     for(const [width,height] of widths){
       await page.setViewportSize({width,height});
@@ -143,7 +143,23 @@ Status ${await page.locator('body').innerText()}`);
           await page.screenshot({path:path.join(evidence,`${file}-${width}x${height}-completa.png`),fullPage:true,animations:'disabled'});
         }
       }
+      await page.goto(base+'/app/#dashboard',{waitUntil:'domcontentloaded'});
+      await page.getByRole('heading',{name:'Visão geral',exact:true}).waitFor();
+      const dashboardScope=page.locator('[data-dashboard-scope]');
+      await dashboardScope.waitFor();
+      assert.match(await dashboardScope.innerText(),/controle local/);
+      assert.equal(await dashboardScope.getByRole('link').getAttribute('href'),'#dashboard?view=adjusted');
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false,`dashboard ${width}`);
+      if(evidence)await page.screenshot({path:path.join(evidence,`07-visao-geral-${width}x${height}.png`),
+        fullPage:true,animations:'disabled'});
     }
+    await page.goto(base+'/app/#open-finance?view=flow');
+    await page.getByRole('button',{name:'Central de classificação',exact:true}).click();
+    await page.getByRole('button',{name:'Associar instrumentos',exact:true}).click();
+    await page.getByRole('heading',{name:'Evidências de instrumentos',exact:true}).waitFor();
+    await page.getByText('Histórico de evidências',{exact:true}).click();
+    await page.getByRole('button',{name:'Consultar histórico',exact:true}).click();
+    await page.getByText('Sem evidências registradas.',{exact:true}).waitFor();
     assert.deepEqual(errors,[]);
     assert.deepEqual(writes,[]);
   }finally{await browser.close()}

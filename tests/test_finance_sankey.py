@@ -86,8 +86,14 @@ class SankeyTests(unittest.TestCase):
             self.assertEqual(self.read(mode, **arguments), self.harness.tool(
                 'get_financial_sankey', {**self.scope, 'mode': mode, **arguments}, token=management.READONLY))
         self.assertEqual(self.harness.tool('get_financial_sankey', self.scope, token=management.LEGACY, status=403), 'FORBIDDEN')
+        current = Application.mcp_tools(None) + [tool.definition() for tool in TOOLS.values()]
+        before_phase49 = [tool for tool in current if not tool['name'].endswith('_instrument_evidence')]
+        catalog = json.dumps(sorted(before_phase49,key=lambda tool:tool['name']),sort_keys=True).encode()
+        self.assertEqual(len(before_phase49),107)
+        self.assertEqual(sha256(catalog).hexdigest(),'a3e1819e71a9b73d8a5922c8116a732517559629c89dc53fe7ccc5bfb6a258a4')
         additions = {'finance_audit_reconciliation', 'finance_preview_reconciliation_evidence',
-                     'finance_confirm_reconciliation_evidence'}
+                     'finance_confirm_reconciliation_evidence', 'finance_list_instrument_evidence',
+                     'finance_preview_instrument_evidence', 'finance_confirm_instrument_evidence'}
         previous = Application.mcp_tools(None) + [tool.definition() for name, tool in TOOLS.items() if name not in additions]
         previous_bytes = json.dumps(sorted(previous, key=lambda tool: tool['name']), sort_keys=True).encode()
         self.assertEqual(len(previous), 104)

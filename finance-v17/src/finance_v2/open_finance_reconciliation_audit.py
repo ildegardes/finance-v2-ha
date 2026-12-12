@@ -6,12 +6,13 @@ from hashlib import sha256
 
 from .open_finance_adjusted import PARAMS, Filters
 from .open_finance_adjusted_facts import _group, build
-from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, decimal_text, load_snapshot
-from .open_finance_audit_evidence import broker_rows, brokerage, recurrence_rows, recurring
+from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, Source, decimal_text, load_snapshot
+from .open_finance_audit_evidence import broker_rows, brokerage, brokerage_balances, local_statement_payments, local_statements, patrimonial_scope, recurrence_rows, recurring
 from .open_finance_classification import encode, normalize
+from .open_finance_instrument_evidence import candidate_binding
 from .open_finance_operational_reconciliation import _days, _salary_suggestions, operational_entries
 from .open_finance_query import civil, read_view
-from .open_finance_reconciliation import Allocations, OFFICIAL, accepted_links, invalid, snapshot_token
+from .open_finance_reconciliation import Allocations, OFFICIAL, accepted_links, invalid, snapshot_token, verified_statement_cycle
 
 CONTRACT = 'FINANCE-RECONCILIATION-AUDIT/1'
 MAX_ALTERNATIVES = 12
@@ -60,6 +61,7 @@ def cycle_date(snapshot, source):
 def manual_matches(snapshot, scope, days, token, included, links, spent):
     by_day = defaultdict(list)
     by_term = defaultdict(list)
+    by_taxonomy = defaultdict(list)
     words = {}
     manual = []
     linked = defaultdict(list)
@@ -81,6 +83,8 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
         by_day[key, source.amount].append(source)
         for term in words[source.ref]:
             by_term[key, term].append(source)
+        if source.category_id is not None and source.subcategory_id is not None and source.classification.get('state')=='CLASSIFIED':
+            by_taxonomy[key,source.category_id,source.subcategory_id].append(source)
 
     rows = []
     claims = Counter()
@@ -108,6 +112,8 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
         for day in _days(start, days):
             key = (booked.direction, booked.currency, bool(booked.card), day)
             buckets = [by_day[key, booked.amount], *(by_term[key, term] for term in sorted(words[booked.ref]))]
+            if booked.category_id is not None and booked.subcategory_id is not None:
+                buckets.append(by_taxonomy[key,booked.category_id,booked.subcategory_id])
             for bucket in buckets:
                 if len(bucket) > MAX_ALTERNATIVES:
                     overflow = True
@@ -119,10 +125,16 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
                         continue
                     common = words[booked.ref] & words[observed.ref]
                     amount_matches = booked.amount == observed.amount
-                    if not common and (not amount_matches or day != start):
+                    binding = candidate_binding(snapshot,booked,observed)
+                    same_taxonomy = booked.category_id is not None and booked.category_id==observed.category_id
+                    semantic = same_taxonomy and (bool(binding) or bool(booked.subcategory_id and
+                                booked.subcategory_id==observed.subcategory_id))
+                    if not common and not semantic and (not amount_matches or day != start):
                         continue
-                    signals = []
-                    risks = ['ACCOUNT_BINDING_NOT_PROVEN']
+                    signals = ['ATTESTED_INSTRUMENT'] if binding else []
+                    risks = [] if binding else ['ACCOUNT_BINDING_NOT_PROVEN']
+                    if same_taxonomy:
+                        signals.append('SHARED_CANONICAL_CATEGORY')
                     if common:
                         signals.append('BENEFICIARY_TOKEN')
                     else:
@@ -136,9 +148,12 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
                     if booked.card:
                         if cycle_date(snapshot, booked) and cycle_date(snapshot, booked) == cycle_date(snapshot, observed):
                             signals.append('MATCHING_STATEMENT_DUE_DATE')
+                        elif binding and verified_statement_cycle(snapshot,observed,booked):
+                            signals.append('ATTESTED_NEIGHBORING_STATEMENTS')
                         else:
                             risks.append('CARD_CYCLE_NOT_PROVEN')
-                        risks.append('CARD_BINDING_NOT_PROVEN')
+                        if not binding:
+                            risks.append('CARD_BINDING_NOT_PROVEN')
                     if not observed.valid:
                         risks.append('IMPORT_NOT_POSTED_OR_INELIGIBLE')
                     if observed.nature not in ('EXPENSE','INCOME','UNKNOWN','CHARGE','TAX') and observed.nature != booked.nature:
@@ -149,7 +164,9 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
                     entry = {**describe(observed), 'signals':signals, 'risks':risks,
                              'amount_difference':decimal_text(observed.amount-booked.amount),
                              'distance_days':abs((date.fromisoformat(day)-date.fromisoformat(start)).days)}
-                    rank = (not common,not amount_matches,entry['distance_days'],observed.ref)
+                    if binding:
+                        entry['instrument_association'] = binding['association_id']
+                    rank = (not common,not amount_matches,not binding,entry['distance_days'],observed.ref)
                     candidates[observed.ref] = (rank, entry, observed)
         if not candidates and not overflow:
             continue
@@ -175,14 +192,19 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
             _, entry, observed = ordered[0]
             if 'AMOUNT_DIVERGENCE' in entry['risks']:
                 reason = 'MANUAL_AMOUNT_DIVERGES'
-            if set(entry['risks']) == {'ACCOUNT_BINDING_NOT_PROVEN'}:
+            if not booked.card and set(entry['risks']) <= {'ACCOUNT_BINDING_NOT_PROVEN'}:
                 proposed = {'kind': 'MANUAL_IMPORT','left': list(observed.ref),'right': list(booked.ref),
                             'amount': decimal_text(booked.amount),'currency': booked.currency,
                             'evidence': f'OPERATIONAL:CONSISTENCY_AUDIT:{token}'}
                 if Allocations().accept(snapshot, proposed) is None:
                     status, reason, proposal = 'PREVIEWABLE', 'EXACT_EVENT_REQUIRES_OWNER_REVIEW', proposed
                     impact = booked.amount if matches(scope, booked) and matches(scope, observed) else None
+        strong = len(alternatives)==1 and not ambiguous and not {
+            'IMPORT_NOT_POSTED_OR_INELIGIBLE','NATURE_MISMATCH','CARD_CYCLE_NOT_PROVEN',
+        }.intersection(alternatives[0]['risks'])
         yield result_row('MANUAL_IMPORT',status,reason,booked,alternatives,
+                         structural_eligibility='POSSIBLE' if strong else 'UNPROVEN',
+                         confirmation_state='PREVIEW_REQUIRED' if proposal else 'ADDITIONAL_EVIDENCE_REQUIRED',
                          candidates_total=len(ordered),truncated=overflow,impact=decimal_text(impact),
                          **({'proposal':proposal} if proposal else {}))
 
@@ -224,20 +246,85 @@ def operational_matches(snapshot, scope, days, token, books, links, kind):
                          impact=None, **extra)
 
 
+def salary_triangles(snapshot, scope, days, links):
+    debits = defaultdict(list)
+    salary = defaultdict(list)
+    credits = []
+    active = {tuple(link['right']) for link in links if link['kind']=='SALARY_PORTABILITY'}
+    for source in snapshot.sources.values():
+        if not(source.is_bank and source.valid and source.date<=snapshot.today
+               and (scope.history or not source.historical)):
+            continue
+        portability = 'portabilidade' in terms(source.description)
+        if source.direction=='outgoing' and portability and source.nature in ('OWN_TRANSFER','INTERNAL','UNKNOWN','SALARY'):
+            debits[source.currency,source.amount,source.date].append(source)
+        elif source.direction=='incoming' and source.nature=='SALARY':
+            if portability and source.ref not in active:
+                credits.append(source)
+            elif not portability:
+                salary[source.ref[1:3],source.currency,source.amount,source.date].append(source)
+    for credit in credits:
+        snapshot.guard()
+        pairs = []
+        for day in _days(credit.date,days):
+            if day>credit.date:
+                continue
+            for debit in debits.get((credit.currency,credit.amount,day),()):
+                if debit.ref[1:3]==credit.ref[1:3]:
+                    continue
+                snapshot.guard()
+                candidates = [item for origin_date in _days(debit.date,days) if origin_date<=debit.date
+                              for item in salary.get((debit.ref[1:3],debit.currency,debit.amount,origin_date),())]
+                pairs.append((debit,candidates))
+        others = {source.ref:source for debit,candidates in pairs for source in (debit,*candidates)}
+        if not pairs or not (matches(scope,credit) or any(matches(scope,other) for other in others.values())):
+            continue
+        completed = sum(len(candidates) for _,candidates in pairs)
+        status = 'AMBIGUOUS' if len(pairs)>1 or completed>1 else 'REVIEW'
+        reason = ('PORTABILITY_MULTIPLE_CASH_PATHS' if status=='AMBIGUOUS'
+                  else 'PORTABILITY_OWNER_CONFIRMATION_REQUIRED' if completed
+                  else 'PORTABILITY_SALARY_ORIGIN_UNOBSERVED')
+        ordered = sorted(others.values(),key=lambda source:(source.date,source.ref))
+        yield result_row('SALARY_PORTABILITY',status,reason,credit,
+                         [describe(other) for other in ordered[:MAX_ALTERNATIVES]],impact=None,
+                         candidates_total=len(ordered),truncated=len(ordered)>MAX_ALTERNATIVES,
+                         intact_paths=completed,bank_debit_observed=True)
+
+
 def imported_overlap(snapshot, scope, included, spent):
     movements = defaultdict(list)
+    identities = defaultdict(list)
     for source in snapshot.sources.values():
         if (source.ref[0] != 'OF_TRANSACTION' or source.ref in spent or source.date is None
             or source.date > snapshot.today or source.historical and not scope.history
-            or not source.valid or included.get(source.ref) != source.amount or not source.amount):
+            or not source.amount):
+            continue
+        if source.provider_event_identity and not source.reversed_on and source.status in ('POSTED','PENDING'):
+            identities[source.provider_event_identity,source.currency,source.direction,bool(source.card)].append(source)
+        if not source.valid or included.get(source.ref) != source.amount:
             continue
         merchant = normalize(source.description or '')
         if not terms(merchant):
             continue
         day = source.original_date if source.card else source.date
         movements[source.currency, source.direction, source.amount, day, bool(source.card), merchant].append(source)
+    with_evidence = set()
+    for bucket in identities.values():
+        snapshot.guard()
+        if len(bucket)<2 or not any(matches(scope,source) for source in bucket):
+            continue
+        ordered = sorted(bucket,key=lambda source:(source.status!='POSTED',source.ref))
+        source,*alternatives = ordered
+        with_evidence.update(row.ref for row in ordered)
+        consistent = all(row.amount==source.amount and row.bill==source.bill and row.installment==source.installment
+                         for row in alternatives)
+        reason = 'REIMPORTED_PROVIDER_EVENT' if consistent else 'PROVIDER_EVENT_ATTRIBUTES_CONFLICT'
+        yield result_row('IMPORTED_OVERLAP','REVIEW' if consistent else 'AMBIGUOUS',reason,source,
+                         [describe(row) for row in alternatives[:MAX_ALTERNATIVES]],impact=None,
+                         candidates_total=len(alternatives),truncated=len(alternatives)>MAX_ALTERNATIVES)
     for bucket in movements.values():
         snapshot.guard()
+        bucket = [source for source in bucket if source.ref not in with_evidence]
         if len(bucket)<2 or not any(matches(scope, source) for source in bucket):
             continue
         ordered = sorted(bucket, key=lambda source: source.ref)
@@ -270,6 +357,8 @@ def investment_matches(snapshot, scope, days, brokers, links, spent):
         'WITHHOLDING':(('TAX','outgoing'),),
         'TAX_WITHHOLDING':(('TAX','outgoing'),),
     }
+    internal_operations = {'BUY','SELL','DIVIDEND','SUBSTITUTE_DIVIDEND','INTEREST','REI','REINVESTMENT',
+                           'FEE','TAX','WITHHOLDING','TAX_WITHHOLDING','SPLIT','REVERSE_SPLIT'}
     for source, detail in broker_rows(brokers):
         snapshot.guard()
         if source.ref in confirmed:
@@ -289,7 +378,9 @@ def investment_matches(snapshot, scope, days, brokers, links, spent):
         status = 'AMBIGUOUS' if count>1 else 'REVIEW'
         if count:
             reason = 'INVESTMENT_CASH_COUNTERPART_UNPROVEN'
-        elif source.nature in ('UNKNOWN','ADJUSTMENT'):
+        elif detail['provider_kind'] in internal_operations:
+            reason = 'BROKER_INTERNAL_OPERATION_NO_BANK_EVIDENCE_EXPECTED'
+        elif source.nature in ('UNKNOWN','ADJUSTMENT','OTHER','POS','EXPENSE'):
             reason = 'BROKER_ACTIVITY_CLASSIFICATION_REQUIRED'
         elif not settlement:
             reason = 'BROKER_SETTLEMENT_UNOBSERVED'
@@ -298,6 +389,113 @@ def investment_matches(snapshot, scope, days, brokers, links, spent):
         # Matching amounts and dates establish a search result, not allocation of settlement or fees.
         yield result_row('INVESTMENT',status,reason,source,[describe(other) for other in candidates],
                          impact=None,operation=detail,candidates_total=count,truncated=count>len(candidates))
+
+
+def transfer_boundary(snapshot, scope, link, left, right):
+    if not left or not right:
+        return None
+    legs = []
+    for source in (left,right):
+        in_period = source.date is not None and scope.start<=source.date<=min(scope.end,snapshot.today)
+        legs.append({**describe(source), 'in_period':in_period,
+                     'in_scope':in_period and matches(scope,source)})
+    if all(leg['in_scope'] for leg in legs):
+        cause = 'BOTH_LEGS_IN_SCOPE'
+    elif not all(leg['in_period'] for leg in legs):
+        cause = 'PERIOD_BOUNDARY'
+    else:
+        cause = 'FILTER_BOUNDARY'
+    return {'cause':cause,'allocated_amount':link['amount'],'currency':link['currency'],'legs':legs}
+
+
+def event_inventory(records):
+    events = {}
+    for row in records:
+        # Confirmed allocations are individually identifiable. Unconfirmed
+        # reasons can describe one and the same source in several diagnostics.
+        key = (row['kind'],tuple(row['source']['reference']),row.get('link_id'))
+        event = events.setdefault(key, {'id':identifier(*key),'kind':row['kind'],'reasons':set(),'diagnostics':0})
+        event['reasons'].add(row['reason'])
+        event['diagnostics'] += 1
+        row['event_id'] = event['id']
+    return {'unique_events':len(events),'diagnostic_count':len(records),
+            'events_by_kind':dict(Counter(event['kind'] for event in events.values())),
+            'diagnostics_by_reason':dict(Counter(row['reason'] for row in records)),
+            'events_by_reason':dict(Counter(reason for event in events.values() for reason in sorted(event['reasons'])))}
+
+
+def statement_cycles(snapshot, scope, statements):
+    providers = defaultdict(list)
+    for bill in snapshot.bills.values():
+        if bill.ref[0]=='OF_BILL' and bill.date and not bill.historical:
+            providers[bill.connection,bill.card,bill.date].append(bill)
+    associations = defaultdict(list)
+    for events in snapshot.instrument_associations.values():
+        for event in events:
+            if event['local_card_id'] and event['binding_hash']==snapshot.bindings.get(event['connection_id']):
+                associations[event['local_card_id']].append(event)
+    purchase_counts = Counter(source.bill for source in snapshot.sources.values()
+                              if source.card and source.bill and source.nature!='CARD_PAYMENT' and source.valid)
+    for statement in statements:
+        snapshot.guard()
+        ref = ('LOCAL_INVOICE',str(statement['id']))
+        day = statement['due_date']
+        source = Source(ref,None,'BRL','outgoing',statement['closing_date'],day,'POSTED','CARD_PAYMENT',
+                        card=f"local:{statement['card_id']}",bill=ref)
+        matches_local = matches(scope,source)
+        observed = {}
+        for event in associations[statement['card_id']]:
+            if not event['valid_from']<=statement['closing_date']<=(event['valid_to'] or '9999-12-31'):
+                continue
+            for nearby in _days(day,7):
+                for bill in providers.get((event['connection_id'],event['provider_ref'],nearby),()):
+                    observed[bill.ref] = (bill,event['association_id'])
+        counterparts = []
+        for bill,association in sorted(observed.values(),key=lambda item:(item[0].date,item[0].ref)):
+            related = Source(bill.ref,bill.total,bill.currency,'outgoing',None,bill.date,'POSTED','CARD_PAYMENT',
+                             connection=bill.connection,institution=bill.institution,card=bill.card,bill=bill.ref)
+            if matches_local or matches(scope,related):
+                counterparts.append({**describe(related),'instrument_association':association,
+                                     'days_from_local_due':(date.fromisoformat(bill.date)-date.fromisoformat(day)).days,
+                                     'observed_purchase_count':purchase_counts[bill.ref]})
+        if not (matches_local or counterparts):
+            continue
+        reason = ('LOCAL_CARD_ASSOCIATION_UNPROVEN' if not associations[statement['card_id']]
+                  else 'PROVIDER_STATEMENT_UNOBSERVED' if not counterparts
+                  else 'STATEMENT_CYCLE_AMBIGUOUS' if len(counterparts)>1
+                  else 'STATEMENT_DUE_DATE_DIFFERS' if counterparts[0]['days_from_local_due']
+                  else 'STATEMENT_TOTALS_DIFFERENT_SCOPES')
+        as_amount = lambda value: decimal_text(Decimal(value).scaleb(-2)) if value is not None else None
+        yield result_row('BILL_PAYMENT','AMBIGUOUS' if len(counterparts)>1 else 'REVIEW',reason,source,
+                         counterparts[:MAX_ALTERNATIVES],impact=None,
+                         statement={'local_due':day,'local_closing':statement['closing_date'],
+                                    'local_state':statement['state'],'local_itemized':as_amount(statement['local_itemized']),
+                                    'local_issued_total':as_amount(statement['official_total']),
+                                    'comparison_basis':'INDEPENDENT_LOCAL_AND_PROVIDER_STATEMENTS'},
+                         candidates_total=len(counterparts),truncated=len(counterparts)>MAX_ALTERNATIVES)
+
+
+def local_settlement_evidence(snapshot, scope, settlements, links):
+    allocations = defaultdict(list)
+    for link in links:
+        if link['kind']=='BILL_PAYMENT' and link.get('right',[None])[0]=='LOCAL_INVOICE':
+            allocations[tuple(link['right'])].append(link)
+    for entry in settlements:
+        source = snapshot.sources.get(('LOCAL_INVOICE_PAYMENT',str(entry['id'])))
+        if not source or not matches(scope,source):
+            continue
+        bill = snapshot.bills.get(source.bill)
+        evidence = allocations[source.bill]
+        paid = Decimal(entry['amount_cents']).scaleb(-2)
+        local_basis = 'SCHEDULED_LOCAL_SETTLEMENT' if entry['source']=='AUTOMATIC' else 'REPORTED_LOCAL_PAYMENT'
+        yield result_row('BILL_PAYMENT','REVIEW',local_basis,source,impact=None,statement={
+            'local_statement_total':decimal_text(bill.total) if bill else None,
+            'local_payment':decimal_text(paid),'local_due':entry['due_date'],'local_paid_on':entry['paid_on'],
+            'bank_evidence_scope':'STATEMENT' if evidence else 'UNOBSERVED',
+            'statement_allocations':[{'link_id':link['link_id'],'amount':link['amount'],'currency':link['currency'],
+                                      'reference':link['left']} for link in evidence],
+            'local_payment_identity_proven':False,
+        })
 
 
 def transfer_scope(snapshot, scope, links):
@@ -320,9 +518,10 @@ def transfer_scope(snapshot, scope, links):
 
 
 def audit_snapshot(snapshot, scope, *, days, state=None, kind=None, origin=None, confidence=None, prepared=None, expected=None,
-                   recurrence=None, brokers=()):
+                   recurrence=None, brokers=(), settlements=(), statements=(), balances=()):
     token = snapshot_token(snapshot)
-    signature = identifier(token, list((recurrence or {}).values()), brokers)
+    signature = identifier(token, list((recurrence or {}).values()), brokers, settlements, statements, balances,
+                           list(snapshot.instrument_associations.values()))
     if expected and expected != signature:
         invalid('PROJECTION_STALE',409)
     with localcontext() as context:
@@ -387,15 +586,23 @@ def audit_snapshot(snapshot, scope, *, days, state=None, kind=None, origin=None,
                 if left and (matches(scope, left) or right and matches(scope, right)):
                     settlement = {key:link[key] for key in ('destination_amount','destination_currency',
                                                             'identified_fees','identified_taxes') if key in link}
+                    boundary = transfer_boundary(snapshot,scope,link,left,right) if link['kind']=='OWN_TRANSFER' else None
+                    if boundary:
+                        settlement['scope_boundary'] = boundary
                     records.append(result_row(family,'LINKED','CONFIRMED_LINK',left,
                                               [describe(right)] if right else [],link_id=link['link_id'],impact=None,
                                               **({'settlement':settlement} if settlement else {})))
+        if kind in (None, 'BILL_PAYMENT'):
+            records.extend(local_settlement_evidence(snapshot,scope,settlements,links))
+            records.extend(statement_cycles(snapshot,scope,statements))
         if kind in (None, 'RECURRENCE'):
             for source, flags, detail in recurrence_rows(recurrence or {}):
                 snapshot.guard()
                 if flags and (matches(scope, source) or scope.matches(source, _group(source), original=True)):
                     records.append(result_row('RECURRENCE', 'REVIEW', flags[0], source, impact=None,
                                               findings=flags, occurrence=detail))
+        if kind in (None, 'SALARY_PORTABILITY'):
+            records.extend(salary_triangles(snapshot,scope,days,links))
         if kind in (None, 'INVESTMENT'):
             records.extend(investment_matches(snapshot,scope,days,brokers,links,spent))
         records = [row for row in records if (not state or row['status']==state)
@@ -403,6 +610,7 @@ def audit_snapshot(snapshot, scope, *, days, state=None, kind=None, origin=None,
                    and (not origin or row['source']['origin']==origin or any(o['origin']==origin for o in row['alternatives']))]
         records.sort(key=lambda row:(row['source']['date'] or '',row['id']),reverse=True)
         status_counts = Counter(row['status'] for row in records)
+        events = event_inventory(records)
         by_currency = defaultdict(lambda: {'count':0, 'hypothetical_removal':ZERO, 'hypothetical_net':ZERO})
         for row in records:
             currency = row['source']['currency']
@@ -424,6 +632,8 @@ def audit_snapshot(snapshot, scope, *, days, state=None, kind=None, origin=None,
                 'pagination':{'page':scope.page,'per_page':scope.page_size,'total':len(records),
                               'has_more':start+scope.page_size<len(records)},'counts':dict(status_counts),
                 'by_kind':dict(Counter(row['kind'] for row in records)),
+                'event_inventory':events,
+                'patrimonial_scope':patrimonial_scope(snapshot,scope,links,brokers,balances),
                 'confirmed_own_transfer_scope':transfer_scope(snapshot, scope, links),
                 'by_currency':{c:{**v,'hypothetical_removal':decimal_text(v['hypothetical_removal']),
                                   'hypothetical_net':decimal_text(v['hypothetical_net'])} for c,v in sorted(by_currency.items())},
@@ -454,4 +664,7 @@ def query_audit(db, settings, query, today):
         activities = brokerage(db,scope,snapshot.today)
         return audit_snapshot(snapshot,scope,days=int(days),state=opts.get('status'),kind=opts.get('kind'),
                               origin=opts.get('origin'),confidence=opts.get('confidence'),expected=opts.get('snapshot'),
-                              recurrence=occurrences,brokers=activities)
+                              recurrence=occurrences,brokers=activities,
+                              settlements=local_statement_payments(db,scope,snapshot.today),
+                              statements=local_statements(db,scope),
+                              balances=brokerage_balances(db,scope,snapshot.today))

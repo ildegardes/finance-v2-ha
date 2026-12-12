@@ -76,6 +76,7 @@ def inventory():
         db.execute('BEGIN')
         return {
             'integrity_ok':db.execute('PRAGMA integrity_check').fetchall()==[('ok',)],
+            'quick_check_ok':db.execute('PRAGMA quick_check').fetchall()==[('ok',)],
             'foreign_keys_ok':db.execute('PRAGMA foreign_key_check').fetchone() is None,
             'journal_mode':db.execute('PRAGMA journal_mode').fetchone()[0],
             'table_counts':{name:db.execute(f'SELECT count(*) FROM {name}').fetchone()[0] for name in paths},

@@ -21,6 +21,7 @@ from .open_finance import SyncError
 from .open_finance_bulk import DEFAULT_LIMIT, MAX_LIMIT, PAGE_LIMIT
 from .open_finance_bulk_reconciliation import LIMIT as RECONCILIATION_LIMIT
 from .open_finance_bulk_rules import MAX_BATCH as RULE_BATCH_LIMIT
+from .open_finance_instrument_evidence import TOOLS as INSTRUMENT_TOOLS
 
 LOGGER = logging.getLogger(__name__)
 CONTRACT = "FINANCE-MCP-MANAGEMENT/1"
@@ -48,7 +49,7 @@ _CONTEXT = Tool("get_management_context", "context", "finance:read",
                 "Read contract version, granted capabilities and enabled management domains.", obj(), _context)
 TOOLS = {tool.definition()["name"]: tool for tool in
          (_CONTEXT, *MANUAL_TOOLS, *OPEN_FINANCE_TOOLS, *CLASSIFICATION_TOOLS, *SETTLEMENT_TOOLS, *OCCURRENCE_TOOLS,
-          *RECONCILIATION_BATCH_TOOLS, *RULE_BATCH_TOOLS, *TAXONOMY_TOOLS)}
+          *RECONCILIATION_BATCH_TOOLS, *RULE_BATCH_TOOLS, *TAXONOMY_TOOLS, *INSTRUMENT_TOOLS)}
 
 
 def discover(identity):

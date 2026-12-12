@@ -175,7 +175,7 @@ class ContractMigrationTests(unittest.TestCase):
             with closing(connect(path)) as db, closing(sqlite3.connect(backup)) as saved:
                 db.execute("INSERT INTO categories(name,normalized_name,active) VALUES('Histórica','historica',0)")
                 db.backup(saved)
-            self.assertEqual(migrations.migrate(path),[17,18,19,20,21,22])
+            self.assertEqual(migrations.migrate(path),[17,18,19,20,21,22,23])
             self.assertEqual(migrations.migrate(path),[])
             with closing(connect(path)) as db:
                 self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])

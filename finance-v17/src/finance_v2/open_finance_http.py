@@ -103,6 +103,9 @@ OPERATIONS = (
     ('GET','catalogs','catalogs'), ('GET','analytics','analytics'),
     ('GET','adjusted','adjusted'), ('GET','sankey','sankey'),
     ('GET','reconciliation/audit','reconciliation_audit'),
+    ('GET','reconciliation/instruments','reconciliation_instrument_history'),
+    ('POST','reconciliation/instruments/preview','reconciliation_instrument_preview'),
+    ('POST','reconciliation/instruments/confirm','reconciliation_instrument_confirm'),
     ('GET','reconciliation/links','reconciliation_links'),
     ('POST','reconciliation/candidates','reconciliation_candidates'),
     ('POST','reconciliation/suggestions','reconciliation_suggestions'),
@@ -333,6 +336,9 @@ def _dispatch_raw(app,operation,identity,body,query,request_id):
         from .mcp_management_open_finance import _clean
         with closing(app.db()) as db:
             return _clean(query_audit(db,app.settings,query,str(app.clock.today()))),200
+    if op.startswith('reconciliation_instrument_'):
+        from .open_finance_instrument_evidence import dispatch as instrument_dispatch
+        return instrument_dispatch(app,op.removeprefix('reconciliation_instrument_'),identity,body,query,request_id)
     if op.startswith('reconciliation_bulk_'):
         from .mcp_management_reconciliation_batch import dispatch as batch_reconciliation
         return batch_reconciliation(app,op.removeprefix('reconciliation_bulk_'),identity,body,query)
@@ -687,6 +693,9 @@ def openapi_paths():
                 if op.startswith('reconciliation_bulk_'):
                     from .mcp_management_reconciliation_batch import SCHEMAS
                     body_schema = SCHEMAS[op.removeprefix('reconciliation_bulk_')]
+                elif op.startswith('reconciliation_instrument_'):
+                    from .open_finance_instrument_evidence import SCHEMAS
+                    body_schema = SCHEMAS[op.removeprefix('reconciliation_instrument_')]
                 elif op=='reconciliation_suggestions':
                     from .mcp_management_classification import OPERATIONAL_SUGGESTIONS
                     body_schema = OPERATIONAL_SUGGESTIONS

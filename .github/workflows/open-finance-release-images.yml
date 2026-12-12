@@ -59,7 +59,7 @@ jobs:
             --mount "type=bind,source=$PWD/docs,target=/work/docs,readonly" \
             --mount "type=bind,source=$PWD/tools,target=/work/tools,readonly" \
             -e PYTHONPATH=/opt/finance-v2/src:/work/tests -e FINANCE_RELEASE_VERSION="$version" "$image" \
-            -c "import os, finance_v2, unittest; assert finance_v2.__file__.startswith('/opt/finance-v2/src/'); assert finance_v2.__version__ == os.environ['FINANCE_RELEASE_VERSION']; unittest.main(module=None, argv=['unittest', 'test_finance_phase36_integrity', 'test_finance_phase35_batch', 'test_open_finance_bulk', 'test_open_finance_operational', 'test_open_finance_prospective', 'test_mcp_management', 'test_open_finance_adjusted', 'test_finance_sankey', 'test_finance_reconciliation_audit'])"
+            -c "import os, finance_v2, unittest; assert finance_v2.__file__.startswith('/opt/finance-v2/src/'); assert finance_v2.__version__ == os.environ['FINANCE_RELEASE_VERSION']; unittest.main(module=None, argv=['unittest', 'test_finance_phase36_integrity', 'test_finance_phase35_batch', 'test_open_finance_bulk', 'test_open_finance_operational', 'test_open_finance_prospective', 'test_mcp_management', 'test_open_finance_adjusted', 'test_finance_sankey', 'test_finance_reconciliation_audit', 'test_finance_phase49'])"
           docker save "$image" | gzip -n > "finance-v17-$version-$ARCH.tar.gz"
           git rev-parse HEAD > "source-$ARCH.txt"
       - uses: actions/upload-artifact@v4

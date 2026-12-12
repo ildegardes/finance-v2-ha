@@ -96,7 +96,7 @@ def definition(body):
     if kind=='CROSS_CURRENCY_TRANSFER':
         if (not all(key in body for key in fx_fields) or body['owner_attested'] is not True
             or not currency_code(body['destination_currency']) or body['destination_currency']==body['currency']):
-            invalid()
+            invalid('REMITTANCE_TERMS_REQUIRED')
         result.update(destination_amount=amount_text(body['destination_amount']),
                       destination_currency=body['destination_currency'],owner_attested=True,
                       intermediary=string(body['intermediary'],120).strip())
@@ -169,6 +169,20 @@ def definition(body):
             raise
         result.update(left=list(left),right=list(right),amount=amount)
     return result
+
+
+def verified_statement_cycle(snapshot,source,target):
+    from .open_finance_instrument_evidence import candidate_binding
+    association = candidate_binding(snapshot,target,source)
+    if not association:
+        return None
+    observed,booked = snapshot.bills.get(source.bill),snapshot.bills.get(target.bill)
+    if (not observed or not booked or not observed.date or not booked.date or booked.currency!=observed.currency
+        or observed.date[:7]!=booked.date[:7]
+        or abs((date.fromisoformat(observed.date)-date.fromisoformat(booked.date)).days)!=1):
+        return None
+    return {'association_id':association['association_id'],'imported_bill':list(observed.ref),'local_bill':list(booked.ref),
+            'imported_due':observed.date,'local_due':booked.date}
 
 
 class Allocations:
@@ -268,8 +282,15 @@ class Allocations:
             if source.card:
                 observed = snapshot.bills.get(source.bill)
                 booked = snapshot.bills.get(target.bill)
-                if not observed or not booked or not observed.date or observed.date != booked.date or booked.currency != currency:
+                if not observed or not booked or not observed.date or not booked.date or booked.currency != currency:
                     return 'MANUAL_CARD_STATEMENT_MISMATCH'
+                if observed.date!=booked.date:
+                    recorded = item.get('statement_cycle_evidence')
+                    recorded_matches = (recorded and recorded['imported_bill']==list(observed.ref)
+                                        and recorded['local_bill']==list(booked.ref)
+                                        and recorded['imported_due']==observed.date and recorded['local_due']==booked.date)
+                    if not recorded_matches and not verified_statement_cycle(snapshot,source,target):
+                        return 'MANUAL_CARD_STATEMENT_MISMATCH'
                 if (source.installment and target.installment
                     and source.installment[0] != target.installment[-1]):
                     return 'MANUAL_CARD_INSTALLMENT_MISMATCH'
@@ -354,6 +375,8 @@ def snapshot_token(snapshot, refs=None):
     digest = sha256(encode([snapshot.today,snapshot.coverage,snapshot.bindings,snapshot.link_revision]).encode())
     for key in keys:
         digest.update(encode([key,_evidence_key(snapshot,key)]).encode())
+    if snapshot.instrument_associations:
+        digest.update(encode(list(snapshot.instrument_associations.values())).encode())
     for row in snapshot.links:
         item = row['definition']
         if refs is None or any(tuple(item.get(side,())) in refs for side in ('left','right')):
@@ -495,8 +518,11 @@ def execute(app, op, actor, body, query, *, scoped_replay=False):
         invalid()
     if op in ('reconciliation_preview','reconciliation_confirm'):
         item = body.get('proposal',{}) if op=='reconciliation_confirm' else body
+        remittance_preview = op=='reconciliation_preview' and isinstance(item,dict) and item.get('kind')=='CROSS_CURRENCY_TRANSFER'
+        if isinstance(item,dict) and 'manual_evidence' in item:
+            invalid('EVIDENCE_BATCH_REQUIRED')
         if isinstance(item,dict) and ('external_card' in item or
-           isinstance(item.get('kind'),str) and item['kind'] in LINK_KINDS-LEGACY_LINK_KINDS):
+           isinstance(item.get('kind'),str) and item['kind'] in LINK_KINDS-LEGACY_LINK_KINDS and not remittance_preview):
             invalid()
     service = OpenFinanceService(app.settings,app.clock)
     today = service.clock.today()
@@ -506,6 +532,14 @@ def execute(app, op, actor, body, query, *, scoped_replay=False):
             with service._write(db):
                 _,stamp = service._time()
                 if op=='reconciliation_reverse':
+                    link_id = body.get('id')
+                    if isinstance(link_id,str):
+                        row = db.execute('SELECT kind,left_ref FROM finance_projection_current_links WHERE link_id=?',
+                                         (link_id,)).fetchone()
+                        if row and (row['kind']=='REVERSAL' or row['kind']=='BILL_BASIS' and db.execute(
+                            "SELECT 1 FROM finance_projection_current_links WHERE kind='BILL_PAYMENT' AND right_ref=?",
+                            (row['left_ref'],)).fetchone()):
+                            invalid('BULK_REVERSAL_REQUIRED',409)
                     return _reverse(db,body,actor,stamp,scoped_replay=scoped_replay),200
                 snapshot = load_snapshot(db,app.settings,today,time.monotonic()+PROJECTION_SECONDS)
                 return _commit(db,snapshot,body,actor,stamp,scoped_replay=scoped_replay),200
@@ -513,10 +547,22 @@ def execute(app, op, actor, body, query, *, scoped_replay=False):
             if op=='reconciliation_links':
                 fields(body,())
                 return _history(db,query),200
-            snapshot = load_snapshot(db,app.settings,today,deadline)
+            proposal = definition(body) if op=='reconciliation_preview' else None
+            broker_refs = (tuple(proposal['right']),) if proposal and proposal['kind']=='CROSS_CURRENCY_TRANSFER' else ()
+            snapshot = load_snapshot(db,app.settings,today,deadline,broker_refs=broker_refs)
             if op=='reconciliation_suggestions':
                 from .open_finance_operational_reconciliation import suggestions
                 return suggestions(snapshot,body),200
             if op=='reconciliation_candidates':
                 return _candidates(snapshot,body),200
-            return _preview(snapshot,definition(body)),200
+            outcome = _preview(snapshot,proposal)
+            if broker_refs:
+                outcome['confirmation_channel'] = 'BULK_RECONCILIATION'
+                if outcome['valid']:
+                    target = snapshot.broker_transfers[broker_refs[0]]
+                    outcome['currency_legs'] = [
+                        {'currency':proposal['currency'],'amount':proposal['amount'],'direction':'outgoing'},
+                        {'currency':target.currency,'amount':decimal_text(target.amount),'direction':'incoming'},
+                    ]
+                    outcome['effective_source_per_destination'] = decimal_text(money(proposal['amount'])/target.amount)
+            return outcome,200

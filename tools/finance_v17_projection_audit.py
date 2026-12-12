@@ -133,6 +133,8 @@ def audit(rest, mcp, scope, page_size):
         for field in ('snapshot','basis','as_of','total','currencies','months','coverage'):
             if cards[field]!=remote[field]:
                 raise AuditError(f'Divergência REST/MCP no campo de cards {field}.')
+        if cards.get('patrimonial_scope')!=remote.get('patrimonial_scope'):
+            raise AuditError('Divergência REST/MCP nas evidências patrimoniais.')
         rows,pages = retrieve_rows(rest,cards,scope,page_size)
         remote_rows,_ = retrieve_rows(mcp,remote,scope,page_size)
         if rows!=remote_rows:

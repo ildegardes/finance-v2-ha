@@ -37,7 +37,7 @@ jobs:
       - name: Operational classification, recurrence and confirmed reconciliation
         run: python -m unittest test_finance_phase36_integrity test_finance_phase35_batch test_open_finance_bulk test_open_finance_operational test_open_finance_prospective test_mcp_management test_open_finance_adjusted
       - name: Financial consistency audit and guarded reconciliation
-        run: python -m unittest test_finance_reconciliation_audit
+        run: python -m unittest test_finance_reconciliation_audit test_finance_phase49
       - name: Sankey conservation and authorized REST/MCP parity
         run: python -m unittest discover -s tests -p test_finance_sankey.py
       - name: Effective categories, portfolio and schema 14
@@ -123,6 +123,8 @@ jobs:
           node tests/open_finance_overview_ui.cjs
           node tests/open_finance_flow_ui.cjs
       - name: Browser with WSGI and synthetic SQLite
+        env:
+          FINANCE_SANKEY_SHOTS: evidence-financial-views
         run: |
           python -m unittest discover -s tests -p test_open_finance_integrated_ui.py
           python -m unittest discover -s tests -p test_open_finance_classification_ui.py
@@ -132,6 +134,11 @@ jobs:
           python -m unittest discover -s tests -p test_open_finance_041_ui.py
           python -m unittest discover -s tests -p test_open_finance_042_ui.py
           python -m unittest discover -s tests -p test_finance_sankey_ui.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finance-synthetic-responsive-views
+          path: evidence-financial-views/*.png
+          if-no-files-found: error
 
   addon-image:
     name: Add-on image (${{ matrix.arch }})
@@ -210,6 +217,59 @@ jobs:
         with:
           name: regression-python-${{ matrix.arch }}
           path: regression-python.txt
+          if-no-files-found: error
+      - name: Packaged C6R stress by architecture
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          docker run --rm --network none --entrypoint python \
+            --mount "type=bind,source=$PWD/tests,target=/work/tests,readonly" \
+            -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/opt/finance-v2/src:/work/tests \
+            -e VALIDATION_FIXTURE_ROOT=/tmp/finance-validation \
+            finance-v17-synthetic /work/tests/c6r_stress_campaign.py --iterations 100 > c6r-native.jsonl
+      - name: Benchmark canonical queries with identical load
+        if: github.event_name == 'workflow_dispatch' && inputs.arm64_benchmark_baseline != ''
+        env:
+          BASELINE_COMMIT: ${{ inputs.arm64_benchmark_baseline }}
+          BUILD_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          baseline="$(mktemp -d)"
+          git archive "$BASELINE_COMMIT" finance-v17 | tar -x -C "$baseline"
+          docker build --platform "linux/$BUILD_ARCH" -t finance-v17-query-baseline "$baseline/finance-v17"
+          for label in baseline candidate; do
+            image=finance-v17-synthetic
+            if [[ "$label" == baseline ]]; then image=finance-v17-query-baseline; fi
+            docker run --rm --network none --entrypoint python \
+              --mount "type=bind,source=$PWD/tests,target=/work/tests,readonly" \
+              -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=/opt/finance-v2/src:/work/tests \
+              "$image" /work/tests/benchmark_finance_sankey.py --samples 20 --per-month 60 --stress 12 \
+              > "queries-$label.jsonl"
+          done
+          python - <<'PY'
+          import json
+
+          def read(label):
+              with open(f'queries-{label}.jsonl') as data:
+                  rows = [json.loads(line) for line in data]
+              return {(r['months'],r['operation'],r['scenario']):r for r in rows if 'operation' in r}
+
+          baseline, candidate = read('baseline'), read('candidate')
+          assert baseline.keys() == candidate.keys()
+          assert all(not row['errors'] for row in (*baseline.values(),*candidate.values()))
+          for key,row in candidate.items():
+              if key[2] != 'first_call':
+                  limit = max(baseline[key]['p95_ms']*1.5, baseline[key]['p95_ms']+35)
+                  assert row['p95_ms'] <= limit, (key,row['p95_ms'],round(limit,2))
+          PY
+      - name: Preserve native SQL and query qualification
+        if: always() && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qualification-${{ matrix.arch }}
+          path: |
+            c6r-native.jsonl
+            queries-*.jsonl
           if-no-files-found: error
       - name: Benchmark packaged ARM64 against an explicit baseline
         if: github.event_name == 'workflow_dispatch' && matrix.arch == 'arm64' && inputs.arm64_benchmark_baseline != ''

@@ -11,7 +11,7 @@ from .open_finance_adjusted_facts import _group, _synthetic, build
 from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, currency_code, decimal_text, load_snapshot
 from .open_finance_classification import NATURES
 from .open_finance_query import read_view
-from .open_finance_reconciliation import invalid, snapshot_token
+from .open_finance_reconciliation import accepted_links, invalid, snapshot_token
 
 EFFECTIVE = ('salary','other_income','proceeds')
 GROUPS = (*EFFECTIVE,'withdrawals','capital_returns','consumption','contributions','adjustment_incoming',
@@ -399,7 +399,13 @@ def query_report(db,settings,query,today):
     filters = Filters.from_query(query)
     with read_view(db,seconds=PROJECTION_SECONDS) as deadline:
         snapshot = load_snapshot(db,settings,today,deadline)
-        return report(snapshot,filters)
+        output = report(snapshot,filters)
+        if filters.diagnostics:
+            from .open_finance_audit_evidence import brokerage, brokerage_balances, patrimonial_scope
+            _,links,_ = accepted_links(snapshot)
+            output['patrimonial_scope'] = patrimonial_scope(snapshot,filters,links,
+                brokerage(db,filters,snapshot.today),brokerage_balances(db,filters,snapshot.today))
+        return output
 
 
 def _affected_dates(snapshot, plan):
