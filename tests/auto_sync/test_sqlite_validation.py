@@ -43,7 +43,7 @@ class DatabaseCase(unittest.TestCase):
         self.directory = Path(tempfile.mkdtemp(prefix='new-synthetic-',dir=FIXTURES))
         self.path = self.directory / 'fixture.sqlite3'
         self.assertFalse(self.path.exists())
-        self.assertEqual(migrate(self.path), list(range(1,23)))
+        self.assertEqual(migrate(self.path), list(range(1,24)))
         self.config = settings(self.path)
         self.entities = seed_official(self.config)
         self.before = fingerprint(self.path)
@@ -75,7 +75,7 @@ class SQLiteTests(DatabaseCase):
         require_current_schema(self.path)
         self.assertEqual(migrate(self.path), [])
         with closing(connect(self.path)) as c:
-            self.assertEqual([r[0] for r in c.execute('SELECT version FROM _finance_v2_schema_migrations ORDER BY version')], list(range(1,23)))
+            self.assertEqual([r[0] for r in c.execute('SELECT version FROM _finance_v2_schema_migrations ORDER BY version')], list(range(1,24)))
             self.assertGreater(sum(v['rows'] for v in self.before.values() if 'rows' in v), 10)
 
     def test_repeated_automatic_ingestion_no_duplicates_or_promotion(self):

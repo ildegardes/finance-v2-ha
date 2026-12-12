@@ -81,6 +81,19 @@ class ReconciliationAuditTests(unittest.TestCase):
         self.assertEqual(self.harness.tool('audit_reconciliation',{**self.scope,'snapshot':audit['snapshot']},
                          token=management.READONLY,status=409),'PROJECTION_STALE')
 
+    def test_prior_confirmed_alias_surfaces_a_variable_occurrence_for_review(self):
+        old_manual = self.manual('Residential community',62000,'2026-10-03')
+        old_import = self.imported('old-administrator','PIX Cedar Administration','620.00','2026-10-03')
+        self.fixture.link('MANUAL_IMPORT',old_import,old_manual,'620')
+        self.manual('Residential community',64500,'2026-11-03')
+        self.imported('new-administrator','PIX Cedar Administration','665.70','2026-11-04')
+        report = self.audit(kind='MANUAL_IMPORT')
+        candidate, = [row for row in report['items'] if row['status']=='REVIEW']
+        self.assertEqual(candidate['reason'],'MANUAL_AMOUNT_DIVERGES')
+        self.assertIn('PREVIOUSLY_CONFIRMED_BENEFICIARY_PAIR',candidate['alternatives'][0]['signals'])
+        self.assertNotIn('proposal',candidate)
+        self.assertIsNone(candidate['impact'])
+
     def test_arrival_in_both_orders_and_pending_to_posted(self):
         self.imported('first-import', 'Settlement Green Shelter', '164.23', '2026-10-16')
         self.assertEqual(self.audit(kind='MANUAL_IMPORT')['counts'],{})

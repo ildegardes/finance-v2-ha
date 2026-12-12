@@ -62,17 +62,28 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
     by_day = defaultdict(list)
     by_term = defaultdict(list)
     by_taxonomy = defaultdict(list)
+    by_merchant = defaultdict(list)
+    confirmed_names = defaultdict(set)
     words = {}
+    names = {}
     manual = []
     linked = defaultdict(list)
     for link in links:
         if link['kind'] == 'MANUAL_IMPORT':
             linked[tuple(link['right'])].append(link)
+            imported = snapshot.sources.get(tuple(link['left']))
+            booked = snapshot.sources.get(tuple(link['right']))
+            if (imported and booked and imported.description and booked.description
+                and imported.amount==Decimal(link['amount']) and terms(booked.description) and terms(imported.description)):
+                book_key = (booked.card or booked.account,booked.direction,normalize(booked.description))
+                confirmed_names[book_key].add((imported.connection,imported.card or imported.account,
+                                               normalize(imported.description)))
     for source in snapshot.sources.values():
         if (source.ref[0] not in OFFICIAL | {'OF_TRANSACTION'} or not source.currency or not source.amount
                 or not source.date or source.date > snapshot.today or source.historical and not scope.history):
             continue
         words[source.ref] = terms(source.description)
+        names[source.ref] = normalize(source.description or '')
         if source.ref[0] in OFFICIAL:
             manual.append(source)
             continue
@@ -81,6 +92,8 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
             continue
         key = (source.direction, source.currency, bool(source.card), comparison_day)
         by_day[key, source.amount].append(source)
+        if words[source.ref]:
+            by_merchant[key,source.connection,source.card or source.account,names[source.ref]].append(source)
         for term in words[source.ref]:
             by_term[key, term].append(source)
         if source.category_id is not None and source.subcategory_id is not None and source.classification.get('state')=='CLASSIFIED':
@@ -108,12 +121,15 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
         if not start:
             continue
         candidates = {}
-        overflow = False
+        alias_key = (booked.card or booked.account,booked.direction,names[booked.ref])
+        aliases = sorted(confirmed_names.get(alias_key,()), key=lambda alias:tuple(value or '' for value in alias))
+        overflow = len(aliases)>MAX_ALTERNATIVES
         for day in _days(start, days):
             key = (booked.direction, booked.currency, bool(booked.card), day)
             buckets = [by_day[key, booked.amount], *(by_term[key, term] for term in sorted(words[booked.ref]))]
             if booked.category_id is not None and booked.subcategory_id is not None:
                 buckets.append(by_taxonomy[key,booked.category_id,booked.subcategory_id])
+            buckets.extend(by_merchant[(key,*alias)] for alias in aliases[:MAX_ALTERNATIVES])
             for bucket in buckets:
                 if len(bucket) > MAX_ALTERNATIVES:
                     overflow = True
@@ -127,14 +143,18 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
                     amount_matches = booked.amount == observed.amount
                     binding = candidate_binding(snapshot,booked,observed)
                     same_taxonomy = booked.category_id is not None and booked.category_id==observed.category_id
+                    prior_alias = (observed.connection,observed.card or observed.account,
+                                   names[observed.ref]) in confirmed_names.get(alias_key,())
                     semantic = same_taxonomy and (bool(binding) or bool(booked.subcategory_id and
                                 booked.subcategory_id==observed.subcategory_id))
-                    if not common and not semantic and (not amount_matches or day != start):
+                    if not common and not semantic and not prior_alias and (not amount_matches or day != start):
                         continue
                     signals = ['ATTESTED_INSTRUMENT'] if binding else []
                     risks = [] if binding else ['ACCOUNT_BINDING_NOT_PROVEN']
                     if same_taxonomy:
                         signals.append('SHARED_CANONICAL_CATEGORY')
+                    if prior_alias:
+                        signals.append('PREVIOUSLY_CONFIRMED_BENEFICIARY_PAIR')
                     if common:
                         signals.append('BENEFICIARY_TOKEN')
                     else:
@@ -388,7 +408,8 @@ def investment_matches(snapshot, scope, days, brokers, links, spent):
             reason = 'BROKER_BANK_COUNTERPART_UNOBSERVED'
         # Matching amounts and dates establish a search result, not allocation of settlement or fees.
         yield result_row('INVESTMENT',status,reason,source,[describe(other) for other in candidates],
-                         impact=None,operation=detail,candidates_total=count,truncated=count>len(candidates))
+                         impact=None,operation=detail,candidates_total=count,truncated=count>len(candidates),
+                         bank_evidence_required=detail['provider_kind'] not in internal_operations)
 
 
 def transfer_boundary(snapshot, scope, link, left, right):

@@ -99,7 +99,7 @@ def local_statement_payments(db, scope, today):
 
 def brokerage(db, scope, today):
     sql = """SELECT a.account_id, a.activity_id, a.kind, a.provider_kind, a.date, a.settled,
-                    a.currency, a.amount, a.fee, a.description, c.institution
+                    a.currency, a.amount, a.fee, a.units, a.price, a.ticker, a.description, c.institution
              FROM st_activities a JOIN st_accounts b ON b.id=a.account_id
              JOIN st_connections c ON c.id=b.connection_id
              WHERE a.date BETWEEN ? AND ? AND b.state='AVAILABLE' AND c.archived=0 AND c.excluded=0
@@ -170,8 +170,10 @@ def broker_rows(rows):
         source = Source(('ST_ACTIVITY',row['account_id'],row['activity_id']),
                         abs(signed) if signed is not None else None,currency_code(row['currency']),
                         'outgoing' if signed is not None and signed<0 else 'incoming',
-                        row['date'],row['date'],'POSTED',row['kind'],
+                        row['date'],row['date'],'POSTED',row['kind'],ticker=row.get('ticker'),
                         institution=row['institution'],account=row['account_id'],description=row['description'])
         yield source, {'operation_kind':row['kind'],'provider_kind':row['provider_kind'],
                        'operation_date':row['date'],'settlement_date':row['settled'],
-                       'provider_amount':decimal_text(signed),'provider_fee':decimal_text(money(row['fee']))}
+                       'provider_amount':decimal_text(signed),'provider_fee':decimal_text(money(row['fee'])),
+                       'provider_units':decimal_text(money(row.get('units'))),'provider_price':decimal_text(money(row.get('price'))),
+                       'asset':row.get('ticker')}
