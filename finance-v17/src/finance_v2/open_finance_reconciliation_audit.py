@@ -585,7 +585,9 @@ def audit_snapshot(snapshot, scope, *, days, state=None, kind=None, origin=None,
             for source, reason, evidence in issues:
                 if not scope.matches(source,unknown=True) or (source.date and source.date>snapshot.today):
                     continue
-                if source.nature == 'REVERSAL' or 'REVERSAL' in reason:
+                if reason=='BILL_PAYMENT_COVERAGE_GAP':
+                    family = 'BILL_PAYMENT'
+                elif source.nature == 'REVERSAL' or 'REVERSAL' in reason:
                     family = 'REVERSAL'
                 elif source.nature in ('INVESTMENT_INCOME','APPLICATION','REDEMPTION','CAPITAL_RETURN','INVESTMENT_SETTLEMENT'):
                     family = 'INVESTMENT'

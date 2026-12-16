@@ -87,9 +87,15 @@ class SankeyTests(unittest.TestCase):
                 'get_financial_sankey', {**self.scope, 'mode': mode, **arguments}, token=management.READONLY))
         self.assertEqual(self.harness.tool('get_financial_sankey', self.scope, token=management.LEGACY, status=403), 'FORBIDDEN')
         current = Application.mcp_tools(None) + [tool.definition() for tool in TOOLS.values()]
-        current = [tool for tool in current if tool['name'] not in (
-            'finance_preview_commercial_classification_rules','finance_confirm_commercial_classification_rules',
-            'finance_audit_commercial_classification')]
+        inventory = json.loads((Path(__file__).resolve().parents[1] / 'docs/open-finance/fase-4-10-catalogo.json')
+                               .read_text(encoding='utf8'))
+        current_by_name = {tool['name']:tool for tool in current}
+        baseline_by_name = {name:tool for name,tool in current_by_name.items() if name not in inventory['new_tools']}
+        for label, definitions in (('base',baseline_by_name),('current',current_by_name)):
+            encoded = json.dumps(definitions,sort_keys=True,separators=(',',':')).encode()
+            self.assertEqual(len(definitions),inventory[label+'_count'])
+            self.assertEqual(sha256(encoded).hexdigest(),inventory[label+'_sha256'])
+        current = list(baseline_by_name.values())
         before_phase49 = [tool for tool in current if not tool['name'].endswith('_instrument_evidence')]
         catalog = json.dumps(sorted(before_phase49,key=lambda tool:tool['name']),sort_keys=True).encode()
         self.assertEqual(len(before_phase49),107)

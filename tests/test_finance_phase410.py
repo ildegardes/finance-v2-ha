@@ -194,7 +194,8 @@ class ResidualEvidenceTests(unittest.TestCase):
         for index in range(6):
             amount = str(120+index)
             bill = self.fixture.bill(f'incomplete-{index}',amount)
-            bank = self.fixture.transaction(f'payment-{index}',amount,'CARD_PAYMENT',day='2026-10-20')
+            bank = self.fixture.transaction(f'payment-{index}',amount,'CARD_PAYMENT' if index else None,
+                                            day='2026-10-20')
             self.fixture.transaction(f'item-{index}','90','EXPENSE',account='account-CREDIT',bill=bill[-1])
             self.fixture.link('BILL_PAYMENT',bank,bill,amount)
         matches = [row for row in self.audit.audit(kind='BILL_PAYMENT',page_size=100)['items']
