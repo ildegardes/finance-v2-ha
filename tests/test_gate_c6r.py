@@ -1,4 +1,5 @@
 """C6-R: real synthetic staging transactions, FIFO admission and parallel services."""
+from builtins import __import__ as load_module
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
@@ -8,6 +9,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent/'auto_sync'))
 from test_sqlite_validation import DatabaseCase
@@ -41,7 +43,16 @@ class ConcurrencyTests(DatabaseCase):
     def test_four_concurrent_items_and_idempotent_reimport(self):
         extra=tuple(replace(self.config.pluggy_connections[0],id=n,institution='Synthetic '+n,client_id='synthetic-client-'+n,client_secret='synthetic-secret-'+n,item_id='synthetic-item-'+n) for n in ('bank3','bank4'))
         config=replace(self.config,pluggy_connections=self.config.pluggy_connections+extra)
-        self.parallel(config)
+        late_imports = []
+
+        def track_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name in ('open_finance_prospective','open_finance_commercial_evidence') and level==1:
+                late_imports.append(name)
+            return load_module(name,globals,locals,fromlist,level)
+
+        with patch('builtins.__import__',track_import):
+            self.parallel(config)
+        self.assertEqual(late_imports,[])
         def rows():
             with closing(connect(self.path)) as c:
                 return {n:[tuple(r) for r in c.execute('SELECT connection_id,resource,parent_id,external_id,payload_hash,state FROM '+n+' ORDER BY connection_id,resource,parent_id,external_id')] for n in ('of_resource_records','of_resource_revisions')}

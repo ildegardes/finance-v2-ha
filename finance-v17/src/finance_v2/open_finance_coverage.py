@@ -8,6 +8,7 @@ from .open_finance import SyncError, OpenFinanceService
 from .pluggy_client import ExternalAccount, PluggyError
 from .pluggy_coverage import RESOURCES, project
 from .open_finance_diagnostics import emit
+from .open_finance_prospective import record_observations
 from .open_finance_relations import begin_collection, record_batch, reconcile_bill_links, fail_collection, audit_mode
 
 
@@ -47,7 +48,6 @@ def _batch(service, c, config, run_id, token, batch, *, in_transaction=False):
                         first_sequence = first[0] if first else 0
                     observations.append((external,encoded,digest,first_sequence))
         if observations:
-            from .open_finance_prospective import record_observations
             record_observations(c, config, parent, run_id, stamp, observations)
         state = batch['state']
         c.execute('UPDATE of_resource_coverage SET page_count=page_count+1,record_count=record_count+?,omitted_field_count=omitted_field_count+?,state=?,observed_at=? '

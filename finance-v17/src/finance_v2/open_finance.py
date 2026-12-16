@@ -233,6 +233,9 @@ class OpenFinanceService:
 
     def _finish(self,c,config,run_id,token,error=None,*,interrupted=False):
         if interrupted and error is None:raise ValueError('INTERRUPTION_REASON_REQUIRED')
+        if error is None:
+            from .open_finance_analytics import _amount
+            from .open_finance_portfolio import capture_snapshot
         epoch,stamp=self._time()
         with self._write(c):
             row=c.execute('SELECT lease_token,lease_until FROM of_connections WHERE id=?',(config.id,)).fetchone()
@@ -240,8 +243,6 @@ class OpenFinanceService:
                 if row['lease_until']<=epoch:error='LEASE_LOST'
                 state='INTERRUPTED' if interrupted else 'FAILED' if error else 'SUCCEEDED'
                 if state=='SUCCEEDED':
-                    from .open_finance_analytics import _amount
-                    from .open_finance_portfolio import capture_snapshot
                     capture_snapshot(c,config.id,run_id,_amount,collected_at=stamp)
                 c.execute('UPDATE of_sync_runs SET state=?,finished_at=?,error_code=? WHERE id=? AND state=\'RUNNING\'',
                           (state,stamp,error,run_id))

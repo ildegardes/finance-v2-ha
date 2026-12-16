@@ -2,6 +2,7 @@
 from decimal import Decimal
 import json
 
+from .open_finance_analytics import _category
 from .open_finance_classification import Classifier, Facts, classification_contract, encode
 
 
@@ -16,7 +17,6 @@ def record_observations(db, config, parent, run_id, stamp, observations):
     ).fetchone()
     if not account or account[0] not in {"BANK", "CREDIT"}:
         return
-    from .open_finance_analytics import _category
 
     connector = classifier.scope(config.id)
     for external, raw, payload_hash, sequence in observations:

@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 from .open_finance import SyncError
+from .open_finance_commercial_evidence import commercial_evidence
 from .open_finance_query import civil
 
 NATURES = {
@@ -324,7 +325,6 @@ class Facts:
         party_name = party.get('name')
         counterparty = (normalize_text(party_name)
                         if isinstance(party_name,str) and party_name.strip() and direction!='unknown' else None)
-        from .open_finance_commercial_evidence import commercial_evidence
         signals = commercial_evidence(data, connector[2] if connector else None)
         return cls(key, institution, product, direction, description, normalize_text(description), category,
                    data.get('operationType'), data.get('currencyCode'), sequence, money(data.get('amount')),
