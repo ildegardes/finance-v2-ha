@@ -9,7 +9,7 @@ from . import finance_batch_audit as audit
 from .open_finance import OpenFinanceService, SyncError
 from .open_finance_adjusted_sources import PROJECTION_SECONDS
 from .open_finance_bulk import _movements
-from .open_finance_classification import encode, matches, native, normalize
+from .open_finance_classification import COMMERCIAL_CONDITIONS, encode, matches, native, normalize, rule_precedence
 from .open_finance_classification_admin import ClassificationAdmin, MAX_REVISIONS, MAX_RULES
 from .open_finance_query import read_view
 from .open_finance_reconciliation import fields, invalid
@@ -29,7 +29,8 @@ def _proven_overlap(first,second):
             base = {key:value for key,value in rule.items() if key!='aliases'}
             return [base,*({**base,'description':alias} for alias in rule.get('aliases',()))]
         return any(_proven_overlap(left,right) for left in conditions_for(first) for right in conditions_for(second))
-    common = ('connection_id','account_id','product','direction','category','operation','currency','connector_id')
+    common = ('connection_id','account_id','product','direction','category','operation','currency','connector_id',
+              *COMMERCIAL_CONDITIONS)
     if any(key in first and key in second and first[key]!=second[key] for key in common):
         return False
     if first.get('counterparty') and second.get('counterparty') and normalize(first['counterparty'])!=normalize(second['counterparty']):
@@ -137,7 +138,7 @@ def _plan(db, admin, request, undo, actor=None):
             possible = [(other,old,normalize(old['conditions']['description'])) for other,old in existing.items()
                         if other!=id and old['enabled'] and old['conditions']['connection_id']==connection]
             potential = {other for other,old,_ in possible if rule['enabled'] and old['result']!=rule['result']
-                         and old['priority']==rule['priority'] and _proven_overlap(condition,old['conditions'])}
+                         and rule_precedence(old)==rule_precedence(rule) and _proven_overlap(condition,old['conditions'])}
             observed = Counter()
             for movement in movements:
                 facts = movement.facts
@@ -150,9 +151,9 @@ def _plan(db, admin, request, undo, actor=None):
                     natives.add(baseline['rule_id'])
                 for other,old,normalized in possible:
                     if matches(old['conditions'],facts,normalized):
-                        if old['priority']>rule['priority']:
+                        if rule_precedence(old)>rule_precedence(rule):
                             shadowed.add(other)
-                        elif old['priority']==rule['priority'] and old['result']!=rule['result']:
+                        elif rule_precedence(old)==rule_precedence(rule) and old['result']!=rule['result']:
                             competing.add(other)
                 evidence.update(encode([index,facts.key,movement.fingerprint,movement.protected]).encode())
             finding.update(observed=dict(observed),native_patterns=sorted(natives),shadowed_by=sorted(shadowed),

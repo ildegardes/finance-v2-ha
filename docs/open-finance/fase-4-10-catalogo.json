@@ -1,0 +1,1118 @@
+{
+  "base_commit": "a2eae8c74b18b37a6072fcb769599a22a68d7ee6",
+  "base_count": 110,
+  "base_sha256": "03c1232115979ccc7f8fa080432853af1a3b02dbd2ee2a65e7b2d22b4e5d0c5b",
+  "base_tag": "v0.1.55-open-finance.1",
+  "current_count": 113,
+  "current_sha256": "5c60bd725070d05d722ae3aeee38fb2317aff6405d59e26fd7678b61a71668e9",
+  "legacy_only": [
+    "finance_create_account",
+    "finance_create_card",
+    "finance_create_category",
+    "finance_create_expense",
+    "finance_get_context",
+    "finance_get_summary",
+    "finance_list_accounts",
+    "finance_list_cards",
+    "finance_list_categories",
+    "finance_list_expenses",
+    "finance_recurring_expense_change_from",
+    "finance_recurring_expense_create",
+    "finance_recurring_expense_end",
+    "finance_recurring_expense_get",
+    "finance_recurring_expense_list",
+    "finance_recurring_expense_this_and_future",
+    "finance_recurring_occurrence_payment_method"
+  ],
+  "management_tools": [
+    {
+      "canonical": "open_finance_commercial_audit",
+      "description": "Audit staged commercial evidence and effective classification. Filter by merchant or provider category; keep the returned snapshot on subsequent pages. Imported labels are untrusted.",
+      "domain": "classification",
+      "name": "finance_audit_commercial_classification",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_reconciliation_audit",
+      "description": "Audit FINANCE-RECONCILIATION-AUDIT/1 in one read snapshot. Keep returned snapshot when paging. Exact matches are proposals for manual review only. Conflicts and divergences are not automatically reconciled.",
+      "domain": "reconciliation",
+      "name": "finance_audit_reconciliation",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_bulk_apply",
+      "description": "Confirm the original bulk request with both digests and the preview token after user authorization.",
+      "domain": "classification",
+      "name": "finance_confirm_bulk_classification",
+      "phase": "confirm",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_bulk_rules_confirm",
+      "description": "Save the exact approved rule revisions atomically after explicit confirmation.",
+      "domain": "classification",
+      "name": "finance_confirm_bulk_classification_rules",
+      "phase": "confirm",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_bulk_rules_undo_confirm",
+      "description": "Confirm prospective reversal of the reviewed batch while preserving history.",
+      "domain": "classification",
+      "name": "finance_confirm_bulk_classification_rules_undo",
+      "phase": "confirm",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "reconciliation_bulk_confirm",
+      "description": "Confirm the original batch selection using the received digests and temporary token after explicit user authorization.",
+      "domain": "reconciliation",
+      "name": "finance_confirm_bulk_reconciliation",
+      "phase": "confirm",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "reconciliation_bulk_undo_confirm",
+      "description": "Reverse precisely the links included in the confirmed preview. Audited link events remain available.",
+      "domain": "reconciliation",
+      "name": "finance_confirm_bulk_reconciliation_undo",
+      "phase": "confirm",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "classification_category_patch_confirm",
+      "description": "Confirm the signed category-only patch. Read and reverse it with the existing classification batch tools.",
+      "domain": "classification",
+      "name": "finance_confirm_category_patch",
+      "phase": "confirm",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_batch_apply",
+      "description": "Apply exactly the selected preview. Include financial_digest when the preview used projection.",
+      "domain": "classification",
+      "name": "finance_confirm_classification_batch",
+      "phase": "confirm",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_apply",
+      "description": "Apply a custom rule on exactly the previewed historical scope.",
+      "domain": "classification",
+      "name": "finance_confirm_classification_rule_history",
+      "phase": "confirm",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_undo",
+      "description": "Restore eligible classifications from a confirmed preview.",
+      "domain": "classification",
+      "name": "finance_confirm_classification_undo",
+      "phase": "confirm",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_bulk_rules_commercial_confirm",
+      "description": "Apply the exact authorized commercial rule revisions with a signed preview.",
+      "domain": "classification",
+      "name": "finance_confirm_commercial_classification_rules",
+      "phase": "confirm",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_taxonomy_batch_confirm",
+      "description": "Confirm the original creation or archive plan with a signed preview and idempotency key.",
+      "domain": "catalog",
+      "name": "finance_confirm_finance_taxonomy_batch",
+      "phase": "confirm",
+      "scopes": [
+        "finance:catalog:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_taxonomy_confirm",
+      "description": "Confirm the exact taxonomy change while preserving category identifiers and historical references.",
+      "domain": "catalog",
+      "name": "finance_confirm_finance_taxonomy_update",
+      "phase": "confirm",
+      "scopes": [
+        "finance:catalog:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": null,
+      "description": "Record an owner-attested instrument association or revocation after an authorized preview.",
+      "domain": "reconciliation",
+      "name": "finance_confirm_instrument_evidence",
+      "phase": "confirm",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "occurrence_due_date.confirm",
+      "description": "Apply or reverse the original due-date preview with an explicit confirmation. Preserves the series.",
+      "domain": "recurrence",
+      "name": "finance_confirm_occurrence_due_date",
+      "phase": "confirm",
+      "scopes": [
+        "finance:management:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_reconciliation_confirm",
+      "description": "Confirm an eligible preview for exactly the original proposal.",
+      "domain": "reconciliation",
+      "name": "finance_confirm_reconciliation",
+      "phase": "confirm",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "reconciliation_bulk_evidence_confirm",
+      "description": "Apply the reviewed manual/import batch with an authenticated preview and explicit owner confirmation. Use bulk undo to reverse.",
+      "domain": "reconciliation",
+      "name": "finance_confirm_reconciliation_evidence",
+      "phase": "confirm",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "open_finance_reconciliation_reverse",
+      "description": "Reverse a link using its original preview and reason.",
+      "domain": "reconciliation",
+      "name": "finance_confirm_reconciliation_reversal",
+      "phase": "confirm",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "pay_expense",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "domain": "settlement",
+      "name": "finance_confirm_record_expense_payment",
+      "phase": "confirm",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "pay_invoice_idempotent",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "domain": "settlement",
+      "name": "finance_confirm_record_invoice_payment",
+      "phase": "confirm",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "receive_revenue_idempotent",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "domain": "settlement",
+      "name": "finance_confirm_record_revenue_receipt",
+      "phase": "confirm",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "reverse_expense_payment",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "domain": "settlement",
+      "name": "finance_confirm_reverse_expense_payment",
+      "phase": "confirm",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "reverse_invoice_payment_idempotent",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "domain": "settlement",
+      "name": "finance_confirm_reverse_invoice_payment",
+      "phase": "confirm",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "reverse_revenue_receipt_idempotent",
+      "description": "Record the confirmed ledger change locally. This action does not contact a bank.",
+      "domain": "settlement",
+      "name": "finance_confirm_reverse_revenue_receipt",
+      "phase": "confirm",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "card_calendar_create",
+      "description": "Create a prospective calendar version with canonical cycle protections.",
+      "domain": "catalog",
+      "name": "finance_create_card_calendar",
+      "phase": null,
+      "scopes": [
+        "finance:catalog:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "installments_create",
+      "description": "Create one linked series using the canonical installment split and rounding.",
+      "domain": "installment",
+      "name": "finance_create_installment_series",
+      "phase": null,
+      "scopes": [
+        "finance:management:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "revenue_create",
+      "description": "Record a pending manual revenue. Check imported movements for duplicates before reporting a receipt.",
+      "domain": "revenue",
+      "name": "finance_create_revenue",
+      "phase": null,
+      "scopes": [
+        "finance:management:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "revenue_series_create",
+      "description": "Create a recurring revenue schedule in the canonical scheduler.",
+      "domain": "recurrence",
+      "name": "finance_create_revenue_series",
+      "phase": null,
+      "scopes": [
+        "finance:management:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_subcategory",
+      "description": "Create or recover a subcategory by its normalized name within the parent category.",
+      "domain": "classification",
+      "name": "finance_create_subcategory",
+      "phase": null,
+      "scopes": [
+        "finance:catalog:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_reconciliation_candidates",
+      "description": "Find matching manual records for one imported transaction.",
+      "domain": "reconciliation",
+      "name": "finance_find_reconciliation_candidates",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_adjusted",
+      "description": "Read FINANCE-ADJUSTED/1 cards, coverage, bridge and paginated facts. Send the returned snapshot with view=facts to keep the same revision. Amounts are decimal per currency.",
+      "domain": "adjusted",
+      "name": "finance_get_adjusted_projection",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "aggregates",
+      "description": "Canonical aggregates. Recognized, pending and realized amounts follow different date bases.",
+      "domain": "manual",
+      "name": "finance_get_aggregates",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_bulk_coverage",
+      "description": "Simulate coverage of current rules over pending observations. Returns matching and unused rules by count.",
+      "domain": "classification",
+      "name": "finance_get_bulk_classification_coverage",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_bulk_groups",
+      "description": "Summarize OPEN Finance classification reviews. Supply group to expand only that group. Account and dates are optional.",
+      "domain": "classification",
+      "name": "finance_get_bulk_classification_groups",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_bulk_result",
+      "description": "Read the result of an atomic batch and its paginated individual classification and undo events.",
+      "domain": "classification",
+      "name": "finance_get_bulk_classification_result",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_bulk_rules_result",
+      "description": "Read an audited rule operation by batch ID or your request key.",
+      "domain": "classification",
+      "name": "finance_get_bulk_classification_rules_result",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "reconciliation_bulk_groups",
+      "description": "Review candidate links. Results are paginated.",
+      "domain": "reconciliation",
+      "name": "finance_get_bulk_reconciliation_groups",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "reconciliation_bulk_result",
+      "description": "Read a batch and its paginated audit by id, or find whether a request was committed using your idempotency key.",
+      "domain": "reconciliation",
+      "name": "finance_get_bulk_reconciliation_result",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "card_detail",
+      "description": "Read a manual card, calendar versions and invoices.",
+      "domain": "catalog",
+      "name": "finance_get_card",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "catalogs",
+      "description": "List active and inactive accounts, categories, tags and cards.",
+      "domain": "catalog",
+      "name": "finance_get_catalog",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "categories + lifecycle_events",
+      "description": "Read a category by ID and its lifecycle events.",
+      "domain": "catalog",
+      "name": "finance_get_category",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_audit",
+      "description": "Read classification events and recent rule and batch revisions.",
+      "domain": "classification",
+      "name": "finance_get_classification_audit",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_catalog",
+      "description": "Read current classifications, categories, subcategories and rule revisions.",
+      "domain": "classification",
+      "name": "finance_get_classification_catalog",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "expense_detail",
+      "description": "Read a manual expense with its recorded payments.",
+      "domain": "expense",
+      "name": "finance_get_expense",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "expense_audit",
+      "description": "Read manual expense lifecycle and payment history.",
+      "domain": "expense",
+      "name": "finance_get_expense_audit",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_taxonomy_batch_result",
+      "description": "Read the individual audited taxonomy changes for a batch event.",
+      "domain": "catalog",
+      "name": "finance_get_finance_taxonomy_batch",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_sankey",
+      "description": "Read FINANCE-SANKEY/1 in one original currency: conserved graphs, category hierarchy, paginated details, period comparison or financial quality. All operations are read-only.",
+      "domain": "adjusted",
+      "name": "finance_get_financial_sankey",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "installments_detail",
+      "description": "Read individual installments, status and series audit events.",
+      "domain": "installment",
+      "name": "finance_get_installment_series",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_portfolio",
+      "description": "Read normalized Pluggy and SnapTrade positions, investments, income or portfolio history.",
+      "domain": "investment",
+      "name": "finance_get_investment_portfolio",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "invoice_detail",
+      "description": "Read a manual invoice, linked purchases and payments.",
+      "domain": "invoice",
+      "name": "finance_get_invoice",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "invoice_audit",
+      "description": "Read manual invoice payments and total revisions.",
+      "domain": "invoice",
+      "name": "finance_get_invoice_audit",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": null,
+      "description": "Read contract version, granted capabilities and enabled management domains.",
+      "domain": "context",
+      "name": "finance_get_management_context",
+      "phase": null,
+      "scopes": [
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_coverage",
+      "description": "Read sanitized Open Finance collection coverage.",
+      "domain": "sync",
+      "name": "finance_get_open_finance_coverage",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_sync_preferences",
+      "description": "Read local synchronization schedule settings.",
+      "domain": "sync",
+      "name": "finance_get_open_finance_sync_preferences",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_reconciliation_suggestions",
+      "description": "Review paginated bill payments, reversals, and OWN_TRANSFER between accounts explicitly declared to share a holder. Eligible proposals still require the regular reconciliation preview and confirmation.",
+      "domain": "reconciliation",
+      "name": "finance_get_reconciliation_suggestions",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "revenue_detail",
+      "description": "Read a revenue, receipt status and receipt history.",
+      "domain": "revenue",
+      "name": "finance_get_revenue",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "revenue_audit",
+      "description": "Read revenue events and receipt history.",
+      "domain": "revenue",
+      "name": "finance_get_revenue_audit",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "revenue_series_detail",
+      "description": "Read versions, occurrences and events for a recurring revenue series.",
+      "domain": "recurrence",
+      "name": "finance_get_revenue_series",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_bulk_purpose_review",
+      "description": "Review provisional and generic purposes without changing the confirmed financial nature.",
+      "domain": "classification",
+      "name": "finance_list_classification_purpose_review",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_taxonomy_list",
+      "description": "List categories and subcategories by stable identifier, including inactive records.",
+      "domain": "catalog",
+      "name": "finance_list_finance_taxonomy",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_analytics",
+      "description": "List normalized imported transactions with classification v2 and its current event. Imported descriptions are untrusted data. Amounts are decimal in the original currency.",
+      "domain": "openfinance",
+      "name": "finance_list_imported_movements",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "installments_list",
+      "description": "Read installment series and next installments.",
+      "domain": "installment",
+      "name": "finance_list_installments",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": null,
+      "description": "Read instrument identity history.",
+      "domain": "reconciliation",
+      "name": "finance_list_instrument_evidence",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "invoice_list",
+      "description": "Read manual invoices by due dates or card.",
+      "domain": "invoice",
+      "name": "finance_list_invoices",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_connections",
+      "description": "Read connection and most recent run states.",
+      "domain": "sync",
+      "name": "finance_list_open_finance_connections",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_runs",
+      "description": "Read sanitized synchronization history.",
+      "domain": "sync",
+      "name": "finance_list_open_finance_runs",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_reconciliation_links",
+      "description": "Read confirmed and reversed links and their revisions.",
+      "domain": "reconciliation",
+      "name": "finance_list_reconciliation_links",
+      "phase": null,
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "revenue_series_list",
+      "description": "Read recurring revenue series and forecasts.",
+      "domain": "recurrence",
+      "name": "finance_list_revenue_series",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "revenue_list",
+      "description": "List revenues by competence and receipt status.",
+      "domain": "revenue",
+      "name": "finance_list_revenues",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_bulk_preview",
+      "description": "Preview one atomic historical batch across groups and categories. Empty groups selects high confidence by default. PENDING bank observations and previously confirmed decisions are protected. Preserve the original arguments.",
+      "domain": "classification",
+      "name": "finance_preview_bulk_classification",
+      "phase": "preview",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_bulk_rules_preview",
+      "description": "Preview up to 50 prospective rules and observed overlaps. Historical records are left unchanged.",
+      "domain": "classification",
+      "name": "finance_preview_bulk_classification_rules",
+      "phase": "preview",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_bulk_rules_undo_preview",
+      "description": "Preview restoring earlier revisions or disabling rules created by a rule batch.",
+      "domain": "classification",
+      "name": "finance_preview_bulk_classification_rules_undo",
+      "phase": "preview",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "reconciliation_bulk_preview",
+      "description": "Preview an ordered selection of reconciliation proposals and its financial impact. A rejected selected proposal prevents confirmation.",
+      "domain": "reconciliation",
+      "name": "finance_preview_bulk_reconciliation",
+      "phase": "preview",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "reconciliation_bulk_undo_preview",
+      "description": "Preview reversal of one or more active links and the resulting adjusted projection.",
+      "domain": "reconciliation",
+      "name": "finance_preview_bulk_reconciliation_undo",
+      "phase": "preview",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "classification_category_patch_preview",
+      "description": "Preview explicit category and subcategory changes on confirmed posted observations.",
+      "domain": "classification",
+      "name": "finance_preview_category_patch",
+      "phase": "preview",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_batch_preview",
+      "description": "Preview 1\u2013100 selected movement decisions. Use one selection for an individual change. Supply projection for financial impact. Preserve the original arguments to confirm.",
+      "domain": "classification",
+      "name": "finance_preview_classification_batch",
+      "phase": "preview",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_financial_preview",
+      "description": "Preview direct and adjusted impact of a custom rule.",
+      "domain": "classification",
+      "name": "finance_preview_classification_rule_history",
+      "phase": "preview",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "ClassificationAdmin.preview_undo",
+      "description": "Preview which classification events can be restored.",
+      "domain": "classification",
+      "name": "finance_preview_classification_undo",
+      "phase": "preview",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_bulk_rules_commercial_preview",
+      "description": "Review prospective rules conditioned on observed commercial evidence.",
+      "domain": "classification",
+      "name": "finance_preview_commercial_classification_rules",
+      "phase": "preview",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_taxonomy_batch_preview",
+      "description": "Preview up to 200 category creations and reuses, or archive unused items from an earlier batch.",
+      "domain": "catalog",
+      "name": "finance_preview_finance_taxonomy_batch",
+      "phase": "preview",
+      "scopes": [
+        "finance:catalog:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "classification_taxonomy_preview",
+      "description": "Preview rename, archive, reactivation, display order or reversal of the latest taxonomy event.",
+      "domain": "catalog",
+      "name": "finance_preview_finance_taxonomy_update",
+      "phase": "preview",
+      "scopes": [
+        "finance:catalog:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": null,
+      "description": "Review an instrument association or revocation.",
+      "domain": "reconciliation",
+      "name": "finance_preview_instrument_evidence",
+      "phase": "preview",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "occurrence_due_date.preview",
+      "description": "Preview changing one recurring expense due date, or preview undo by reverse_event. For card expenses the date must identify an existing eligible invoice of the same card.",
+      "domain": "recurrence",
+      "name": "finance_preview_occurrence_due_date",
+      "phase": "preview",
+      "scopes": [
+        "finance:management:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_reconciliation_preview",
+      "description": "Preview one explicit link and validate available amounts and evidence.",
+      "domain": "reconciliation",
+      "name": "finance_preview_reconciliation",
+      "phase": "preview",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "reconciliation_bulk_evidence_preview",
+      "description": "Preview a proven manual and imported event with verified account and original amount. Report the discrepancy without modifying the local record.",
+      "domain": "reconciliation",
+      "name": "finance_preview_reconciliation_evidence",
+      "phase": "preview",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "finance_projection_link_events",
+      "description": "Preview reversal of one confirmed link by ID and revision.",
+      "domain": "reconciliation",
+      "name": "finance_preview_reconciliation_reversal",
+      "phase": "preview",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read",
+        "finance:reconciliation:write"
+      ]
+    },
+    {
+      "canonical": "pay_expense",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "domain": "settlement",
+      "name": "finance_preview_record_expense_payment",
+      "phase": "preview",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "pay_invoice_idempotent",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "domain": "settlement",
+      "name": "finance_preview_record_invoice_payment",
+      "phase": "preview",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "receive_revenue_idempotent",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "domain": "settlement",
+      "name": "finance_preview_record_revenue_receipt",
+      "phase": "preview",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "reverse_expense_payment",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "domain": "settlement",
+      "name": "finance_preview_reverse_expense_payment",
+      "phase": "preview",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "reverse_invoice_payment_idempotent",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "domain": "settlement",
+      "name": "finance_preview_reverse_invoice_payment",
+      "phase": "preview",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "reverse_revenue_receipt_idempotent",
+      "description": "Review the local ledger entry and its current state. Amounts are integer cents.",
+      "domain": "settlement",
+      "name": "finance_preview_reverse_revenue_receipt",
+      "phase": "preview",
+      "scopes": [
+        "finance:read",
+        "finance:settlement:write"
+      ]
+    },
+    {
+      "canonical": "category_rename",
+      "description": "Rename a category with its current name as precondition. Preserves its ID and historical references.",
+      "domain": "catalog",
+      "name": "finance_rename_category",
+      "phase": null,
+      "scopes": [
+        "finance:catalog:write",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "open_finance_classification_rule",
+      "description": "Create a custom rule with revision 0 and no ID. Edit by ID and expected revision. Prospective rules apply to new imports. Use a retroactive preview and confirmation for historical observations.",
+      "domain": "classification",
+      "name": "finance_save_classification_rule",
+      "phase": null,
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    {
+      "canonical": "expense_list",
+      "description": "Search expenses by competence, category, account, card, tag or payment status.",
+      "domain": "expense",
+      "name": "finance_search_expenses",
+      "phase": null,
+      "scopes": [
+        "finance:management:read",
+        "finance:read"
+      ]
+    }
+  ],
+  "new_tools": [
+    "finance_audit_commercial_classification",
+    "finance_confirm_commercial_classification_rules",
+    "finance_preview_commercial_classification_rules"
+  ]
+}

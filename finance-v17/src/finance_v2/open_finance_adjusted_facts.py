@@ -328,9 +328,17 @@ def build(snapshot,overrides=None,*,diagnose=False):
                     _issue(issues,estimate,'EXTERNAL_CARD_PARTIAL_COVERAGE',amount=decimal_text(amount))
                     amount = ZERO
             elif covered < allocation:
+                statement = snapshot.bills.get(bill)
+                detail,charges,credits,unclear = bill_totals[bill]
                 _issue(issues,s,'BILL_PAYMENT_COVERAGE_GAP',link_id=link['link_id'],bill=list(bill),
                        allocated=decimal_text(allocation),suppressed=decimal_text(covered),
-                       amount=decimal_text(allocation-covered))
+                       amount=decimal_text(allocation-covered),payment_gross=decimal_text(s.amount),
+                       statement_due=statement.date if statement else None,
+                       statement_total=decimal_text(statement.total) if statement else None,
+                       observed_net=decimal_text(detail),observed_purchases=decimal_text(detail+credits-charges),
+                       observed_charges=decimal_text(charges),
+                       observed_credits=decimal_text(credits),available_coverage=decimal_text(capacity),
+                       financial_coverage='PARTIAL_OR_UNPROVEN',unresolved_detail=unclear)
         if s.ref[0]=='LOCAL_INVOICE_PAYMENT':
             covered = min(amount,local_payment_budget.get(s.bill,ZERO))
             if covered:

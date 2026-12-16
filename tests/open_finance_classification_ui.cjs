@@ -233,6 +233,15 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     await center.getByRole('button',{name:'Conciliar em massa'}).click();
     await dialog.getByRole('heading',{name:'Conciliação financeira em massa'}).waitFor();
     await dialog.getByRole('button',{name:'Simular vínculos selecionados'}).waitFor();
+    await dialog.getByText('Auditoria histórica e novas ocorrências',{exact:true}).click();
+    await dialog.getByLabel('Modalidade da auditoria').selectOption('MANUAL_IMPORT');
+    const manualAudit=page.waitForResponse(response=>{
+      const url=new URL(response.url());
+      return url.pathname.endsWith('/reconciliation/audit')&&url.searchParams.get('kind')==='MANUAL_IMPORT';
+    });
+    await dialog.getByRole('button',{name:'Consultar auditoria',exact:true}).click();
+    assert.equal((await manualAudit).status(),200);
+    await dialog.getByRole('button',{name:'Consultar lote',exact:true}).waitFor();
     await dialog.getByRole('button',{name:'Fechar',exact:true}).click();
     await center.getByRole('button',{name:'Cadastrar regras em massa'}).click();
     await dialog.locator('textarea[name=rules]').fill(JSON.stringify([{revision:0,rule:{

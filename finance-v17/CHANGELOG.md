@@ -1,3 +1,13 @@
+## 0.1.56-open-finance.1 — Evidência comercial e qualificação da conciliação
+
+- Regras prospectivas para homônimos comerciais, com precedência por evidência e preservação das decisões manuais.
+- Auditoria paginada por competência e snapshot no REST e no MCP, com categoria original e decisão efetiva.
+- Filtro de lançamentos manuais e importados na auditoria da central de conciliação.
+- Componentes de lacunas de cobertura e diagnóstico de recomposição de faturas.
+- Schema 23 preservado. A confirmação produtiva pelo conector permanece sujeita aos controles da plataforma.
+
+[Contratos, procedimento de homologação e rollback](../docs/FINANCE_V17_FASE_4_10.md)
+
 ## 0.1.55-open-finance.1 — Homologação financeira e patrimonial
 
 - Histórico de associações de contas e cartões com vigência, confirmação e revogação.

@@ -12,7 +12,9 @@ from .open_finance_classification import encode, normalize
 from .open_finance_instrument_evidence import candidate_binding
 from .open_finance_operational_reconciliation import _days, _salary_suggestions, operational_entries
 from .open_finance_query import civil, read_view
-from .open_finance_reconciliation import Allocations, OFFICIAL, accepted_links, invalid, snapshot_token, verified_statement_cycle
+from .open_finance_reconciliation import (
+    Allocations, OFFICIAL, accepted_links, invalid, manual_audit_reason, snapshot_token, verified_statement_cycle,
+)
 
 CONTRACT = 'FINANCE-RECONCILIATION-AUDIT/1'
 MAX_ALTERNATIVES = 12
@@ -165,6 +167,10 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
                         risks.append('AMOUNT_DIVERGENCE')
                     if day == start:
                         signals.append('EXACT_EVENT_DATE')
+                    else:
+                        risks.append('EVENT_DATE_DIVERGENCE')
+                    if _group(observed)=='pending_outgoing' and not binding:
+                        risks.append('PENDING_OUTGOING_BINDING_REQUIRED')
                     if booked.card:
                         if cycle_date(snapshot, booked) and cycle_date(snapshot, booked) == cycle_date(snapshot, observed):
                             signals.append('MATCHING_STATEMENT_DUE_DATE')
@@ -216,7 +222,8 @@ def manual_matches(snapshot, scope, days, token, included, links, spent):
                 proposed = {'kind': 'MANUAL_IMPORT','left': list(observed.ref),'right': list(booked.ref),
                             'amount': decimal_text(booked.amount),'currency': booked.currency,
                             'evidence': f'OPERATIONAL:CONSISTENCY_AUDIT:{token}'}
-                if Allocations().accept(snapshot, proposed) is None:
+                books = Allocations()
+                if not (manual_audit_reason(snapshot,proposed,books) or books.accept(snapshot,proposed)):
                     status, reason, proposal = 'PREVIEWABLE', 'EXACT_EVENT_REQUIRES_OWNER_REVIEW', proposed
                     impact = booked.amount if matches(scope, booked) and matches(scope, observed) else None
         strong = len(alternatives)==1 and not ambiguous and not {
@@ -574,8 +581,8 @@ def audit_snapshot(snapshot, scope, *, days, state=None, kind=None, origin=None,
             records.extend(imported_overlap(snapshot,scope,included,spent))
         if kind != 'MANUAL_IMPORT':
             records.extend(operational_matches(snapshot, scope, days, token, books, links, kind))
-            recorded = {(tuple(row['source']['reference']), row['reason']) for row in records}
-            for source, reason, _ in issues:
+            recorded = {(tuple(row['source']['reference']), row['reason'], None) for row in records}
+            for source, reason, evidence in issues:
                 if not scope.matches(source,unknown=True) or (source.date and source.date>snapshot.today):
                     continue
                 if source.nature == 'REVERSAL' or 'REVERSAL' in reason:
@@ -590,9 +597,12 @@ def audit_snapshot(snapshot, scope, *, days, state=None, kind=None, origin=None,
                     family = 'BILL_PAYMENT'
                 else:
                     family = 'SOURCE_QUALITY'
-                if (not kind or kind == family) and (source.ref,reason) not in recorded:
-                    recorded.add((source.ref,reason))
-                    records.append(result_row(family,'REVIEW',reason,source,impact=None))
+                gap = reason=='BILL_PAYMENT_COVERAGE_GAP'
+                key = (source.ref,reason,evidence.get('link_id') if gap else None)
+                if (not kind or kind == family) and key not in recorded:
+                    recorded.add(key)
+                    context = {'payment_coverage':evidence,'link_id':evidence['link_id']} if gap else {}
+                    records.append(result_row(family,'REVIEW',reason,source,impact=None,**context))
             for link in links:
                 family = link['kind']
                 if family == 'CROSS_CURRENCY_TRANSFER':

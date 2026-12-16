@@ -33,6 +33,9 @@ AUTOMATIC = 'Aplic Aut Mais'
 PURPOSE_RESOLUTIONS = ('PROVISIONAL','PROBABLE','CONFIRMED')
 RESULT_FIELDS = {'category', 'nature', 'subcategory', 'investment', 'provent', 'asset', 'review', 'note', 'principal_only', 'participation', 'exclusion_reason', 'category_id', 'subcategory_id', 'extract_asset','purpose_resolution'}
 CONDITION_FIELDS = {'connection_id', 'account_id', 'product', 'direction', 'category', 'operation', 'currency', 'match', 'description', 'connector_id', 'min_amount', 'max_amount', 'counterparty', 'optional_prefix','aliases'}
+COMMERCIAL_CONDITIONS = {'provider_category_id':r'[A-Za-z0-9_-]{1,80}', 'merchant_fingerprint':r'[a-f0-9]{64}',
+                         'merchant_cnae':r'[0-9]{7}', 'mcc':r'[0-9]{4}'}
+CONDITION_FIELDS.update(COMMERCIAL_CONDITIONS)
 MATCH_MODES = {'exact', 'original', 'contains', 'prefix', 'literal_prefix', 'terms', 'suffix'}
 
 
@@ -246,6 +249,11 @@ def rule_definition(raw):
                   for key,value in conditions.items() if key!='aliases'}
     if any(conditions[key] not in ('entrada','saida','aplicacao','resgate') for key in conditions.keys() & {'optional_prefix'}):
         invalid()
+    commercial_keys = conditions.keys() & COMMERCIAL_CONDITIONS.keys()
+    if commercial_keys and (not commercial_keys-{'mcc'} or raw.get('prospective',True) is not True
+        or conditions.keys() & {'min_amount','max_amount'}
+        or any(not re.fullmatch(COMMERCIAL_CONDITIONS[key],conditions[key]) for key in commercial_keys)):
+        invalid('COMMERCIAL_EVIDENCE_CONDITION_INVALID')
     if 'connector_id' in conditions and not re.fullmatch(r'[1-9][0-9]{0,9}', conditions['connector_id']):
         invalid()
     minimum, maximum = (money(conditions[key]) if key in conditions else None for key in ('min_amount','max_amount'))
@@ -297,6 +305,7 @@ class Facts:
     connector_name: str | None = None
     binding: str | None = None
     observation: str | None = None
+    commercial: dict | None = None
 
     @classmethod
     def from_row(cls, row, institution, product, category, connector=None):
@@ -315,15 +324,24 @@ class Facts:
         party_name = party.get('name')
         counterparty = (normalize_text(party_name)
                         if isinstance(party_name,str) and party_name.strip() and direction!='unknown' else None)
+        from .open_finance_commercial_evidence import commercial_evidence
+        signals = commercial_evidence(data, connector[2] if connector else None)
         return cls(key, institution, product, direction, description, normalize_text(description), category,
                    data.get('operationType'), data.get('currencyCode'), sequence, money(data.get('amount')),
-                   counterparty, civil(data.get('date')), data.get('status'), *(connector or (None,None,None)), observation)
+                   counterparty, civil(data.get('date')), data.get('status'), *(connector or (None,None,None)), observation, signals)
 
 
-def matches(conditions, facts, normalized=None):
+def rule_precedence(rule):
+    return bool(rule['conditions'].keys() & COMMERCIAL_CONDITIONS.keys()),rule['priority']
+
+
+def matches(conditions, facts, normalized=None, *, ignore_commercial=False):
     context = dict(connection_id=facts.key[0], account_id=facts.key[1], product=facts.product,
                    direction=facts.direction, category=facts.category, operation=facts.operation,currency=facts.currency, connector_id=facts.connector_id)
     if any(context[key] != value for key,value in conditions.items() if key in context):
+        return False
+    commercial = facts.commercial or {}
+    if not ignore_commercial and any(commercial.get(key)!=conditions[key] for key in conditions.keys() & COMMERCIAL_CONDITIONS.keys()):
         return False
     if conditions.get('counterparty') and normalize(conditions['counterparty']) != facts.counterparty:
         return False
@@ -527,7 +545,7 @@ class Classifier:
                 and matches(rule['conditions'],facts,term)
                 and not preserves_fixed_income(rule,protected)):
                 candidates.append((rule['priority'],rule_id,revision,rule))
-        return sorted(candidates,key=lambda candidate:(-candidate[0],candidate[1]))
+        return sorted(candidates,key=lambda candidate:(not rule_precedence(candidate[3])[0],-candidate[0],candidate[1]))
 
     def classify(self, facts, provider_category):
         event, override = self.overrides.get(facts.key,(None,None))
@@ -535,36 +553,53 @@ class Classifier:
             return {**override,'event':event}
         revised = self.cutoff is not None and facts.sequence > self.cutoff
         candidates = []
+        commercial_scope = False
         for id, history in self.rules.get(facts.key[0],{}).items():
             version = next((v for v in history if facts.sequence > v[0]),None)
             if version:
                 _, revision, rule, normalized = version
                 if (rule['enabled'] and rule.get('prospective',True) and
-                    (not rule.get('binding') or rule['binding']==facts.binding) and
-                    matches(rule['conditions'],facts,normalized)):
-                    candidates.append((rule['priority'],id,revision,rule))
+                    (not rule.get('binding') or rule['binding']==facts.binding)):
+                    conditions = rule['conditions']
+                    if matches(conditions,facts,normalized):
+                        candidates.append((rule['priority'],id,revision,rule))
+                    elif rule_precedence(rule)[0] and matches(conditions,facts,normalized,ignore_commercial=True):
+                        commercial_scope = True
         inferred = None
         if candidates and revised and facts.connector_id and bank_name(facts.connector_name)=='Itaú':
             income = native(facts,self.normalize_text)
             if income and income['rule_id'] not in self.disabled_natives:
                 candidates = [row for row in candidates if not preserves_fixed_income(row[3],income)]
         if candidates:
-            ranked = sorted(candidates,key=lambda candidate:(-candidate[0],candidate[1]))
-            priority,id,revision,winner = ranked[0]
-            tied = [candidate for candidate in ranked if candidate[0]==priority]
+            ranked = sorted(candidates,key=lambda candidate:(not rule_precedence(candidate[3])[0],-candidate[0],candidate[1]))
+            _,id,revision,winner = ranked[0]
+            tied = [candidate for candidate in ranked if rule_precedence(candidate[3])==rule_precedence(winner)]
             if len({encode(candidate[3]['result']) for candidate in tied}) > 1:
                 inferred = {'category':None,'nature':'UNKNOWN','origin':'CUSTOM','review':'CONFLICT',
                             'conflicts':[candidate[1] for candidate in tied]}
+                if rule_precedence(winner)[0]:
+                    parents = {(candidate[3]['result'].get('category'),candidate[3]['result'].get('category_id'))
+                               for candidate in tied}
+                    if len(parents)==1:
+                        inferred['category'], inferred['category_id'] = next(iter(parents))
+                    inferred.update(purpose_resolution='PROVISIONAL', commercial_review='COMMERCIAL_RULE_CONFLICT')
             else:
                 inferred = custom_decision(id,revision,winner,facts,revised=revised)
+                if commercial_scope and not rule_precedence(winner)[0]:
+                    inferred.pop('subcategory',None)
+                    inferred.pop('subcategory_id',None)
+                    inferred.update(purpose_resolution='PROVISIONAL', commercial_review='NO_MATCHING_COMMERCIAL_RULE')
         else:
             operational = self.operational_cutoff is not None and facts.sequence>self.operational_cutoff
             item = native(facts,self.normalize_text,revised=revised,operational=operational)
             if item and item['rule_id'] not in self.disabled_natives:
                 inferred = item
-        return {**(inferred or {'category':None,'nature':'UNKNOWN',
-                               'origin':'PROVIDER' if provider_category!='missing' else 'UNCLASSIFIED',
-                               'review':'UNCLASSIFIED'}), 'event':event}
+        decision = inferred or {'category':None,'nature':'UNKNOWN',
+                                'origin':'PROVIDER' if provider_category!='missing' else 'UNCLASSIFIED',
+                                'review':'UNCLASSIFIED'}
+        if commercial_scope and not inferred:
+            decision.update(purpose_resolution='PROVISIONAL', commercial_review='NO_MATCHING_COMMERCIAL_RULE')
+        return {**decision,'event':event}
 
 
 def custom_decision(id, revision, rule, facts=None, *, revised=True):

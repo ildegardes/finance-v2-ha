@@ -15,7 +15,10 @@ from .open_finance_adjusted_facts import build
 from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, decimal_text, load_snapshot
 from .open_finance_classification import encode, money, normalize, string
 from .open_finance_query import read_view
-from .open_finance_reconciliation import _reverse, accepted_links, append_link, definition, fields, invalid, snapshot_token, verified_statement_cycle
+from .open_finance_reconciliation import (
+    _reverse, accepted_links, append_link, definition, fields, invalid, manual_audit_reason, snapshot_token,
+    verified_statement_cycle,
+)
 
 LIMIT = 2000
 VERSION = 'FINANCE-BULK-RECONCILIATION/1'
@@ -88,7 +91,7 @@ def _prospective(snapshot, proposals, ids, token):
         elif item['kind'] in ('OWN_TRANSFER','SALARY_PORTABILITY') and not item.get('owner_attested'):
             reason = 'ACCOUNT_OWNER_UNPROVEN'
         else:
-            reason = books.accept(snapshot,item)
+            reason = manual_audit_reason(snapshot,item,books) or books.accept(snapshot,item)
         if reason is None and item['kind']=='CROSS_CURRENCY_TRANSFER':
             target = snapshot.broker_transfers[refs[1]]
             amount = money(item['amount'])
@@ -156,6 +159,8 @@ def _payment_findings(before, after, protected):
     for fact in after[0]:
         if fact.rule=='BILL_PAYMENT_DUPLICATE' and fact.link in protected:
             after_amount[fact.link] += fact.amount
+    gaps = {evidence.get('link_id'):evidence for _,reason,evidence in after[1]
+            if reason=='BILL_PAYMENT_COVERAGE_GAP'}
     findings = []
     for fact in before[0]:
         if fact.rule!='BILL_PAYMENT_DUPLICATE' or fact.link not in protected:
@@ -166,7 +171,8 @@ def _payment_findings(before, after, protected):
             findings.append({'reason':'REVERSAL_REOPENS_BILL_PAYMENT','link_id':fact.link,
                              'bill':list(bill),'payment':list(fact.source.ref),'currency':fact.source.currency,
                              'suppressed_before':decimal_text(fact.amount),'suppressed_after':decimal_text(covered),
-                             'payment_returning_to_pending':decimal_text(fact.amount-covered)})
+                             'payment_returning_to_pending':decimal_text(fact.amount-covered),
+                             'payment_coverage_after':gaps.get(fact.link)})
     return findings
 
 

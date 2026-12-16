@@ -384,6 +384,26 @@ def snapshot_token(snapshot, refs=None):
     return digest.hexdigest()
 
 
+def manual_audit_reason(snapshot, item, books):
+    if item['kind']!='MANUAL_IMPORT' or not item['evidence'].startswith('OPERATIONAL:CONSISTENCY_AUDIT:'):
+        return None
+    from .open_finance_adjusted_facts import _group
+    from .open_finance_instrument_evidence import candidate_binding
+    from .open_finance_reconciliation_audit import terms
+    left, right = tuple(item['left']), tuple(item['right'])
+    source, target = snapshot.sources.get(left), snapshot.sources.get(right)
+    if source is None or target is None or _group(source)!='pending_outgoing':
+        return None
+    if (source.nature not in ('EXPENSE','UNKNOWN','CHARGE','TAX') or source.date!=target.date
+        or source.amount!=target.amount or source.amount!=money(item['amount'])
+        or target.nature!='EXPENSE' or source.date>snapshot.today
+        or source.classification.get('included') is False or books.used[left] or books.used[right]
+        or not (terms(source.description) & terms(target.description))
+        or not candidate_binding(snapshot,target,source)):
+        return 'PENDING_OUTGOING_EVIDENCE_UNPROVEN'
+    return None
+
+
 def _preview(snapshot, item):
     books,_,_ = accepted_links(snapshot)
     item = dict(item)
@@ -393,7 +413,7 @@ def _preview(snapshot, item):
             item['basis_total'] = decimal_text(bill.total)
     refs = {tuple(item[side]) for side in ('left','right') if side in item}
     item['binding_hash'] = {ref[1]:snapshot.bindings.get(ref[1]) for ref in refs if ref[0].startswith('OF_')}
-    reason = books.accept(snapshot,item)
+    reason = manual_audit_reason(snapshot,item,books) or books.accept(snapshot,item)
     evidence = item['evidence'].split(':',2)
     operational = len(evidence)==3 and evidence[0]=='OPERATIONAL'
     token = snapshot_token(snapshot,None if operational else refs)

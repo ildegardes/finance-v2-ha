@@ -63,6 +63,7 @@ OPERATIONS = (
     ('GET','sync-run','run'), ('GET','transactions','transactions'),
     ('GET','classification/catalog','classification_catalog'),
     ('GET','classification/audit','classification_audit'),
+    ('GET','classification/commercial-audit','commercial_audit'),
     ('POST','classification/rule','classification_rule'),
     ('POST','classification/manual','classification_manual'),
     ('POST','classification/preview','classification_preview'),
@@ -78,6 +79,8 @@ OPERATIONS = (
     ('POST','classification/bulk/purpose-review','classification_bulk_purpose_review'),
     ('POST','classification/bulk/undo-preview','classification_bulk_undo_preview'),
     ('POST','classification/bulk/undo-confirm','classification_bulk_undo_confirm'),
+    ('POST','classification/bulk-rules/commercial-preview','classification_bulk_rules_commercial_preview'),
+    ('POST','classification/bulk-rules/commercial-confirm','classification_bulk_rules_commercial_confirm'),
     ('POST','classification/bulk-rules/preview','classification_bulk_rules_preview'),
     ('POST','classification/bulk-rules/confirm','classification_bulk_rules_confirm'),
     ('POST','classification/bulk-rules/result','classification_bulk_rules_result'),
@@ -316,6 +319,13 @@ def _dispatch_raw(app,operation,identity,body,query,request_id):
         with closing(app.db()) as c:
             c.execute('BEGIN')
             return report(c,app.settings,_datetime(service._time()[1])),200
+    if op=='commercial_audit':
+        if body or any(len(values)!=1 for values in query.values()):
+            raise SyncError('INVALID_REQUEST',422)
+        from .open_finance_bulk import commercial_audit
+        from .mcp_management_open_finance import _clean
+        with closing(app.db()) as c:
+            return _clean(commercial_audit(c,app.settings,{k:v[0] for k,v in query.items()})),200
     if op=='sankey':
         if body:
             raise SyncError('INVALID_REQUEST',422)
@@ -556,6 +566,11 @@ def openapi_paths():
             schema=obj({'requested_enabled':boolean,'effective_enabled':boolean,'available':boolean,
                         'interval_hours':interval,'revision':integer,'interval_options':{'type':'array','items':interval},
                         'connections':{'type':'array','items':{'type':'object'}}})
+        elif op=='commercial_audit':
+            from .mcp_management_open_finance import COMMERCIAL_AUDIT
+            parameters = [{'name':name,'in':'query','schema':schema,
+                           'required':name in COMMERCIAL_AUDIT['required']}
+                          for name,schema in COMMERCIAL_AUDIT['properties'].items()]
         elif method=='POST' and not op.startswith('classification_'):
             properties={k:{'type':'string','format':'date'} for k in ('date_from','date_to')}
             if op=='sync':properties['connection_id']={'type':'string','pattern':'^[a-z][a-z0-9-]{1,63}$'}

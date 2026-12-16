@@ -344,7 +344,7 @@ def analytics(c, settings, query, today=None):
                 'date': day, 'description': description, 'description_original':data.get('descriptionRaw') or description, 'merchant': merchant, 'amount': format(amount, 'f') if amount is not None else None,
                 'currency': currency, 'category': category, 'direction': classification, 'status': data.get('status'), 'product': product,
                 'classification':decision,'classification_contract':contract,'classification_bucket':bucket,'original_category':original_category,
-                'effective_category':effective,
+                'effective_category':effective, 'commercial_evidence':facts.commercial,
                 'economic_classification': 'NOT_ESTABLISHED', 'economic_recognition':recognition, 'flow_component':component, 'card_economic':activity, 'reconciliation': 'UNRECONCILED', 'bill_relation': relation})
         dashboard_items=items if q.get('presentation') else None
         if dashboard_items is not None:

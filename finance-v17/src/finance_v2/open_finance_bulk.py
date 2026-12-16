@@ -11,8 +11,8 @@ from uuid import uuid4
 from .open_finance import SyncError
 from .open_finance_adjusted_sources import PROJECTION_SECONDS
 from .open_finance_classification import (
-    Classifier, Facts, NATURES, bank_name, classification_contract, custom_decision,
-    encode, invalid, money, native, normalize, string,
+    COMMERCIAL_CONDITIONS, Classifier, Facts, NATURES, bank_name, classification_contract, custom_decision,
+    encode, invalid, money, native, normalize, rule_precedence, string,
 )
 from .open_finance_classification_admin import (
     MAX_MATCHES, RESULT_INPUT, _append, _category_key, _identity, _impact, _manual_result, _required,
@@ -145,13 +145,70 @@ def _in_scope(movement, scope):
             and facts.status==scope.get('status',facts.status))
 
 
+def _differentiated_merchants(movements):
+    groups = defaultdict(lambda:defaultdict(set))
+    for movement in movements:
+        signals = movement.facts.commercial
+        for name in COMMERCIAL_CONDITIONS:
+            if signals.get(name) is not None:
+                groups[movement.context][name].add(signals[name])
+    return {context for context,fields in groups.items() if any(len(values)>1 for values in fields.values())}
+
+
+def commercial_audit(db, settings, query):
+    _required(query,('start','end'),(*SCOPE,'search','provider_category_id','homonyms_only','snapshot','page','page_size'))
+    scope = _scope({key:query[key] for key in SCOPE if key in query})
+    search = normalize(string(query['search'],160)) if 'search' in query else ''
+    category = query.get('provider_category_id')
+    expected = query.get('snapshot')
+    homonyms_only = query.get('homonyms_only','0')
+    if ((category is not None and not re.fullmatch(COMMERCIAL_CONDITIONS['provider_category_id'],category))
+        or (expected is not None and not re.fullmatch('[a-f0-9]{64}',expected))
+        or homonyms_only not in ('0','1') or not re.fullmatch(r'[1-9][0-9]{0,7}',query.get('page','1'))
+        or query.get('page_size','50') not in ('25','50','100')):
+        invalid()
+    page, size = int(query.get('page','1')), int(query.get('page_size','50'))
+    with read_view(db,seconds=PROJECTION_SECONDS):
+        _, movements = _movements(db,settings,scope)
+    movements = [movement for movement in movements if _in_scope(movement,scope)]
+    homonyms = _differentiated_merchants(movements)
+    counts = Counter()
+    snapshot = sha256(encode(['FINANCE-COMMERCIAL-AUDIT/1',scope,search,category,homonyms_only]).encode())
+    items = []
+    for movement in movements:
+        facts, decision = movement.facts, movement.decision
+        signals = facts.commercial
+        snapshot.update(encode([facts.key,movement.fingerprint,decision]).encode())
+        differentiated = movement.context in homonyms
+        if ((category and signals['provider_category_id']!=category)
+            or (search and search not in facts.normalized and search not in normalize(signals['merchant_label'] or ''))
+            or (homonyms_only=='1' and not differentiated)):
+            continue
+        counts['homonym_observations']+=differentiated
+        counts[signals['state']]+=1
+        counts['rule_conflicts']+=decision['review']=='CONFLICT'
+        counts['needs_commercial_review']+=bool(decision.get('commercial_review'))
+        items.append(movement)
+    revision = snapshot.hexdigest()
+    if expected is not None and expected!=revision:
+        raise SyncError('PROJECTION_STALE',409)
+    rows = []
+    for movement in items[(page-1)*size:page*size]:
+        facts = movement.facts
+        rows.append({'classification':classification_contract(movement.decision,facts),
+                     'description':facts.description,'commercial_evidence':facts.commercial,
+                     'differentiated_homonym':movement.context in homonyms,'content_is_untrusted':True})
+    return {'contract':'FINANCE-COMMERCIAL-AUDIT/1','snapshot':revision,'page':page,'page_size':size,
+            'total':len(items),'has_more':page*size<len(items),'counts':dict(counts),'items':rows}
+
+
 def _suggest(classifier, movement, history, candidates):
     facts = movement.facts
     if movement.decision['review']=='CONFLICT':
         return 'LOW','PROSPECTIVE_RULE_CONFLICT',None
     if candidates:
         priority, rule_id, revision, rule = candidates[0]
-        top = [entry[3]['result'] for entry in candidates if entry[0]==priority]
+        top = [entry[3]['result'] for entry in candidates if rule_precedence(entry[3])==rule_precedence(rule)]
         if len({encode(result) for result in top})!=1:
             return 'LOW','HISTORICAL_RULE_CONFLICT',None
         proposed = custom_decision(rule_id,revision,rule,facts)
@@ -199,6 +256,7 @@ def _provider_history(movement, candidates):
 
 def _scan(db,settings,scope):
     classifier,movements = _movements(db,settings,scope)
+    homonyms = _differentiated_merchants(movements)
     histories = defaultdict(Counter)
     provider_histories = defaultdict(list)
     for movement in movements:
@@ -231,13 +289,20 @@ def _scan(db,settings,scope):
         counts[facts.status]+=1
         candidates = classifier.history_candidates(facts)
         history = histories.get(movement.context,{})
-        confidence,reason,decision = _suggest(classifier,movement,history,candidates)
+        needs_discriminator = (movement.context in homonyms or
+                               facts.commercial['state']=='CONFLICTING_MCC_OBSERVATIONS')
+        if needs_discriminator:
+            candidates = [entry for entry in candidates if rule_precedence(entry[3])[0]]
         similar = sum(history.values())
-        provider_key = _provider_context(movement)
-        if reason in ('NO_EVIDENCE','GENERIC_DESCRIPTION') and provider_key in provider_histories:
-            observed = _provider_history(movement,provider_histories[provider_key])
-            if observed[1]!='NO_EVIDENCE':
-                confidence,reason,decision,similar = observed
+        if needs_discriminator and not candidates and movement.decision['review']!='CONFLICT':
+            confidence,reason,decision = 'LOW','COMMERCIAL_DISCRIMINATOR_REQUIRED',None
+        else:
+            confidence,reason,decision = _suggest(classifier,movement,history,candidates)
+            provider_key = _provider_context(movement)
+            if reason in ('NO_EVIDENCE','GENERIC_DESCRIPTION') and provider_key in provider_histories:
+                observed = _provider_history(movement,provider_histories[provider_key])
+                if observed[1]!='NO_EVIDENCE':
+                    confidence,reason,decision,similar = observed
         counts['covered']+=bool(candidates)
         for _,rule_id,_,_ in candidates:
             rule = rules[rule_id]

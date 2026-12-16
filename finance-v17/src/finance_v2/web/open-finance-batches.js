@@ -103,7 +103,7 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
   }
 
   const lookup='<form data-find-batch><label>ID do lote ou chave de confirmação<input name="id" required pattern="(finv17-)?[0-9a-f]{32}"></label>'+
-    '<button type="submit">Consultar auditoria</button></form>';
+    '<button type="submit">Consultar lote</button></form>';
   const close='<button type="button" class="quiet" data-close-editor>Fechar</button>';
 
   function openInstruments(){
@@ -333,7 +333,12 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
       '<div class="actions"><button type="submit">Consultar candidatos</button>'+close+'</div></form>'+
       '<div data-candidate-items></div><details><summary>Auditoria histórica e novas ocorrências</summary>'+
       '<p>Use os filtros do período para buscar pares manuais/importados, divergências e outros sinais de conciliação.</p>'+
-      '<button type="button" data-consistency-audit>Consultar auditoria</button><div data-consistency-items></div></details>'+
+      '<label>Modalidade da auditoria<select data-consistency-kind><option value="">Todas</option>'+
+      Object.entries(kinds).filter(([kind])=>kind!=='BILL_BASIS'&&kind!=='CROSS_CURRENCY_TRANSFER'&&kind!=='EXTERNAL_BALANCE_TRANSFER')
+        .concat([['INVESTMENT','Investimentos e remessas']])
+        .map(([kind,label])=>'<option value="'+kind+'">'+esc(label)+'</option>').join('')+
+      '</select></label><button type="button" data-consistency-audit>Consultar auditoria</button>'+
+      '<div data-consistency-items aria-live="polite"></div></details>'+
       '<details><summary>Informar contrapartidas e evidências</summary>'+
       '<form data-manual-links><label>Propostas de vínculo no formato JSON<textarea name="proposals" rows="6" required></textarea></label>'+
       '<button type="submit">Simular propostas informadas</button></form></details>'+lookup+'<div data-batch-review></div>');
@@ -375,6 +380,7 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
     const period={...(scope.start?{start:scope.start}:{}),...(scope.end?{end:scope.end}:{})};
     const auditNode=box.querySelector('[data-consistency-items]');
     const auditButton=box.querySelector('[data-consistency-audit]');
+    const auditKind=box.querySelector('[data-consistency-kind]');
     let auditSnapshot, auditPage=1, auditGeneration=0;
     const auditSelected=new Map();
     async function auditPageLoad(){
@@ -382,6 +388,7 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
       const describe=item=>privacyMode()==='visible'?(item.source.description||item.source.origin):item.source.origin;
       const params=new URLSearchParams({start:period.start||'0001-01-01',end:period.end||'9999-12-31',
         page:String(auditPage),page_size:'25',...(scope.currency?{currency:scope.currency}:{})});
+      if(auditKind.value)params.set('kind',auditKind.value);
       if(auditSnapshot)params.set('snapshot',auditSnapshot);
       try{
         const data=await api('/open-finance/reconciliation/audit?'+params);
@@ -392,7 +399,7 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
             (item.proposal?'<label><input type="checkbox" data-consistency-item="'+index+'" '+
              (auditSelected.has(item.id)?'checked':'')+'> '+esc(describe(item))+'</label>':
              html('span',describe(item)))+
-            html('small',[item.status,item.reason,item.source.date,item.source.currency].filter(Boolean).join(' · '))+'</li>').join('')+'</ul>'+
+            html('small',[kinds[item.proposal?.kind||item.kind],item.status,item.reason,item.source.date,item.source.currency].filter(Boolean).join(' · '))+'</li>').join('')+'</ul>'+
           '<div class="actions"><button type="button" data-consistency-prev '+(auditPage<=1?'disabled':'')+'>Anterior</button>'+
           '<button type="button" data-consistency-next '+(data.pagination.has_more?'':'disabled')+'>Próxima</button>'+
           '<button type="button" data-consistency-preview>Simular vínculos da auditoria</button></div>';
@@ -416,7 +423,12 @@ export function mountFinanceBatches({section,dialog,dialogSubmit,api,esc,catalog
           'O snapshot mudou. Selecione Consultar auditoria para reiniciar.':'A auditoria está indisponível.';
       }
     }
-    auditButton.onclick=()=>{auditSnapshot=null;auditPage=1;auditSelected.clear();revision++;node.replaceChildren();return auditPageLoad();};
+    function resetAudit(){
+      auditSnapshot=null;auditPage=1;auditSelected.clear();auditGeneration++;revision++;
+      auditNode.replaceChildren();node.replaceChildren();
+    }
+    auditKind.onchange=resetAudit;
+    auditButton.onclick=()=>{resetAudit();return auditPageLoad();};
     const manual=box.querySelector('[data-manual-links]');
     manual.oninput=()=>{revision++;node.replaceChildren();};
     dialogSubmit(box,manual,async()=>{

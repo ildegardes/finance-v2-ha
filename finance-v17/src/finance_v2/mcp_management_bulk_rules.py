@@ -5,6 +5,7 @@ from . import finance_batch_audit as audit
 from . import open_finance_bulk_rules as domain
 from .authorization import CLASSIFICATION_WRITE, OPEN_FINANCE_READ
 from .mcp_management_classification import HEX_ID, REVISION, RULE
+from .open_finance_classification import COMMERCIAL_CONDITIONS
 from .mcp_management_contract import DIGEST, KEY, TOKEN, ManagementError, Tool, _valid, array, choices, obj
 from .mcp_management_contract import check_confirmation, issue_confirmation
 from .mcp_management_open_finance import safe_output
@@ -22,13 +23,24 @@ def _schema(request):
     return obj(fields,tuple(fields))
 
 
-SCHEMAS = {'preview':PREVIEW,'confirm':_schema(PREVIEW),'result':RESULT,
+COMMERCIAL_RULE = {**RULE, 'properties':{**RULE['properties'], 'conditions':{
+    **RULE['properties']['conditions'], 'properties':{**RULE['properties']['conditions']['properties'],
+        **{name:{'type':'string','pattern':pattern} for name,pattern in COMMERCIAL_CONDITIONS.items()}}}}}
+COMMERCIAL_ENTRY = obj({**ENTRY['properties'],'rule':COMMERCIAL_RULE},('revision','rule'))
+COMMERCIAL_PREVIEW = obj({'rules':array(COMMERCIAL_ENTRY,domain.MAX_BATCH,1)},('rules',))
+SCHEMAS = {'commercial_preview':COMMERCIAL_PREVIEW,'commercial_confirm':_schema(COMMERCIAL_PREVIEW),
+           'preview':PREVIEW,'confirm':_schema(PREVIEW),'result':RESULT,
            'undo_preview':UNDO,'undo_confirm':_schema(UNDO)}
 
 
 def run(app,identity,body,action):
     undo = action.startswith('undo_')
-    op = 'bulk_classification_rules_undo' if undo else 'bulk_classification_rules'
+    op = ('bulk_classification_rules_undo' if undo else 'bulk_classification_rules_commercial'
+          if action.startswith('commercial_') else 'bulk_classification_rules')
+    if action.startswith('commercial_'):
+        request = body if action=='commercial_preview' else body['request']
+        if any(not (item['rule']['conditions'].keys() & COMMERCIAL_CONDITIONS.keys()) for item in request['rules']):
+            raise SyncError('COMMERCIAL_EVIDENCE_CONDITION_REQUIRED',422)
     if action=='result':
         with closing(app.db()) as db:
             db.execute('BEGIN')
@@ -65,6 +77,10 @@ TOOLS = tuple(
     Tool(name,'classification',scope,help,SCHEMAS[action],_execute(action),write=action.endswith('confirm'),
          destructive=action.endswith('confirm'),phase=phase,canonical='classification_bulk_rules_'+action)
     for name,action,scope,phase,help in (
+        ('preview_commercial_classification_rules','commercial_preview',CLASSIFICATION_WRITE,'preview',
+         'Review prospective rules conditioned on observed commercial evidence.'),
+        ('confirm_commercial_classification_rules','commercial_confirm',CLASSIFICATION_WRITE,'confirm',
+         'Apply the exact authorized commercial rule revisions with a signed preview.'),
         ('preview_bulk_classification_rules','preview',CLASSIFICATION_WRITE,'preview',
          'Preview up to 50 prospective rules and observed overlaps. Historical records are left unchanged.'),
         ('confirm_bulk_classification_rules','confirm',CLASSIFICATION_WRITE,'confirm',
