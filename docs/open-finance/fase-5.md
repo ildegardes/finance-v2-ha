@@ -1,6 +1,6 @@
 # Fase 5 · Visões gerais e classes patrimoniais
 
-A base é a tag v0.1.56-open-finance.1. A branch preserva a versão instalada até a aprovação da publicação. O catálogo em [fase-5-catalogo.json](fase-5-catalogo.json) registra os schemas de entrada, anotações, escopos e hashes. Há 118 definições antes do filtro por credencial. As 113 anteriores conservam seu hash.
+A base é a tag v0.1.56-open-finance.1. Versão preparada para atualização manual: 0.1.57-open-finance.1. O catálogo em [fase-5-catalogo.json](fase-5-catalogo.json) registra os schemas de entrada, anotações, escopos e hashes. Há 118 definições antes do filtro por credencial. As 113 anteriores conservam seu hash.
 
 ## Leituras
 

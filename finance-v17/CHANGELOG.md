@@ -1,3 +1,11 @@
+## 0.1.57-open-finance.1 — Visões gerais e classes patrimoniais
+
+- Temas Editorial e Analítica, opção de seguir o sistema e acesso direto a Análises de fluxo.
+- Receita efetiva e consumo da projeção ajustada, histórico de seis meses e lista completa de faturas da competência.
+- Open Finance com composição econômica, filtros móveis e proventos por classe atual.
+- Cinco novas operações MCP, auditoria de classes e confirmação assinada de lotes reversíveis.
+- Esquema 24. Faça backup completo antes de atualizar. Para voltar à versão anterior, restaure também o banco anterior. A atualização não importa propostas privadas nem confirma classificações.
+
 ## 0.1.56-open-finance.1 — Evidência comercial e qualificação da conciliação
 
 - Regras prospectivas para homônimos comerciais, com precedência por evidência e preservação das decisões manuais.
