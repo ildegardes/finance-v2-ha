@@ -59,13 +59,19 @@ def movements(items,values,coverage_state):
     return groups
 
 
-def investment_income(items,foreign,values,overlap,q):
+def investment_income(items,foreign,values,overlap,q,positions=()):
+    by_symbol=defaultdict(dict)
+    for position in positions:
+        if position['provider']=='PLUGGY' and position.get('ticker'):
+            key=(position['connection_id'],position['ticker'].upper())
+            by_symbol[key][position['asset_key']]=asset_class(position)
     events=[]
     for row in items:
         classification=row['classification']
         if row['product']=='BANK' and row['direction']=='incoming' and row['classification_bucket']=='operating' \
                 and classification['nature']=='INVESTMENT_INCOME':
-            events.append({'provider':'PLUGGY','institution':row['institution'],'connection_id':row['connection_id'],
+            matches=by_symbol.get((row['connection_id'],(classification.get('asset') or '').upper()),{})
+            events.append({'asset_class':next(iter(matches.values())) if len(matches)==1 else 'UNKNOWN','provider':'PLUGGY','institution':row['institution'],'connection_id':row['connection_id'],
                 'account_id':row['account_id'],'asset':classification.get('asset'),'date':row['date'],
                 'description':row['description'],
                 'currency':code(row['currency']),'amount':abs(Decimal(row['amount'])) if row['amount'] is not None else None,
@@ -84,9 +90,10 @@ def investment_income(items,foreign,values,overlap,q):
         identity=(row['date'],row['currency'],amount,(row['ticker'] or '').upper())
         if not tax and row['ticker'] and amount is not None:
             seen.add(identity)
-        events.append({'provider':'SNAPTRADE','institution':row['institution'],'connection_id':row['connection_id'],
+        events.append({'asset_class':row['asset_class'],'provider':'SNAPTRADE','institution':row['institution'],'connection_id':row['connection_id'],
                        'account_id':row['account_id'],'asset':row['ticker'],'date':row['date'],'currency':row['currency'],
                        'amount':abs(amount) if amount is not None else None,'kind':kind,'tax':tax,'description':row['description']})
+    classes=defaultdict(Decimal)
     summary=defaultdict(Decimal)
     months=defaultdict(Decimal)
     for row in events:
@@ -99,6 +106,7 @@ def investment_income(items,foreign,values,overlap,q):
             summary[(currency,row['kind'])]+=presented
             if not row['tax']:
                 months[(row['date'][:7],currency)]+=presented
+                classes[(currency,row['asset_class'])]+=presented
         row.update(amount=_format(row['amount']),presented=_format(presented),presentation_currency=currency)
     usable=[row for row in events if not row['overlap']]
     detail={}
@@ -112,6 +120,7 @@ def investment_income(items,foreign,values,overlap,q):
                 'total':len(ordered),'has_more':offset+size<len(ordered),'items':ordered[offset:offset+size]}
     return {'credits':values.total([r for r in usable if not r['tax']],partial=len(usable)!=len(events)),
             'tax':values.total([r for r in usable if r['tax']],partial=any(r['tax'] and r['overlap'] for r in events)),
+            'by_class':[{'currency':c,'asset_class':k,'value':_format(v)} for (c,k),v in sorted(classes.items())],
             'net':None,'by_kind':[{'currency':c,'kind':k,'value':_format(v)} for (c,k),v in sorted(summary.items())],
             'months':[{'month':month,'currency':currency,'value':_format(value)} for (month,currency),value in sorted(months.items(),reverse=True)],
             'events':sorted(events,key=lambda r:r['date'],reverse=True)[:300],'event_count':len(events),
@@ -179,6 +188,11 @@ def dashboard(db,settings,q,today,views,current,records,accounts,checkpoints,ite
            'details':details[cid][:100]} for cid,row in groups.items()]
     investments,composition=investment_projection(positions,values,overlap=blocked,classes=True,
                                                   partial=incomplete(members,'investments','positions'))
+    # Preserve the original grouping for clients of OF-ANALYTICS/1.
+    effective_composition=composition
+    if any(row['provider_asset_class']!=asset_class(row) for row in positions):
+        original=[{**row,'override_class':row['provider_asset_class']} for row in positions]
+        _,composition=investment_projection(original,values,overlap=blocked,classes=True)
     history_options={r['connection_id']:r['institution'] for r in bank_members+broker_members}
     invested={row['connection_id'] for row in all_positions}
     pref=q.get('portfolio_connection')
@@ -201,7 +215,7 @@ def dashboard(db,settings,q,today,views,current,records,accounts,checkpoints,ite
     activity_q={key:q[key] for key in ('start','end') if key in q}
     activity=_activity_view(db,{**activity_q,'view':'income','page':1,'page_size':25},snap_index,foreign,values.fx,
                             all_income=True,asset_classifier=asset_class)
-    income=investment_income(items,activity['items'],values,blocked,q)
+    income=investment_income(items,activity['items'],values,blocked,q,positions)
     adjusted=[r for r in items if r['product']=='BANK' and r['classification_bucket']=='operating']
     bank_groups=movements(items,values,bank_coverage)
     automatic=values.total([obs for row,obs in zip(positions,portfolio_obs) if row['provider']=='PLUGGY' and
@@ -209,7 +223,7 @@ def dashboard(db,settings,q,today,views,current,records,accounts,checkpoints,ite
     for currency,view in bank_groups.items():
         view['insights']['automatic']['position']=automatic['amounts'].get(currency)
     out={
-      'currency':target,'institutions':inst,'composition':composition,'income':income,'movements':bank_groups,'history':history,
+      'currency':target,'institutions':inst,'composition':composition,'effective_composition':effective_composition,'income':income,'movements':bank_groups,'history':history,
       'accounts':values.total(bank_rows,partial=incomplete([r for r in members if r['provider']=='PLUGGY'],'accounts','balances'),position=True),
       'investments':investments,
       'cash':values.total(cash_obs,overlap=blocked,position=True,partial=incomplete([r for r in members if r['provider']=='SNAPTRADE'],'accounts','balances')),

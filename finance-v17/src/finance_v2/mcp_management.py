@@ -21,6 +21,7 @@ from .open_finance import SyncError
 from .open_finance_bulk import DEFAULT_LIMIT, MAX_LIMIT, PAGE_LIMIT
 from .open_finance_bulk_reconciliation import LIMIT as RECONCILIATION_LIMIT
 from .open_finance_bulk_rules import MAX_BATCH as RULE_BATCH_LIMIT
+from .asset_classes import TOOLS as ASSET_TOOLS
 from .open_finance_instrument_evidence import TOOLS as INSTRUMENT_TOOLS
 
 LOGGER = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ def _context(app, identity, arguments, request_id):
                        "bulk_classification_page_max": PAGE_LIMIT,
                        "bulk_reconciliation_max": RECONCILIATION_LIMIT,
                        "bulk_rule_max": RULE_BATCH_LIMIT,
-                       "taxonomy_page_max": 50,
+                       "taxonomy_page_max": 50, "asset_class_batch_max": 100, "asset_class_page_size": 50,
                        "confirmation_seconds": CONFIRMATION_SECONDS},
             "confirmation_tools": [tool.definition()["name"] for tool in tools if tool.phase == "confirm"]}
 
@@ -49,7 +50,7 @@ _CONTEXT = Tool("get_management_context", "context", "finance:read",
                 "Read contract version, granted capabilities and enabled management domains.", obj(), _context)
 TOOLS = {tool.definition()["name"]: tool for tool in
          (_CONTEXT, *MANUAL_TOOLS, *OPEN_FINANCE_TOOLS, *CLASSIFICATION_TOOLS, *SETTLEMENT_TOOLS, *OCCURRENCE_TOOLS,
-          *RECONCILIATION_BATCH_TOOLS, *RULE_BATCH_TOOLS, *TAXONOMY_TOOLS, *INSTRUMENT_TOOLS)}
+          *RECONCILIATION_BATCH_TOOLS, *RULE_BATCH_TOOLS, *TAXONOMY_TOOLS, *INSTRUMENT_TOOLS, *ASSET_TOOLS)}
 
 
 def discover(identity):

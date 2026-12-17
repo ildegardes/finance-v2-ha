@@ -31,7 +31,7 @@ def parameters(query):
             raise SyncError('INVALID_QUERY',422)
     if 'currency' in result and not code(result['currency']):
         raise SyncError('INVALID_QUERY',422)
-    if 'asset_class' in result and (result.get('view','portfolio')!='portfolio'
+    if 'asset_class' in result and (result.get('view','portfolio') not in ('portfolio','activities','income')
             or len(result['asset_class'])>207 or not result['asset_class'].isprintable()):
         raise SyncError('INVALID_QUERY',422)
     for name in ('connection_id','account_id','asset','kind','search'):
@@ -90,10 +90,12 @@ def _pluggy(db,settings,include_history,*,records=None,views=None):
         country='BR' if market in ('B3','BVMF') or raw.get('type')=='TREASURY' else None
         rows.append({**accounts[cid],'account_id':cid,'instrument_id':row['external_id'],
             'account_label':accounts[cid]['label'],'ticker':text(raw.get('code') or raw.get('symbol')),'label':text(raw.get('name')) or 'Investimento',
-            'kind':text(raw.get('type')) or 'UNKNOWN','subtype':text(raw.get('subtype')),'exchange':market,'country':country,
+            'isin':text(raw.get('isin')),'kind':text(raw.get('type')) or 'UNKNOWN','subtype':text(raw.get('subtype')),'exchange':market,'country':country,
             'market':_market(country),'currency':code(raw.get('currencyCode')),'market_value':decimal(raw.get('balance')),
             'units':decimal(raw.get('quantity')),'price':decimal(raw.get('unitValue')),'cost':None,'unrealized':None,
             'reference_at':raw.get('date'),'observed_at':row['observed_at'],'lots_json':None})
+    from .asset_classes import annotate
+    annotate(db,rows)
     return rows,list(accounts.values())
 
 
@@ -119,11 +121,17 @@ def _snaptrade(db,include_history,settings,activities=False):
         brokers[row['brokerage'].casefold()].add(row['id'])
     overlap=any(len(scope)>1 for scope in brokers.values())
     scope=json.dumps(list(accounts))
-    projection='account_id,instrument_id,country,ticker' if activities else '*'
+    projection=('account_id,instrument_id,country,ticker,kind,exchange' if activities else '*')
+    referenced=(' AND (account_id,instrument_id) IN (SELECT account_id,instrument_id FROM st_activities'
+                ' WHERE account_id IN (SELECT value FROM json_each(?)))' if activities else '')
     positions=[({**dict(row),'market':_market(row['country'])} if activities else
       {**accounts[row['account_id']],**dict(row),'account_label':accounts[row['account_id']]['label'],'market':_market(row['country'])})
       for row in _execute(db,'SELECT '+projection+''' FROM st_positions WHERE cash_equivalent=0
-      AND account_id IN (SELECT value FROM json_each(?))''',(scope,))]
+      AND account_id IN (SELECT value FROM json_each(?))'''+referenced,(scope,scope) if activities else (scope,))]
+    from .asset_classes import annotate
+    for position in positions:
+        position['provider']='SNAPTRADE'
+    annotate(db,positions)
     if activities:
         return positions,[],list(accounts.values()),overlap
     balances=[{**accounts[row['account_id']],**dict(row),'market':'UNKNOWN','kind':'CASH'}
@@ -223,14 +231,14 @@ def _cash_component(row):
     value = Decimal(row['amount']) if row['amount'] is not None else None
     if value is None:
         return None
-    provider = normalize(row['provider_kind'])
-    description = normalize(row['description'] or '')
-    withheld = provider in ('withholding','tax withholding','dividend withholding','non resident tax withholding')
-    adjusted = provider in ('withholding reversal','tax withholding reversal','dividend tax adjustment')
     if kind=='DIVIDEND' and value>0:
         return 'DIVIDEND_CASH'
     if kind=='FEE':
         return 'SEPARATE_FEE'
+    provider = normalize(row['provider_kind'])
+    description = normalize(row['description'] or '')
+    withheld = provider in ('withholding','tax withholding','dividend withholding','non resident tax withholding')
+    adjusted = provider in ('withholding reversal','tax withholding reversal','dividend tax adjustment')
     if adjusted or kind=='TAX' and re.match(r'^(?:dividend )?(?:tax )?withholding (?:reversal|adjustment)(?: |$)',description):
         return 'WITHHOLDING_ADJUSTMENT'
     if withheld or kind=='TAX' and re.match(r'^(?:dividend |non resident )tax (?:withheld|withholding)(?: |$)',description):
@@ -249,6 +257,7 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
     items=[]
     total=0
     income=defaultdict(lambda: defaultdict(Decimal))
+    class_income=defaultdict(Decimal)
     cash_components=defaultdict(lambda: defaultdict(Decimal))
     observed_dividends=defaultdict(list)
     precision=4 if q.get('group')=='year' else 7
@@ -274,17 +283,25 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
             terms.append("kind IN ('DIVIDEND','INTEREST','TAX','FEE','REVIEW')")
         cursor=db.execute('SELECT * FROM st_activities WHERE '+' AND '.join(terms)+
                           ' ORDER BY date DESC,account_id,activity_id LIMIT ?',(*args,MAX_ROWS+1))
+        scoped=any(scope.get(k) for k in ('provider','connection_id','account_id','currency','kind','market','search'))
+        columns=tuple(col[0] for col in cursor.description)
         for index,row in enumerate(cursor):
             if index==MAX_ROWS:
                 raise SyncError('QUERY_BUDGET_EXCEEDED',503)
             account=account_index[row['account_id']]
             instrument=instruments.get((row['account_id'],row['instrument_id'])) or {}
-            combined={**account,**dict(row),'market':instrument.get('market','UNKNOWN'),'country':instrument.get('country')}
+            effective_class=asset_class(instrument)
+            if q.get('asset_class') and effective_class!=q['asset_class']:
+                continue
+            # Construct the full public row only for a filtered read, an owner rule or a displayed item.
+            display=all_income or offset<=total<offset+page_size
+            combined=({**account,**dict(zip(columns,row)),'market':instrument.get('market','UNKNOWN'),'country':instrument.get('country')}
+                      if display or scoped or row['kind']=='REVIEW' else row)
             if row['kind']=='REVIEW' and row['description']:
                 effective=rules.get((row['account_id'],row['provider_kind'],normalize(row['description'])))
                 combined.update(rule_eligible=True,classification_source='OWNER_RULE' if effective else 'REVIEW',
                                 kind=effective or row['kind'])
-            if not _scope(combined,scope):
+            if scoped and not _scope(combined,scope):
                 continue
             label,currency,amount=combined['kind'],combined['currency'],combined['amount']
             component = _cash_component(combined)
@@ -292,15 +309,18 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
                 observed_dividends[row['account_id'],row['instrument_id'],row['date'],currency].append(row['activity_id'])
             if component and currency:
                 cash_components[(row['date'][:precision],currency)][component]+=Decimal(amount)
-                combined['cash_component']=component
+                if display:
+                    combined['cash_component']=component
             if label in income_kinds and currency and amount is not None:
                 income[(row['date'][:precision],currency)][label]+=Decimal(amount)
+                class_income[(row['date'][:precision],currency,effective_class,label)]+=Decimal(amount)
             if q.get('view')=='income' and label not in (*income_kinds,'REINVESTMENT') and component not in (
                 'WITHHOLDING','WITHHOLDING_ADJUSTMENT','UNVERIFIED_TAX_SIGN'):
                 continue
-            if all_income or offset<=total<offset+page_size:
+            if display:
                 if asset_classifier:
                     combined['asset_class']=asset_classifier(instrument)
+                    combined.update({k:instrument.get(k) for k in ('asset_key','class_source','class_revision','provider_asset_class')})
                 value,quote=fx.convert(amount,currency,target,row['date']) if target!='original' else (None,None)
                 combined.update(presented_amount=_format(value),fx=quote)
                 items.append(combined)
@@ -329,6 +349,8 @@ def _activity_view(db,q,account_index,positions,fx,*,all_income=False,asset_clas
                           'components':{key:_format(value) for key,value in values.items()},
                           'basis':'OBSERVED_CASH_COMPONENTS'})
     return {'items':items,'total':total,'page':number,'total_pages':max(1,(total+page_size-1)//page_size),
+            'income_by_class':[{'period':period,'currency':currency,'asset_class':kind,'kind':label,'amount':_format(value)}
+                for (period,currency,kind,label),value in sorted(class_income.items())],
             'income':totals,'international_income':dividends,'accounts':list(account_index.values())}
 
 
@@ -459,7 +481,7 @@ def report(db,settings,query,today):
         accounts=[row for row in options if _scope(row,{k:q[k] for k in ('provider','connection_id','account_id') if k in q})]
         fx=FX(db)
         if activities:
-            return _activity_view(db,q,{row['id']:row for row in accounts if row['provider']=='SNAPTRADE'},foreign,fx)
+            return _activity_view(db,q,{row['id']:row for row in accounts if row['provider']=='SNAPTRADE'},foreign,fx,asset_classifier=asset_class)
         if page=='history':
             if q.get('kind') or q.get('market') or q.get('search'):
                 raise SyncError('INVALID_FILTER_COMBINATION',422)
@@ -468,10 +490,15 @@ def report(db,settings,query,today):
             current=[row for row in brazil+foreign+balances if _scope(row,q)
                      and (not q.get('asset') or row.get('instrument_id')==q['asset'])]
             investment_ids={row['account_id'] for row in current}
-            return _history(db,q,[row for row in accounts if row['id'] in investment_ids],current,fx,today,overlap)
+            history=_history(db,q,[row for row in accounts if row['id'] in investment_ids],current,fx,today,overlap)
+            if q.get('asset'):
+                classes={asset_class(row) for row in current}
+                history.update(classification_basis='CURRENT',asset_class=next(iter(classes)) if len(classes)==1 else 'UNKNOWN')
+            return history
         rows=[row for row in brazil+foreign if _scope(row,q) and (not q.get('asset') or row['instrument_id']==q['asset'])]
         if q.get('asset_class'):
-            rows=[row for row in rows if asset_class(row)==q['asset_class']]
+            rows=[row for row in rows if asset_class(row)==q['asset_class'] or
+                  (q['asset_class']=='PLUGGY:EQUITY' and row.get('provider_asset_class')=='PLUGGY:EQUITY')]
         matched_balances=[row for row in balances if _scope(row,q)] if not (q.get('asset') or q.get('asset_class')) else []
         missing_resources=db.execute('''SELECT count(*) FROM st_checkpoints
             WHERE state IN ('FAILED','UNAVAILABLE','PARTIAL') AND resource IN ('balances','positions')

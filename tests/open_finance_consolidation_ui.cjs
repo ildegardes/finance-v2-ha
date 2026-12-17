@@ -142,10 +142,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     assert.equal(await cards.locator('li').count(),4);
     await cards.getByText('R$ 0,00',{exact:true}).first().waitFor();
     await cards.getByText('9400',{exact:false}).waitFor();
-    await overview.getByText('Renda variável',{exact:true}).waitFor();
+    await overview.getByRole('button',{name:'FIIs',exact:true}).waitFor();
     const icons=await page.getByRole('navigation',{name:'Principal'}).locator('a svg path').evaluateAll(paths=>paths.map(p=>p.getAttribute('d')));
-    assert.equal(icons.length,10);
-    assert.equal(new Set(icons).size,10);
+    assert.equal(icons.length,11);
+    assert.equal(new Set(icons).size,11);
     await awaitAmount('Receitas identificadas','112,00');
     await awaitAmount('Despesas identificadas','80,00');
     await awaitAmount('Rendimentos','92,00');
@@ -157,10 +157,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     assert.match(await schwab.innerText(),/2\.500,00/);
     assert.match(await schwab.locator('.of-native-value').first().innerText(),/US\$\s*500,00/);
     assert.match(await schwab.innerText(),/US\$\s*500,00/);
-    await overview.getByText('Stocks',{exact:true}).waitFor();
-    await overview.getByText('REITs',{exact:true}).waitFor();
-    await overview.getByText('ETFs',{exact:true}).waitFor();
-    await overview.getByText('Não classificado',{exact:true}).waitFor();
+    await overview.getByRole('button',{name:'Stocks',exact:true}).waitFor();
+    await overview.getByRole('button',{name:'REITs',exact:true}).waitFor();
+    await overview.getByRole('button',{name:'ETFs',exact:true}).waitFor();
+    await overview.getByRole('button',{name:'Não classificado',exact:true}).waitFor();
     const forecast=overview.locator('.of-portfolio');
     const series=forecast.getByLabel('Instituição da série');
     assert.equal(await series.locator('option').first().innerText(),'Patrimônio consolidado');
@@ -185,7 +185,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || path.join(process.env.
     assert.equal(await select.inputValue(),'original');
     await select.selectOption('USD');
     await awaitAmount('Investimentos','53.400,00');
-    await overview.getByRole('button',{name:'Renda variável',exact:true}).click();
+    await overview.getByRole('button',{name:'FIIs',exact:true}).click();
     const portfolio=page.locator('.of-wealth [data-wealth-result]');
     await portfolio.getByText('FII sintético',{exact:true}).waitFor();
     assert.equal(await portfolio.locator('.of-flow-item').count(),1);

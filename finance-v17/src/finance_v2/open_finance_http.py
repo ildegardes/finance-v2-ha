@@ -97,6 +97,7 @@ OPERATIONS = (
     ('POST','classification/subcategory','classification_subcategory'),
     ('POST','classification/seed','classification_seed'),
     ('GET','portfolio','portfolio'),
+    *(('POST','portfolio/classes/'+action,'asset_classes_'+action) for action in ('audit','preview','confirm')),
     ('GET','snaptrade','snaptrade_status'), ('POST','snaptrade/discovery','snaptrade_discovery'),
     ('POST','snaptrade/sync','snaptrade_sync'), ('POST','snaptrade/preferences','snaptrade_preferences'),
     ('POST','snaptrade/policy','snaptrade_policy'), ('POST','snaptrade/credentials','snaptrade_credentials'),
@@ -104,6 +105,7 @@ OPERATIONS = (
     ('POST','portfolio/activity-rule','portfolio_activity_rule'),
     ('GET','sync-preferences','sync_preferences'), ('POST','sync-preferences','sync_preferences_write'),
     ('GET','catalogs','catalogs'), ('GET','analytics','analytics'),
+    ('GET','adjusted/overview','adjusted_overview'),
     ('GET','adjusted','adjusted'), ('GET','sankey','sankey'),
     ('GET','reconciliation/audit','reconciliation_audit'),
     ('GET','reconciliation/instruments','reconciliation_instrument_history'),
@@ -258,6 +260,9 @@ def _connection_id(value):
 def _dispatch_raw(app,operation,identity,body,query,request_id):
     service=OpenFinanceService(app.settings,app.clock)
     op=operation.removeprefix('open_finance_')
+    if op.startswith('asset_classes_'):
+        from .asset_classes import dispatch
+        return dispatch(app,op[14:],identity,body,query,request_id)
     if op=='portfolio':
         if body:
             raise SyncError('INVALID_REQUEST',422)
@@ -333,6 +338,12 @@ def _dispatch_raw(app,operation,identity,body,query,request_id):
         from .mcp_management_open_finance import _clean
         with closing(app.db()) as db:
             return _clean(query_sankey(db,app.settings,query,str(app.clock.today()))),200
+    if op=='adjusted_overview':
+        if body:
+            raise SyncError('INVALID_REQUEST',422)
+        from .open_finance_adjusted import overview
+        with closing(app.db()) as c:
+            return overview(c,app.settings,query,app.clock.today()),200
     if op=='adjusted':
         if body:
             raise SyncError('INVALID_REQUEST',422)
@@ -543,7 +554,13 @@ def openapi_paths():
         spec={'operationId':'open_finance_'+op,'security':[{'bearerAuth':[]}],
               'x-owner-only':True,'x-external-capability':'not-available',
               'description':'UI owner bearer or existing UI session only. Cookie writes require X-CSRF-Token. No external/OAuth/scheduler access.'}
-        if op.startswith('snaptrade_') or op in ('portfolio','portfolio_fx','portfolio_activity_rule'):
+        if op.startswith('asset_classes_'):
+            from .asset_classes import SCHEMAS
+            schema={'type':'object'}
+            statuses.append(409)
+            parameters=[{'name':'X-CSRF-Token','in':'header','required':True,'schema':text}]
+            spec['requestBody']={'required':True,'content':{'application/json':{'schema':SCHEMAS[op[14:]]}}}
+        elif op.startswith('snaptrade_') or op in ('portfolio','portfolio_fx','portfolio_activity_rule'):
             spec['description']='Projeção local multiprovedor e controles do proprietário. A coleta é somente leitura do cache da corretora.'
             if method=='POST':
                 parameters=[{'name':'X-CSRF-Token','in':'header','required':True,'schema':text}]
@@ -678,6 +695,9 @@ def openapi_paths():
                                     'source_contract':{'enum':['FINANCE-ADJUSTED/1']},'period':{'type':'object'},
                                     'coverage':{'type':'object'},'graph':{'type':'object'},'details':{'type':'object'},
                                     'hierarchy':{'type':'object'},'comparison':{'type':'object'},'quality':{'type':'object'}}}
+        elif op=='adjusted_overview':
+            parameters=[{'name':name,'in':'query','required':True,'schema':text} for name in ('start','end','currency')]
+            schema={'type':'object','required':['snapshot','currencies','months','hierarchy','coverage']}
         elif op=='adjusted':
             from .open_finance_adjusted import PARAMS
             parameters=[{'name':name,'in':'query','required':name in ('start','end'),'schema':text}

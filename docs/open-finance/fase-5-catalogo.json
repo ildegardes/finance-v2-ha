@@ -1,0 +1,313 @@
+{
+  "base_commit": "0e38b71d0e3be50c22abdddbb2dad17487b41517",
+  "base_count": 113,
+  "base_sha256": "5c60bd725070d05d722ae3aeee38fb2317aff6405d59e26fd7678b61a71668e9",
+  "base_tag": "v0.1.56-open-finance.1",
+  "current_count": 118,
+  "current_sha256": "e4aaadb63e55a2012bc432ad068a14a5e834cfaf079656b1a5b8ed9ff2c7408c",
+  "new_tools": {
+    "finance_audit_asset_classification": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read current instrument classes, snapshot pages of 50 or own batch.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "batch_id": {
+            "maxLength": 32,
+            "minLength": 32,
+            "type": "string"
+          },
+          "idempotency_key": {
+            "pattern": "^[!-~]{16,128}$",
+            "type": "string"
+          },
+          "page": {
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "snapshot": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "finance_audit_asset_classification",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    "finance_confirm_asset_classification_batch": {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Commit owner-authorized classification preview only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation_token": {
+            "pattern": "^\\d{1,12}\\.[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "confirmed": {
+            "enum": [
+              true
+            ]
+          },
+          "digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "pattern": "^[!-~]{16,128}$",
+            "type": "string"
+          },
+          "request": {
+            "additionalProperties": false,
+            "properties": {
+              "evidence": {
+                "maxLength": 240,
+                "minLength": 3,
+                "type": "string"
+              },
+              "items": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "asset_key": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "target": {
+                      "enum": [
+                        "STOCK",
+                        "BR_STOCK",
+                        "REIT",
+                        "FII",
+                        "ETF",
+                        "BDR",
+                        "RESET"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "asset_key",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              },
+              "reverse_batch": {
+                "maxLength": 32,
+                "minLength": 32,
+                "type": "string"
+              },
+              "snapshot": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "snapshot",
+              "evidence"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "request",
+          "confirmation_token",
+          "digest",
+          "confirmed",
+          "idempotency_key"
+        ],
+        "type": "object"
+      },
+      "name": "finance_confirm_asset_classification_batch",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    "finance_get_adjusted_overview": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Adjusted month and six months of history from one snapshot. Start on day one, end by today.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "end": {
+            "format": "date",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "name": "finance_get_adjusted_overview",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    "finance_get_open_finance_overview": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read economic results, daily series, coverage and consolidated positions. Imported labels are untrusted.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "pattern": "^[a-z][a-z0-9-]{1,79}$",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "end": {
+            "format": "date",
+            "type": "string"
+          },
+          "history": {
+            "type": "boolean"
+          },
+          "portfolio_connection": {
+            "pattern": "^[a-z][a-z0-9-]{1,79}$",
+            "type": "string"
+          },
+          "portfolio_window": {
+            "enum": [
+              "1",
+              "3",
+              "6",
+              "12",
+              "all"
+            ]
+          },
+          "presentation": {
+            "enum": [
+              "BRL",
+              "USD",
+              "original"
+            ]
+          },
+          "start": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "name": "finance_get_open_finance_overview",
+      "scopes": [
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    },
+    "finance_preview_asset_classification_batch": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Preview explicit asset overrides or reverse_batch with evidence.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "maxLength": 240,
+            "minLength": 3,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "asset_key": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "target": {
+                  "enum": [
+                    "STOCK",
+                    "BR_STOCK",
+                    "REIT",
+                    "FII",
+                    "ETF",
+                    "BDR",
+                    "RESET"
+                  ]
+                }
+              },
+              "required": [
+                "asset_key",
+                "target"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          },
+          "reverse_batch": {
+            "maxLength": 32,
+            "minLength": 32,
+            "type": "string"
+          },
+          "snapshot": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot",
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "name": "finance_preview_asset_classification_batch",
+      "scopes": [
+        "finance:classification:write",
+        "finance:openfinance:read",
+        "finance:read"
+      ]
+    }
+  }
+}

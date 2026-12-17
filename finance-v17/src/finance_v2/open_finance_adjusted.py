@@ -395,6 +395,28 @@ def _traced(fact,snapshot):
     return {**fact.public(),'original_amount':decimal_text(original),'invoice_due_date':bill.date if bill else None}
 
 
+def overview(db,settings,query,today):
+    """Build the two periods from one set of adjusted facts."""
+    from dataclasses import replace
+    if set(query)!={'start','end','currency'}:
+        invalid()
+    filters = Filters.from_query({**query,'view':['cards']})
+    start = date.fromisoformat(filters.start)
+    if start.day!=1 or filters.start[:7]!=filters.end[:7] or filters.end>str(today):
+        invalid('INVALID_PERIOD')
+    year,index = divmod(start.year*12+start.month-6,12)
+    if year<1:
+        invalid('INVALID_PERIOD')
+    with read_view(db,seconds=PROJECTION_SECONDS) as deadline, localcontext() as ctx:
+        ctx.prec = 96
+        snapshot = load_snapshot(db,settings,today,deadline)
+        facts = build(snapshot)
+        current = report(snapshot,filters,prepared=facts)
+        history = report(snapshot,replace(filters,start=date(year,index+1,1).isoformat()),prepared=facts)
+        return {**{k:current[k] for k in ('snapshot','currencies','filters','coverage','hierarchy','as_of')},
+                'contract':'FINANCE-ADJUSTED-OVERVIEW/1','months':history['months']}
+
+
 def query_report(db,settings,query,today):
     filters = Filters.from_query(query)
     with read_view(db,seconds=PROJECTION_SECONDS) as deadline:

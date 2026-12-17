@@ -10,6 +10,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE || require('node:path').j
 page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/v2/open-finance/')&&r.method()!=='GET')writes.push(r.method())});page.on('pageerror',e=>errors.push(e.message));await page.goto(process.argv[2]+'/app/unlock');await page.locator('input[name=token]').fill('synthetic-owner-only');await page.getByRole('button',{name:'Entrar'}).click();await page.goto(process.argv[2]+'/app/#open-finance');await page.getByRole('tab',{name:'Movimentações'}).click();await page.locator('#of-panel-flow input[name=start]').fill('2026-10-01');await page.locator('#of-panel-flow input[name=end]').fill('2026-10-31');await page.locator('#of-panel-flow .of-overview-filters button[type=submit]').click();await page.locator('#of-panel-flow .of-flow-item').first().waitFor({timeout:10000});await page.getByRole('tab',{name:'Visão geral'}).click();
 
 const overview=page.locator('#of-panel-overview');
+await overview.locator('.pilot-filter-toggle').click();
 await overview.locator('input[name=start]').fill('2026-10-01');
 await overview.locator('input[name=end]').fill('2026-10-31');
 await overview.getByRole('button',{name:'Aplicar',exact:true}).click();

@@ -10,12 +10,13 @@
 <link rel="icon" type="image/png" sizes="48x48" href="/app/assets/finance-v17-48.png?v=042">
 <link rel="apple-touch-icon" sizes="180x180" href="/app/assets/finance-v17-180.png?v=042">
 <link rel="stylesheet" href="/app/assets/styles.css"><link rel="stylesheet" href="/app/assets/forms.css"><link rel="stylesheet" href="/app/assets/completion.css"><link rel="stylesheet" href="/app/assets/open-finance.css"><link rel="stylesheet" href="/app/assets/privacy.css"><link rel="stylesheet" href="/app/assets/finance-sankey.css">
+<script src="/app/assets/theme.js"></script>
 </head>
 <body>
   <a class="skip" href="#content">Pular para o conteúdo</a>
   <header class="app-header">
     <div class="brand"><img class="brand-mark" src="/app/assets/finance-v17.svg?v=042" width="42" height="42" alt=""><div><p class="eyebrow">Finance V17</p><strong>Minha vida financeira</strong></div></div>
-    <div class="actions"><button id="money-privacy-toggle" class="quiet" type="button" aria-label="Privacidade financeira" aria-haspopup="menu" aria-expanded="false"></button><button id="menu-toggle" class="menu-toggle" type="button" aria-label="Abrir menu" aria-expanded="false" data-icon="menu"></button><form method="post" action="/app/logout"><button class="quiet" type="submit">Sair</button></form></div>
+    <div class="actions"><select aria-label="Tema da visão geral" id="pilot-theme"><option value="light">Editorial</option><option value="dark">Analítica</option><option value="system">Sistema</option></select><button id="money-privacy-toggle" class="quiet" type="button" aria-label="Privacidade financeira" aria-haspopup="menu" aria-expanded="false"></button><button id="menu-toggle" class="menu-toggle" type="button" aria-label="Abrir menu" aria-expanded="false" data-icon="menu"></button><form method="post" action="/app/logout"><button class="quiet" type="submit">Sair</button></form></div>
   </header>
   <div class="layout" id="layout">
     <nav aria-label="Principal">
@@ -28,10 +29,12 @@
       <a href="#installments"><span class="nav-icon" data-icon="installments"></span>Parcelamentos</a>
       <a href="#catalogs"><span class="nav-icon" data-icon="catalogs"></span>Cadastros</a>
       <a href="#open-finance"><span class="nav-icon" data-icon="bank"></span>Open Finance</a>
+      <a href="#open-finance?view=sankey"><span class="nav-icon" data-icon="chart"></span>Análises de fluxo</a>
       <a href="#financial-institutions"><span class="nav-icon" data-icon="institutions"></span>Instituições Financeiras</a>
     </nav>
     <main id="content" tabindex="-1"><div id="competence" class="competence-shell" aria-label="Competência global"></div><div id="status" role="status" aria-live="polite"></div><div id="view"></div></main>
   </div>
+  <div id="pilot-dock" role="navigation" aria-label="Atalhos"><a href="#dashboard">Início</a><a href="#expenses">Despesas</a><a href="#open-finance">Open Finance</a><a href="#open-finance?view=sankey">Fluxos</a><button type="button" id="pilot-menu">Menu</button></div>
   <script type="module" src="/app/assets/app.js"></script>
 </body>
 </html>

@@ -33,9 +33,9 @@ class SchemaUpgradeTests(unittest.TestCase):
                 original = [tuple(row) for row in db.execute('SELECT rowid,* FROM finance_projection_link_events ORDER BY rowid')]
                 with closing(connect(backup,allow_create=True)) as copy:
                     db.backup(copy)
-            self.assertEqual(migrations.migrate(live),[23])
+            self.assertEqual(migrations.migrate(live),[23,24])
             self.assertEqual(migrations.migrate(live),[])
-            for path,version in ((live,23),(backup,22)):
+            for path,version in ((live,24),(backup,22)):
                 with closing(connect(path)) as db:
                     self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],version)
                     self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0],'ok')

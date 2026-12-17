@@ -90,6 +90,11 @@ class SankeyTests(unittest.TestCase):
         inventory = json.loads((Path(__file__).resolve().parents[1] / 'docs/open-finance/fase-4-10-catalogo.json')
                                .read_text(encoding='utf8'))
         current_by_name = {tool['name']:tool for tool in current}
+        additions5 = {'finance_audit_asset_classification','finance_preview_asset_classification_batch',
+                      'finance_confirm_asset_classification_batch','finance_get_adjusted_overview',
+                      'finance_get_open_finance_overview'}
+        self.assertTrue(additions5 <= current_by_name.keys())
+        current_by_name = {k:v for k,v in current_by_name.items() if k not in additions5}
         baseline_by_name = {name:tool for name,tool in current_by_name.items() if name not in inventory['new_tools']}
         for label, definitions in (('base',baseline_by_name),('current',current_by_name)):
             encoded = json.dumps(definitions,sort_keys=True,separators=(',',':')).encode()

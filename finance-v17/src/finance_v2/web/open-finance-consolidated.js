@@ -1,6 +1,6 @@
 import {bankMark} from './open-finance-identity.js';
 import {dateBR} from './privacy.js';
-import {countBR,institutionName} from './open-finance-labels.js';
+import {countBR,institutionName,investmentClassLabel} from './open-finance-labels.js';
 import {proventNames} from './open-finance-classification-ui.js';
 import {wealthMoney,wealthRate} from './open-finance-wealth.js';
 
@@ -107,6 +107,9 @@ export function unifiedIncomeMarkup(income,esc,{details=false,drilldown=false}={
       (page>1||more?'<div class="actions"><button type="button" data-income-page="-1" '+(page===1?'disabled':'')+
         '>Anterior</button><button type="button" data-income-page="1" '+(more?'':'disabled')+'>Próxima</button></div>':'');
   }
+  const classes=income.by_class?.length?'<details><summary>Créditos por classe atual</summary><ul class="of-category-list">'+
+    income.by_class.map(row=>'<li><span>'+esc(investmentClassLabel(row.asset_class))+'</span><strong>'+
+      wealthMoney(row.value,row.currency,esc)+'</strong></li>').join('')+'</ul></details>':'';
   const lines=income.by_kind.map(row=>{
     const label=esc(incomes[row.kind]||row.kind);
     const title=drilldown&&row.kind!=='foreign_tax'&&row.kind!=='foreign_withholding'?
@@ -123,7 +126,7 @@ export function unifiedIncomeMarkup(income,esc,{details=false,drilldown=false}={
     income.months.map(row=>'<li><span>'+esc(dateBR(row.month+'-01').slice(3))+'</span><strong>'+
       wealthMoney(row.value,row.currency,esc)+'</strong></li>').join('')+'</ul></details>':'';
   return '<strong class="of-net-value">'+metricValue(income.credits,esc)+'</strong>'+
-    (lines?'<ul class="of-category-list">'+lines+'</ul>':hasCredits?'':'<p>Nenhum rendimento elegível no período.</p>')+notes+months+events;
+    (lines?'<ul class="of-category-list">'+lines+'</ul>':hasCredits?'':'<p>Nenhum rendimento elegível no período.</p>')+classes+notes+months+events;
 }
 
 export function cardDiagnostics(cards,esc){

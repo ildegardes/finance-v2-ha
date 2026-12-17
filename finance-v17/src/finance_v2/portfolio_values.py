@@ -13,10 +13,15 @@ def _format(value):
 
 
 def asset_class(row):
+    if row.get('override_class'):
+        return row['override_class']
     kind=row.get('kind')
     if row.get('provider')=='PLUGGY':
-        # The bank view has always grouped by the provider's top-level type.
-        # Keep FIIs, BDRs, and shares in EQUITY when that is the supplied type.
+        if kind=='EQUITY':
+            return {'FII':'FII','REAL_ESTATE_FUND':'FII','ETF':'ETF','BDR':'BDR',
+                    'UNIT':'UNIT','RIGHT':'RIGHT','SUBSCRIPTION_RIGHT':'RIGHT',
+                    'STOCK':'BR_STOCK','COMMON_STOCK':'BR_STOCK','PREFERRED_STOCK':'BR_STOCK'
+                    }.get(row.get('subtype'),'EQUITY_UNCLASSIFIED')
         return 'PLUGGY:'+kind if kind and kind!='UNKNOWN' else 'PLUGGY:'
     subtype=row.get('subtype')
     if subtype in ('REAL_ESTATE_FUND','FII'):

@@ -37,8 +37,9 @@ const types=new Map([
 export const statusLabel=(value,fallback='Situação não informada')=>states.get(key(value))??(key(value)?'Situação não identificada':fallback);
 export const runStateLabel=value=>key(value)==='FAILED'?'Falhou':statusLabel(value);
 export const coverageLabel=value=>states.get(key(value))??'Cobertura não estabelecida';
-const internationalClasses={FIXED_INCOME:'Renda fixa',STOCK:'Stocks',REIT:'REITs',ETF:'ETFs',
-  FUND:'Fundos de investimento',FII:'FIIs',OTHER:'Outros instrumentos',UNKNOWN:'Não classificado'};
+const internationalClasses={EQUITY_UNCLASSIFIED:'Renda variável a classificar',BR_STOCK:'Ações brasileiras',
+  UNIT:'Units',RIGHT:'Direitos de subscrição',FIXED_INCOME:'Renda fixa',STOCK:'Stocks',REIT:'REITs',ETF:'ETFs',
+  FUND:'Fundos de investimento',FII:'FIIs',BDR:'BDRs',OTHER:'Outros instrumentos',UNKNOWN:'Não classificado'};
 
 export const investmentClassLabel=value=>String(value).startsWith('PLUGGY:')?
   classLabel(value.slice(7)):internationalClasses[value]||classLabel(value);

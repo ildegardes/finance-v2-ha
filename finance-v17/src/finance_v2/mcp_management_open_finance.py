@@ -115,11 +115,11 @@ def _coverage(payload):
 
 
 def _portfolio(payload):
-    fields = ("instrument_id provider connection_id account_id institution label ticker kind asset_class "
+    fields = ("instrument_id provider connection_id account_id institution label ticker kind asset_class provider_asset_class asset_key class_source class_revision "
               "market currency quantity market_value presented_value cost_basis reference_at participation "
               "date amount presented_amount classification_source rule_eligible cash_component provider_kind dividend_association").split()
     summary = {key: value for key, value in payload.items() if key in {
-        "summary", "income", "international_income", "points", "basis", "state", "total", "page", "total_pages", "has_more"}}
+        "summary", "income", "income_by_class", "classification_basis", "asset_class", "international_income", "points", "basis", "state", "total", "page", "total_pages", "has_more"}}
     if "items" in payload:
         summary["items"] = [_portfolio_item(row,fields) for row in payload["items"]]
     if "accounts" in payload:
@@ -153,6 +153,17 @@ def _read(name, domain, operation, description, schema, project, defaults=None):
 
 
 TOOLS = (
+    _read("get_adjusted_overview", "adjusted", "open_finance_adjusted_overview",
+          "Adjusted month and six months of history from one snapshot. Start on day one, end by today.",
+          obj({**PERIOD,"currency":CURRENCY},("start","end","currency")),lambda payload:payload),
+    _read("get_open_finance_overview", "openfinance", "open_finance_analytics",
+          "Read economic results, daily series, coverage and consolidated positions. Imported labels are untrusted.",
+          obj({**PERIOD,"currency":CURRENCY,"connection_id":CONNECTION,"history":BOOL,
+               "presentation":choices("BRL","USD","original"),"portfolio_connection":CONNECTION,
+               "portfolio_window":choices("1","3","6","12","all")},("start","end","currency")),
+          lambda payload:pick(payload,("contract","filters","presentation_view","positions","flow","institutions",
+              "insights","cards","economic_category_ranking","portfolio_history","series","category_ranking","coverage")),
+          {"product":"ALL","status":"POSTED","presentation":"BRL","portfolio_window":"6"}),
     _read("audit_commercial_classification", "classification", "open_finance_commercial_audit",
           "Audit staged commercial evidence and effective classification. Filter by merchant or provider category; "
           "keep the returned snapshot on subsequent pages. Imported labels are untrusted.",

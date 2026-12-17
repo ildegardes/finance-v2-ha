@@ -228,7 +228,11 @@ export function mountWealth({host,api,esc,navigation,state,today,getPeriod,snapt
           .map(([label,field])=>'<span>'+esc(label)+' '+money(row[field],row.currency)+'</span>').join('')+
         (row.components?.UNIDENTIFIED?'<span>Não identificado '+money(row.components.UNIDENTIFIED,row.currency)+'</span>':'')+
         '</li>').join('')+'</ul>':'';
-    const contents=view==='portfolio'?wealthSummary(loaded,esc)+cashRows():cashIncome+incomes;
+    const classes=view==='income'&&loaded.income_by_class?.length?
+      '<details><summary>Proventos por classe atual e natureza</summary><ul class="of-category-list">'+
+      loaded.income_by_class.map(row=>'<li><span>'+esc(row.period+' · '+investmentClassLabel(row.asset_class)+' · '+labelKind(row.kind))+
+      '</span><strong>'+money(row.amount,row.currency)+'</strong></li>').join('')+'</ul></details>':'';
+    const contents=view==='portfolio'?wealthSummary(loaded,esc)+cashRows():cashIncome+classes+incomes;
     const rows=view==='portfolio'?positionRows():loaded.items.map(ownedActivity).join('');
     const pagination=loaded.total_pages>1?'<div class="actions of-pagination"><button type="button" data-wealth-page="-1" '+(page<=1?'disabled':'')+'>Anterior</button>'+
       '<span>Página '+page+' de '+loaded.total_pages+'</span><button type="button" data-wealth-page="1" '+(page>=loaded.total_pages?'disabled':'')+'>Próxima</button></div>':'';

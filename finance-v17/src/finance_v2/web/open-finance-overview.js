@@ -163,7 +163,7 @@ function escCurrency(currency){return /^[A-Z]{3}$/.test(currency)?currency:'';}
 function unifiedAllocation(view,mode,esc){
   if(mode==='full')return '<p class="of-chart-placeholder">Composição oculta em privacidade total.</p>';
   const groups=new Map();
-  for(const row of view.composition){
+  for(const row of view.effective_composition??view.composition){
     for(const [currency,value] of Object.entries(row.metric.amounts)){
       if(!groups.has(currency))groups.set(currency,{by_class:[],negative:false});
       const group=groups.get(currency);
@@ -190,7 +190,9 @@ function categoryRanking(data,mode,amount,esc,economic){
   const total=rows.reduce((sum,row)=>sum+scaled(row.value),0n);
   return '<ul class="of-ranking">'+rows.map(row=>{
     const value=scaled(row.value);
-    const label=esc(categoryLabel(row));
+    const name=categoryLabel(row);
+    const namesakes=rows.filter(item=>categoryLabel(item)===name);
+    const label=esc(namesakes.length>1?name+' · grupo '+(namesakes.indexOf(row)+1):name);
     const control=row.key==='other'?'<span>'+label+'</span>':'<button type="button" class="of-link" data-overview-category="'+esc(row.key)+'">'+label+'</button>';
     const suggested=row.review?.includes('SUGGESTED')?'<small>Inclui sugestões</small>':row.count?'<small>'+countBR.format(row.count)+' movimentos</small>':'';
     return '<li><div>'+control+suggested+'<strong>'+amount(row.value)+'</strong>'+(total>0n?'<small>'+esc(percentBR.format(fraction(value,total)))+'</small>':'')+'</div><span aria-hidden="true" class="of-ranking-track"><i style="width:'+(100*fraction(value,total))+'%"></i></span></li>';
@@ -235,6 +237,24 @@ export function mountAnalyticsOverview({host,api,esc,catalog,navigation,state,to
     (consolidated?'<input name="currency" type="hidden">':'<label>Moeda<input name="currency" pattern="[A-Z]{3}" maxlength="3" required></label>')+'<label>De<input type="date" name="start" required></label><label>Até<input type="date" name="end" required></label><button type="submit">Aplicar</button></div></form><div data-overview-result aria-live="polite"></div></div>';
   const form=panel.querySelector('form'),result=panel.querySelector('[data-overview-result]');
   const people=form.elements.connection_id;
+  const expand=document.createElement('button');
+  expand.type='button';
+  expand.className='quiet pilot-filter-toggle';
+  expand.textContent='Filtros';
+  expand.setAttribute('aria-expanded','false');
+  form.querySelector('.of-timebar').append(expand);
+  const summary=document.createElement('small');
+  summary.className='pilot-filter-summary';
+  form.append(summary);
+  expand.onclick=()=>{
+    const opened=form.classList.toggle('pilot-filter-open');
+    expand.setAttribute('aria-expanded',String(opened));
+    if(opened)form.elements.preset.focus();
+  };
+  form.addEventListener('invalid',()=>{
+    form.classList.add('pilot-filter-open');
+    expand.setAttribute('aria-expanded','true');
+  },true);
   const nativeOptions=new Set([...people.options].map(option=>option.value));
   const queries=createQueryGeneration(navigation);
   const fields=['start','end','currency'];
@@ -307,7 +327,7 @@ export function mountAnalyticsOverview({host,api,esc,catalog,navigation,state,to
       metric('cards',cardPosition?.label||'Cartões de crédito',cards?.consolidated??cards?.used,shared?
         cardPosition.note:cards?.consolidated!=null?
         (cards.included_count+' de '+cards.count+' considerados'):(cards?.active_count||0)+' ativos informados',shown(cardPosition?.metric))+
-      '</div></section><section><h3>Resultados do período</h3><div class="of-metrics of-kpi-group">'+
+      '</div></section><section><h3>Resultados do período</h3><p>Visão econômica identificada · a projeção ajustada considera conciliações e ajustes de competência.</p><div class="of-metrics of-kpi-group">'+
       metric('incoming',flowMode==='adjusted'?'Receitas identificadas':'Entradas bancárias',showAdjusted?insights.known.incoming:flow.reported?.incoming,
         shared?metricNote(shared[flowMode==='gross'?'gross_incoming':'incoming']):showAdjusted?economicNote:coverageLabel(flow.coverage_state),
         shown(shared?.[flowMode==='gross'?'gross_incoming':'incoming']))+
@@ -388,6 +408,8 @@ export function mountAnalyticsOverview({host,api,esc,catalog,navigation,state,to
       history:people.value==='!history'?'1':'0',connection_id:people.value==='!history'?'':people.value};
     Object.assign(state,filters,{periodMode:form.elements.preset.value});
     if(consolidated)state.presentation=form.elements.presentation.value;
+    summary.textContent=[people.selectedOptions[0]?.textContent,state.presentation||filters.currency,
+      dateBR(filters.start)+' a '+dateBR(filters.end)].filter(Boolean).join(' · ');
     onPeriod(filters);
     const days=(+asDate(filters.end)-+asDate(filters.start))/dayMs+1;
     grouping=days<=14?'day':days<=90?'week':'month';

@@ -173,7 +173,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.value(br['income']['credits'],'BRL'),92)
         self.assertEqual(self.value(br['income']['tax'],'BRL'),Decimal('16.25'))
         self.assertIsNone(br['income']['net'])
-        self.assertEqual({row['class'] for row in br['composition']},{'PLUGGY:TREASURY','PLUGGY:EQUITY','STOCK','REIT','ETF','UNKNOWN'})
+        self.assertEqual({row['class'] for row in br['effective_composition']},{'PLUGGY:TREASURY','FII','STOCK','REIT','ETF','UNKNOWN'})
         self.assertIn('foreign_withholding',{row['kind'] for row in br['income']['by_kind']})
         us=self.view('USD')
         self.assertEqual(self.value(us['investments'],'USD'),53400)

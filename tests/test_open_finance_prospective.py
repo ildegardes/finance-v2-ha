@@ -132,6 +132,8 @@ class ProspectiveTests(unittest.TestCase):
         self.sync()
         with closing(connect(self.legacy.db)) as db:
             # Recreate the schema-19 frontier using the same installed migration code.
+            db.execute('DROP TABLE finance_asset_events')
+            db.execute('DROP TABLE finance_asset_batches')
             db.execute('DROP TABLE finance_instrument_events')
             db.execute('DROP TABLE finance_batch_items')
             db.execute('DROP TABLE finance_batch_operations')
@@ -143,7 +145,7 @@ class ProspectiveTests(unittest.TestCase):
             db.execute('PRAGMA user_version=19')
             before = tuple(db.execute("SELECT payload_json,payload_hash FROM of_resource_records WHERE external_id='prior-b3'").fetchone())
         self.assertEqual(self.movements_by_id()['prior-b3']['nature'],'UNKNOWN')
-        self.assertEqual(migrations.migrate(self.legacy.db),[20,21,22,23])
+        self.assertEqual(migrations.migrate(self.legacy.db),[20,21,22,23,24])
         self.assertEqual(self.movements_by_id()['prior-b3']['nature'],'UNKNOWN')
         self.add('new-b3','Entrada COR JSCP B3SA3')
         self.sync()
