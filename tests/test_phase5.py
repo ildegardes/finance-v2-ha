@@ -94,6 +94,29 @@ class ClassTests(unittest.TestCase):
                                                            evidence='Synthetic reversal'),status=409)
         self.assertEqual(self.audit(),current)
 
+    def test_reimport_and_corporate_action(self):
+        original = dict(self.rows[0],isin='US0000000001')
+        self.rows = [original]
+        before = self.audit()
+        item = dict(asset_key=before['items'][0]['asset_key'],target='REIT')
+        request = dict(snapshot=before['snapshot'],items=[item],evidence='Synthetic prospectus')
+        uid = self.confirm(request,'synthetic-reimport')
+        self.rows = [dict(original,market_value='2'),dict(original,market_value='3')]
+        current = self.audit()
+        self.assertEqual(len(current['items']),1)
+        self.assertEqual(len(current['items'][0]['positions']),2)
+        self.assertEqual(current['items'][0]['asset_class'],'REIT')
+        for field in ('ticker','isin','instrument_id','exchange'):
+            with self.subTest(field=field):
+                self.rows = [dict(original,**{field:'CHANGED'})]
+                updated = self.audit()
+                self.assertNotEqual(updated['items'][0]['asset_key'],item['asset_key'])
+                self.assertNotEqual(updated['items'][0]['asset_class'],'REIT')
+                self.tool('preview_asset_classification_batch',
+                          dict(reverse_batch=uid,snapshot=updated['snapshot'],evidence='Stale identity'),status=409)
+        self.rows = [dict(original)]
+        self.assertEqual(self.audit()['items'][0]['asset_class'],'REIT')
+
     def test_market_and_zero(self):
         self.rows = [dict(provider='PLUGGY',instrument_id='a',ticker='SYN11',exchange=market,
                           kind='EQUITY',currency='BRL',market_value=Decimal('0')) for market in ('ONE','TWO')]

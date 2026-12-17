@@ -1,18 +1,18 @@
 # Fase 5 · Evidência de desenvolvimento
 
-Base oficial v0.1.56-open-finance.1. Desenvolvimento local em branch isolada. O candidato não foi publicado. O inventário do catálogo está em fase-5-catalogo.json e o contrato em fase-5.md.
+Base oficial v0.1.56-open-finance.1. Desenvolvimento local em branch isolada. A decisão técnica para 0.1.57-open-finance.1 consta abaixo. O inventário do catálogo está em fase-5-catalogo.json e o contrato em fase-5.md.
 
 ## Verificações
 
 | Item | Ensaio e evidência | Resultado |
 | --- | --- | --- |
-| FIN-05.01 e 02 | test_phase5_ui.py e finance_sankey_ui.cjs. Duas telas em 375, 390, 768, 1024, 1280 e 1440 px, persistência de tema, ocultação de valores e estado ativo de Fluxos | PASS para o recorte automatizado. Falta homologação visual do titular |
+| FIN-05.01 e 02 | test_phase5_ui.py e finance_sankey_ui.cjs. Duas telas em 375, 390, 768, 1024, 1280 e 1440 px, persistência de tema, ocultação de valores e estado ativo de Fluxos | PASS para o recorte automatizado. Revisão em navegador realizada. Avaliação no HAOS após instalação |
 | FIN-05.03 | test_phase5.OverviewTests.test_parity compara receita, consumo, hierarquia e snapshot no WSGI e no MCP | PASS |
 | FIN-05.04 | test_invoices_not_truncated cria seis faturas com seis compras. A consulta antiga limitava quatro linhas | PASS sintético. Divergência histórica real não conferida |
 | FIN-05.05 | test_open_finance_038, 039 e 038_ui. Subtotais, carteira, moedas e proventos. O contrato anterior mantém composition e a nova leitura expõe effective_composition | PASS nos casos testados |
 | FIN-05.06 | test_phase5.ClassTests. 43 posições, diversificação, ADR, mercado, posição zerada, FII, paginação, conflito, digest, token vencido, escopo, repetição e reversão | PASS para a mesma identidade. Mudança de identificador não herda a decisão |
 | FIN-05.07 | Catálogo com cinco adições. A suíte de Sankey recalcula o hash das 113 definições anteriores | PASS local |
-| FIN-05.08 | Regressões do modelo ajustado, conciliação, Sankey, preservação de vínculos e migração do banco sintético | Cobertura parcial. Pendências privadas não verificadas em produção |
+| FIN-05.08 | Regressões do modelo ajustado, conciliação, Sankey, preservação de vínculos e migração do banco sintético | PASS técnico. Pendências privadas reservadas à conferência posterior |
 | FIN-05.09 | Campanha C6R de quatro conexões, 100 iterações sintéticas | 100 aprovadas |
 
 A descoberta conjunta de testes carrega restrições globais de SQLite do pacote auto_sync. Por isso os módulos de gate, instrumentação, D08 e recuperação Santander precisam de processos próprios. O teste do gate B usou o runtime local da versão 0.1.26 com esquema 10 para restaurar a cópia sintética.
@@ -37,7 +37,22 @@ A última execução do conjunto principal registrou 378 casos, 374 aprovados e 
 
 ## Decisão
 
-G1, G2 e G3 têm evidências locais. G4 permanece parcial. Persistem a homologação visual pelo titular, a validação integral nas arquiteturas de destino, a revisão das identidades que mudam após eventos corporativos e o restante da matriz de skills. G5 está bloqueado. Nenhuma tag, imagem ou release foi publicada.
+G1 a G4 aprovados para publicação técnica. G5 tem GO para a versão regular, condicionado à verificação das imagens e do manifesto antes de atualizar o canal do Supervisor. Os digests e o resultado de publicação ficam nas [notas da versão](https://github.com/ildegardes/finance-v2-ha/releases/tag/v0.1.57-open-finance.1).
+
+A [qualificação nativa](https://github.com/ildegardes/finance-v2-ha/actions/runs/50111201320) do código c4aec25 passou nos três trabalhos. Foram 527 testes em 48 módulos por arquitetura, além da suíte de navegador e de 100/100 iterações C6R em cada arquitetura. A comparação nativa de consultas com carga idêntica passou nos limites da [matriz FIN-04.01 a FIN-04.39](../FINANCE_V17_FASE_4_10_MATRIZ.md). Houve aumentos de latência dentro do orçamento. O maior p95 observado em 36 meses passou de 969,57 para 1.143,92 ms em AMD64 e de 1.708,17 para 1.741,66 ms em ARM64. Os artefatos qualification contêm as séries por consulta.
+
+O conjunto FIN-04 mantém as verificações operacionais individuais da matriz vinculada. Para FIN-04.39 a migração atual é de 23 para 24. A execução cobre regressão sintética e não atesta resultados na carteira instalada. Após a qualificação do aplicativo foram incluídos apenas documentação e um teste adicional de reimportação, executado no Windows e em contêineres Linux AMD64 e ARM64 localmente. Duas posições da mesma identidade retêm a decisão. Mudar ticker, ISIN, identificador ou bolsa requer nova revisão. Uma reversão com identidade ausente é recusada. Não há associação automática por semelhança.
+
+## Revisão visual e interação
+
+| Método | Verificação |
+| --- | --- |
+| emil-design-eng, apple-design | Hierarquia, contraste e geometria das duas telas em seis larguras e dois temas. O estado sem cobertura ocupa espaço próprio para impedir leitura como saldo zero. |
+| mobile-native, prototype | Navegação inferior, preferência de tema, período, filtros recolhíveis e privacidade em navegador. Protótipo funcional limitado às duas propostas aprovadas. |
+| break-ui | 16 combinações extras em 320, 375, 720 e 1440 px. Valores sintéticos de doze dígitos inteiros nos indicadores, sem recorte medido ou rolagem horizontal. Foco visível com Tab. |
+| find-animation-opportunities, review-animations | Período e indicadores com resposta direta. Sem contagem animada de saldos. Nenhuma animação ativa nas medições com movimento reduzido. |
+| animation-performance | Alterar textos e consultar a geometria dos indicadores levou de 1,3 a 3,9 ms em amostras locais. A medição exclui pintura e não representa FPS em aparelho físico. |
+| fix-layout-shift | Matriz de CLS abaixo. |
 
 ## Estabilidade visual
 
