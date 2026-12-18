@@ -42,6 +42,32 @@ class SankeyTests(unittest.TestCase):
             self.assertIsNone(data['graph']['fallback_reason'])
         self.assertEqual(self.read('economic', currency='USD')['totals']['effective_income'], '100')
 
+    def test_family_income_is_separate_and_conserved(self):
+        add = self.fixture.transaction
+        category = 'Contribuição familiar — Exemplo'
+        add('pix', '300', 'INCOME', 'CREDIT', category=category)
+        add('plain', '20', 'INCOME', 'CREDIT', category='CONTRIBUICAO FAMILIAR')
+        add('other', '55', 'INCOME', 'CREDIT', category='Contribuição familiar eventual')
+        add('debit', '10', 'EXPENSE', category=category)
+        from types import SimpleNamespace
+        from finance_v2.open_finance_adjusted_facts import _group
+        pending = SimpleNamespace(direction='incoming', nature='INCOME', category=category,
+                                  classification={'state':'PENDING'})
+        self.assertEqual(_group(pending),'pending_incoming')
+        for mode in ('economic','cash'):
+            result = self.read(mode)
+            self.assertEqual(result['totals'], self.fixture.totals())
+            self.assertEqual(result['totals']['effective_income'], '4375')
+            self.assertEqual(result['totals']['by_group']['other_income'], '55')
+            graph = result['graph']
+            self.assertTrue(conserved(graph['nodes'],graph['edges']))
+            node = next(n for n in graph['nodes'] if n['id']=='family_contribution')
+            self.assertEqual((node['label'],node['amount']),('Contribuição familiar','320'))
+            details = self.read('details',**node['selection'],disposition='included')
+            self.assertEqual({r['category'] for r in details['details']['items']},{category,'CONTRIBUICAO FAMILIAR'})
+            self.assertEqual(details,self.harness.tool('get_financial_sankey',
+                {**self.scope,'mode':'details',**node['selection'],'disposition':'included'},token=management.READONLY))
+
     def test_hierarchy_paginated_detail_and_selection_totals(self):
         hierarchy = self.read('categories')['hierarchy']
         record = next(n for n in hierarchy['nodes'] if n['label'] == 'Habitação')
@@ -87,6 +113,13 @@ class SankeyTests(unittest.TestCase):
                 'get_financial_sankey', {**self.scope, 'mode': mode, **arguments}, token=management.READONLY))
         self.assertEqual(self.harness.tool('get_financial_sankey', self.scope, token=management.LEGACY, status=403), 'FORBIDDEN')
         current = Application.mcp_tools(None) + [tool.definition() for tool in TOOLS.values()]
+        # Check the expanded catalog, then project just the new enum value out
+        # of the historical snapshots without mutating the live tool definitions.
+        catalog_now = json.dumps({t['name']:t for t in current},sort_keys=True,separators=(',',':'))
+        self.assertEqual(sha256(catalog_now.encode()).hexdigest(),
+                         'c2aea9423e8ddbb4cd15427fdf0149a8f484339124b25a960c2ccd93b66e44ad')
+        prior = catalog_now.replace('"salary","family_contribution","other_income"', '"salary","other_income"')
+        current = list(json.loads(prior).values())
         inventory = json.loads((Path(__file__).resolve().parents[1] / 'docs/open-finance/fase-4-10-catalogo.json')
                                .read_text(encoding='utf8'))
         current_by_name = {tool['name']:tool for tool in current}

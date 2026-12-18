@@ -7,13 +7,13 @@ from heapq import nlargest
 import json
 import re
 
-from .open_finance_adjusted_facts import _group, _synthetic, build
+from .open_finance_adjusted_facts import EFFECTIVE, _group, _synthetic, build
 from .open_finance_adjusted_sources import PROJECTION_SECONDS, ZERO, currency_code, decimal_text, load_snapshot
 from .open_finance_classification import NATURES
 from .open_finance_query import read_view
 from .open_finance_reconciliation import accepted_links, invalid, snapshot_token
 
-EFFECTIVE = ('salary','other_income','proceeds')
+
 GROUPS = (*EFFECTIVE,'withdrawals','capital_returns','consumption','contributions','adjustment_incoming',
           'adjustment_outgoing','pending_incoming','pending_outgoing')
 PARAMS = {'start','end','currency','connection_id','institution','account_id','card_id','category_id','category',

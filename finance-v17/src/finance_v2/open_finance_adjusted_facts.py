@@ -5,9 +5,10 @@ from decimal import Decimal
 from hashlib import sha256
 
 from .open_finance_adjusted_sources import Source, ZERO, decimal_text
-from .open_finance_classification import encode, money
+from .open_finance_classification import encode, money, normalize
 from .open_finance_reconciliation import accepted_links
 
+EFFECTIVE = ('salary','family_contribution','other_income','proceeds')
 IN_GROUPS = {'SALARY':'salary','INCOME':'other_income','INVESTMENT_INCOME':'proceeds',
              'REDEMPTION':'withdrawals','CAPITAL_RETURN':'capital_returns'}
 OUT_GROUPS = {'EXPENSE':'consumption','CHARGE':'consumption','TAX':'consumption','APPLICATION':'contributions'}
@@ -48,6 +49,11 @@ def _group(source):
         return 'adjustment_'+source.direction
     if source.nature=='CARD_PAYMENT':
         return 'pending_outgoing'
+    # The optional suffix identifies the household member, never the matching key.
+    if source.direction == 'incoming' and source.nature == 'INCOME':
+        category = (source.category or '').replace('—', '-').replace('–', '-')
+        if normalize(category.partition('-')[0]) == 'contribuicao familiar':
+            return 'family_contribution'
     return (IN_GROUPS if source.direction=='incoming' else OUT_GROUPS).get(source.nature,'pending_'+source.direction)
 
 

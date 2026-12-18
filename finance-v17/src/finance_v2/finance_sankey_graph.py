@@ -9,7 +9,7 @@ CONTRACT = 'FINANCE-SANKEY/1'
 INCOMING = (*EFFECTIVE, 'withdrawals', 'capital_returns', 'adjustment_incoming', 'pending_incoming')
 OUTGOING = ('consumption', 'contributions', 'adjustment_outgoing', 'pending_outgoing')
 LABELS = {
-    'salary': 'Salários', 'other_income': 'Outras receitas', 'proceeds': 'Proventos',
+    'salary': 'Salários', 'family_contribution': 'Contribuição familiar', 'other_income': 'Outras receitas', 'proceeds': 'Proventos',
     'withdrawals': 'Resgates', 'capital_returns': 'Restituições de capital',
     'adjustment_incoming': 'Ajustes de entrada', 'pending_incoming': 'Entradas pendentes',
     'consumption': 'Consumo líquido', 'contributions': 'Aportes brutos',

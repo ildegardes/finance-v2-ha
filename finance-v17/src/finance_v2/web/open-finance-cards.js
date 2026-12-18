@@ -3,7 +3,7 @@ import {dateBR} from './privacy.js';
 import {classificationDetail,mountClassification} from './open-finance-classification-ui.js';
 
 const groups={
-  salary:'Salários',proceeds:'Rendimentos de investimentos',other_income:'Outras receitas',
+  salary:'Salários',proceeds:'Rendimentos de investimentos',family_contribution:'Contribuição familiar',other_income:'Outras receitas',
   withdrawals:'Resgates de investimentos',capital_returns:'Devoluções de capital',
   adjustment_incoming:'Ajustes de entrada',pending_incoming:'Entradas a classificar',
   consumption:'Consumo',contributions:'Aportes em investimentos',
@@ -13,7 +13,7 @@ const denominators={
   effective_income:'receitas efetivas', net_consumption:'consumo',
   adjusted_incoming:'entradas ajustadas', adjusted_outgoing:'saídas ajustadas',
 };
-const receiptGroups=new Set(['salary','proceeds','other_income']);
+const receiptGroups=new Set(['salary','proceeds','family_contribution','other_income']);
 const groupKey=(currency,direction,group)=>JSON.stringify([currency,direction,group]);
 const countLabel=(count,esc)=>esc(count)+(count===1?' fato':' fatos');
 const categoryKey=node=>node.category_id?'id:'+node.category_id:'name:'+(node.category||'');

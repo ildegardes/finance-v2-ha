@@ -275,7 +275,7 @@ def detail_view(snapshot, facts, issues, filters, options):
         source = fact.source
         account = source.card or source.account
         row = {key: data[key] for key in ('id', 'source_date', 'appropriation_date', 'invoice_due_date', 'amount',
-               'currency', 'nature', 'category', 'category_id', 'subcategory', 'subcategory_id', 'institution', 'original_amount',
+               'currency', 'group', 'nature', 'category', 'category_id', 'subcategory', 'subcategory_id', 'institution', 'original_amount',
                'reconciliation', 'disposition', 'reason', 'rule', 'sources', 'link_id')}
         row.update(description=source.description, account_label=('•••' + account[-4:]) if account else None,
                    classification_state=source.classification.get('state'),

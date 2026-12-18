@@ -33,7 +33,7 @@ const glyphs = {
 const iconPath=(kind,stroke='currentColor')=>`<path d="${glyphs[kind]||glyphs.tag}" fill="none" stroke="${stroke}" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"/>`;
 export const flowIcon=(kind)=>`<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${iconPath(kind)}</svg>`;
 const semantic = {
-  salary:'briefcase', other_income:'coins', proceeds:'bars', withdrawals:'arrowOut', capital_returns:'switch',
+  salary:'briefcase', family_contribution:'coins', other_income:'coins', proceeds:'bars', withdrawals:'arrowOut', capital_returns:'switch',
   consumption:'cart', contributions:'save', adjustment_incoming:'switch', adjustment_outgoing:'switch',
   pending_incoming:'clock', pending_outgoing:'clock', effective_income:'coins', adjusted_incoming:'arrowIn',
   adjusted_outgoing:'arrowOut', saving_capacity:'save', available_result:'target', funding:'arrowIn',

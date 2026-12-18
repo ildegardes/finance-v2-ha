@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from decimal import Decimal
 
-from .open_finance_adjusted_facts import _card_value, _quality, _synthetic
+from .open_finance_adjusted_facts import EFFECTIVE, _card_value, _quality, _synthetic
 from .open_finance_adjusted_sources import ZERO, decimal_text
 from .open_finance_classification import money
 
@@ -244,7 +244,7 @@ def _invariants(visible, totals, bridge):
             continue
         values = sums[fact.source.currency]
         values['adjusted_'+fact.source.direction] += fact.amount
-        if fact.group in ('salary','other_income','proceeds'):
+        if fact.group in EFFECTIVE:
             values['effective_income'] += fact.amount
         if fact.group=='consumption':
             values['net_consumption'] += fact.amount

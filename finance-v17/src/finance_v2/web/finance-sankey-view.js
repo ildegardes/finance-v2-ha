@@ -10,7 +10,7 @@ export const views = {
   quality:['Qualidade Financeira','Cobertura, classificação e conciliação dos fatos financeiros'],
 };
 export const labels = {
-  salary:'Salários',other_income:'Outras receitas',proceeds:'Proventos',consumption:'Consumo líquido',
+  salary:'Salários',family_contribution:'Contribuição familiar',other_income:'Outras receitas',proceeds:'Proventos',consumption:'Consumo líquido',
   withdrawals:'Resgates',capital_returns:'Restituições de capital',
   effective_income:'Receitas efetivas',net_consumption:'Consumo líquido',saving_capacity:'Capacidade de poupança',
   saving_rate:'Taxa de poupança',adjusted_incoming:'Entradas ajustadas',adjusted_outgoing:'Saídas ajustadas',
@@ -19,7 +19,7 @@ export const labels = {
   adjustment_incoming:'Ajustes de entrada',adjustment_outgoing:'Ajustes de saída',coverage:'Cobertura histórica',
   PARTIAL_OR_UNPROVEN:'Parcial ou não comprovada',UNPROVEN:'Não comprovada',CLASSIFIED:'Classificado',
   CONFIRMED:'Conciliado',UNLINKED:'Sem vínculo',PENDING:'Pendente',COMPLETE:'Completas',EMPTY:'Vazias',
-  LEGACY_GENERIC:'Finalidade legada genérica',UNAVAILABLE:'Indisponível',included:'Incluídos',
+  UNSPECIFIED:'Finalidade não informada',LEGACY_GENERIC:'Finalidade legada genérica',UNAVAILABLE:'Indisponível',included:'Incluídos',
   excluded:'Excluídos',suppressed:'Suprimidos',NOT_POSTED:'Movimento não efetivado',
   PAYMENT_FALLBACK_UNPROVEN:'Pagamento sem fallback comprovado',REVERSAL_COUNTERPART_UNPROVEN:'Contrapartida de estorno não comprovada',
   BILL_RESIDUAL_UNPROVEN:'Residual de fatura não comprovado',CARD_CREDIT_KIND_UNPROVEN:'Tipo do crédito em cartão não comprovado',
@@ -41,6 +41,7 @@ export function detailRow(row,value){
   return detailsKeys.map(key=>{
     if(key==='amount')return value(row.amount,row.currency);
     if(key.endsWith('_date'))return dateBR(row[key]);
+    if(key==='purpose'&&row.group==='family_contribution'&&(!row.purpose||row.purpose==='UNSPECIFIED'))return name(row.group);
     if(key==='purpose'&&typeof row[key]==='object')return name(row[key]?.state);
     if(key==='classification_state'&&row.classification_review==='CONFIRMED')return 'Classificação confirmada';
     return name(row[key]);

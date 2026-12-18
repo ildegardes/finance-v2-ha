@@ -25,7 +25,8 @@ class SankeyBrowserTests(unittest.TestCase):
             def add(key, amount, nature, direction='DEBIT', **extra):
                 return base.transaction(month+'-'+key, str(amount), nature, direction, day=f'2026-{month}-06', **extra)
             add('salary', 6500 + 180*scale, 'SALARY', 'CREDIT')
-            add('projects', 1000 + 100*scale, 'INCOME', 'CREDIT')
+            add('family', 200, 'INCOME', 'CREDIT', category='Contribuição familiar — Exemplo')
+            add('projects', 800 + 100*scale, 'INCOME', 'CREDIT')
             add('dividends', 320 + 40*scale, 'INVESTMENT_INCOME', 'CREDIT', asset='ABCD3')
             add('investment', 1600, 'APPLICATION')
             add('sale', 100, 'REDEMPTION', 'CREDIT')

@@ -1,3 +1,8 @@
+## 0.1.59-open-finance.1 — Contribuição familiar
+
+- Receitas classificadas na categoria Contribuição familiar, com ou sem identificação após o travessão, têm grupo próprio nos fluxos econômico e de caixa, na projeção ajustada e nos detalhes.
+- A separação vale para o histórico e preserva os totais. Não há busca por nome no Pix nem alteração de lançamentos, regras ou esquema do banco.
+
 ## 0.1.58-open-finance.1 — Temas em todo o aplicativo
 
 - Editorial, Analítica e Sistema agora acompanham a navegação, inclusive na entrada, cadastros, formulários e todas as abas do Open Finance.
