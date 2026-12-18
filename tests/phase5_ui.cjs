@@ -70,7 +70,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(process.env.US
         for(const theme of ['dark','light']){
           await page.selectOption('#pilot-theme',theme);
           const state=await page.evaluate(()=>({
-            overflow:document.documentElement.scrollWidth-innerWidth,
+            overflow:Math.max(document.documentElement.scrollWidth-innerWidth,
+              ...Array.from(document.querySelectorAll('dialog[open]'),d=>d.scrollWidth-d.clientWidth)),
             scheme:getComputedStyle(document.body).colorScheme,
             dock:document.querySelector('#pilot-dock').offsetHeight
           }));
@@ -92,6 +93,16 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(process.env.US
       await page.waitForLoadState('networkidle');
       await page.locator('#view h1').first().waitFor();
       await checkLayout(route);
+    }
+    for(const route of ['expenses-new','cards-new','revenue-new','installments-new','recurring-new','revenue-series-new']){
+      await page.goto(origin+'/app/#'+route);
+      await page.waitForLoadState('networkidle');
+      await page.locator('#view form, dialog[open] form').first().waitFor();
+      await checkLayout(route);
+      if(await page.locator('dialog[open]').count()){
+        await page.keyboard.press('Escape');
+        await page.locator('dialog[open]').waitFor({state:'detached'});
+      }
     }
     assert.deepEqual(issues,[]);
     await page.setViewportSize({width:1440,height:950});

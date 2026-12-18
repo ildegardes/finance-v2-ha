@@ -13,6 +13,17 @@
   document.addEventListener('DOMContentLoaded',()=>{
     const select=document.querySelector('#pilot-theme');
     if(!select)return;
+    // Scroll the tab strip only. Keep the user's page position.
+    function revealTab(){
+      const tab=document.querySelector('.of-tabs [aria-selected=true]');
+      if(!tab)return;
+      const strip=tab.parentElement;
+      const bounds=strip.getBoundingClientRect(), item=tab.getBoundingClientRect();
+      if(item.left<bounds.left)strip.scrollLeft+=item.left-bounds.left;
+      else if(item.right>bounds.right)strip.scrollLeft+=item.right-bounds.right;
+    }
+    document.addEventListener('of-tab-selected',revealTab,true);
+    window.addEventListener('resize',revealTab);
     select.value=preference;
     select.onchange=()=>{
       preference=select.value;

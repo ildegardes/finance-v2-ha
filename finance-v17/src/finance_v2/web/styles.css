@@ -199,3 +199,13 @@ html[data-pilot] {
   [data-pilot] #view .toolbar label:not(.checkbox) {flex:1 1 12rem;min-width:0}
   [data-pilot] #view .page-header .actions :is(button,.button) {flex:1 1 10rem;overflow-wrap:normal}
 }
+
+[data-pilot] dialog {background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:12px}
+[data-pilot] dialog::backdrop {background:rgb(9 20 27 / 58%)}
+[data-pilot] dialog .form-grid>* {min-width:0}
+[data-pilot] dialog .form-actions {flex-wrap:wrap}
+@media(max-width:760px){
+  [data-pilot] dialog {padding:1rem;max-height:calc(100dvh - 2rem)}
+  [data-pilot] dialog .form-card {padding:0}
+  [data-pilot] dialog :is(input,select,textarea) {font-size:16px}
+}
