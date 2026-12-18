@@ -36,7 +36,6 @@ export function createOpenFinance({api,view,heading,esc,navigation=null,state={}
     const tabs=[...host.querySelectorAll('[data-of-tab]')];
     function selectTab(id,focus=false){
       const changed=!tabInitialized||selectedTab!==id;selectedTab=id;state.selectedTab=id;
-      if(host.isConnected)document.documentElement.toggleAttribute('data-pilot',id==='overview');
       for(const tab of tabs){const active=tab.dataset.ofTab===id;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;host.querySelector('#'+tab.getAttribute('aria-controls')).hidden=!active;if(active&&focus)tab.focus()}
       if(changed)host.dispatchEvent(new CustomEvent('of-tab-selected',{detail:id}));tabInitialized=true;
     }

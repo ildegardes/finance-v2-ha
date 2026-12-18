@@ -61,6 +61,40 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(process.env.US
       assert.equal(await page.inputValue('#pilot-theme'),'dark');
       await page.setViewportSize({width:1440,height:950});
     }
+    const layouts=process.env.LAYOUT_SHOTS;
+    if(layouts)fs.mkdirSync(layouts,{recursive:true});
+    const issues=[];
+    async function checkLayout(name){
+      for(const width of [1440,768,375]){
+        await page.setViewportSize({width,height:900});
+        for(const theme of ['dark','light']){
+          await page.selectOption('#pilot-theme',theme);
+          const state=await page.evaluate(()=>({
+            overflow:document.documentElement.scrollWidth-innerWidth,
+            scheme:getComputedStyle(document.body).colorScheme,
+            dock:document.querySelector('#pilot-dock').offsetHeight
+          }));
+          if(state.overflow>0||state.scheme!==theme||Boolean(state.dock)!==(width<761))
+            issues.push({name,width,theme,...state});
+          if(layouts&&width!==768)await page.screenshot({animations:'disabled',path:path.join(layouts,name+'-'+theme+'-'+width+'.png')});
+        }
+      }
+    }
+    for(const tab of ['flow','cards','assets','credit','adjusted','diagnostics','connections']){
+      await page.click('#of-tab-'+tab);
+      await page.locator('#of-panel-'+tab).waitFor();
+      await page.waitForLoadState('networkidle');
+      await checkLayout('of-'+tab);
+    }
+    for(const route of ['expenses','revenues','cards','invoices','recurring','installments','catalogs','financial-institutions']){
+      await page.goto(origin+'/app/#'+route);
+      await page.locator('nav a.active[href="#'+route+'"]').waitFor({state:'attached'});
+      await page.waitForLoadState('networkidle');
+      await page.locator('#view h1').first().waitFor();
+      await checkLayout(route);
+    }
+    assert.deepEqual(issues,[]);
+    await page.setViewportSize({width:1440,height:950});
     await page.locator('nav a[href="#open-finance?view=sankey"]').click();
     await page.locator('nav a.active[href="#open-finance?view=sankey"]').waitFor();
     assert.deepEqual(errors,[]);

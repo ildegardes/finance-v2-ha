@@ -10,9 +10,9 @@
   const paint=()=>root.dataset.theme=preference==='system'?(system.matches?'dark':'light'):preference;
   paint();
   system.addEventListener('change',paint);
-  root.toggleAttribute('data-pilot',['','#dashboard','#open-finance'].includes(location.hash));
   document.addEventListener('DOMContentLoaded',()=>{
     const select=document.querySelector('#pilot-theme');
+    if(!select)return;
     select.value=preference;
     select.onchange=()=>{
       preference=select.value;

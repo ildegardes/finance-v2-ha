@@ -54,7 +54,6 @@ function renderCompetence(){const host=document.querySelector('#competence');if(
 const statusClass=value=>value==='PAID'||value==='RECEIVED'?'success':value==='OVERDUE'?'danger':value==='PENDING'||value==='OPEN'?'warning':'neutral';
 function active(r){
  const mode=new URLSearchParams(location.hash.split('?')[1]).get('view');
- document.documentElement.toggleAttribute('data-pilot',r==='dashboard'&&!mode||r==='open-finance'&&!mode&&(openFinanceState.selectedTab||'overview')==='overview');
  if(r==='open-finance'&&mode==='sankey')r+='?view=sankey';
  const b=r.startsWith('expense')?'expenses':r.startsWith('card-')?'cards':r.startsWith('invoice-')?'invoices':r.startsWith('recurring-')?'recurring':r.startsWith('installment-')?'installments':r.startsWith('revenue-series')?'recurring':r.startsWith('revenue')?'revenues':r;document.querySelectorAll('nav a,#pilot-dock a').forEach(a=>a.classList.toggle('active',a.hash===`#${b}`))}
 function auditTimeline(d){const rows=[...(d.events||[]),...(d.payments||[]),...(d.receipts||[]),...(d.revisions||[])];return rows.map(x=>{const h=humanAudit(x,d,{money,dateBR,label});return `<article class="audit"><strong>${esc(h.title)}</strong><div>${dateBR(h.date)}</div><p>${esc(h.description)}</p></article>`}).join('')||'<p class="empty">Nenhum evento.</p>'}

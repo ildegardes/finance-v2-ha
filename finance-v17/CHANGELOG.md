@@ -1,3 +1,9 @@
+## 0.1.58-open-finance.1 — Temas em todo o aplicativo
+
+- Editorial, Analítica e Sistema agora acompanham a navegação, inclusive na entrada, cadastros, formulários e todas as abas do Open Finance.
+- Tabelas, indicadores, avisos e ações usam a paleta compartilhada. Atalhos móveis disponíveis em todas as áreas autenticadas.
+- Esquema 24 mantido. Sem mudanças nos cálculos financeiros.
+
 ## 0.1.57-open-finance.1 — Visões gerais e classes patrimoniais
 
 - Temas Editorial e Analítica, opção de seguir o sistema e acesso direto a Análises de fluxo.
